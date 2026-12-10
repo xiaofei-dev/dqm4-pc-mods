@@ -1,0 +1,54 @@
+# Building and testing
+
+## Packages
+
+Run from the repository root with Python 3.10 or newer:
+
+```sh
+python tools/check_release.py
+python tools/package.py
+```
+
+The first command verifies archive paths and bytes, guide versions, README links, build history and SHA-256 values. To also compare the installed files, run `python tools/check_release.py --ue4ss "<path to ue4ss>"`. This read-only check allows a missing `enabled.txt` for a disabled mod. The second rebuilds the ZIPs in `packages/`. Each archive contains a single mod in the game's directory structure. The packager copies the corresponding English guide from `docs/` into each mod as `GUIDE.md`. Edit that source before rebuilding. Update the audit hashes after packaging, then rerun the check. The included DLLs allow installation without a compiler.
+
+For a single mod, add `--mod GamePace`, `--mod MinimapExplorer` or `--mod SynthesisAssist`. The packager rejects missing or unexpected native helpers, invalid UTF-8 and common encoding artifacts. It verifies a staged ZIP against the source tree before replacing the previous download.
+
+## Regression tests
+
+Run `python tools/glass_brushes.py` to regenerate the five scalable Slate textures before packaging if you edit their design. The mod can use native widget styling when a texture is unavailable.
+
+For controller, travel or widget changes, see the [cross-project UE4SS regression cases](ue4ss-regressions.md). They use the same test runner as the rest of the suite.
+
+The offline tests use Lua 5.4 through Lupa:
+
+```sh
+python -m pip install lupa==2.8
+python -m unittest discover -s tests -p "test_*.py"
+python tools/check_hub_languages.py mods/GamePace mods/MinimapExplorer
+```
+
+These tests exercise the planning and interface logic with simulated game state. The language check verifies all nine manual choices, the English first launch and independent saved values. The synthesis suite also checks priority permutations, localized catalog IDs and confirmation invalidation. In-game acceptance requires the Steam game, UE4SS, and Mod Hub.
+
+To include the widget and settings integration checks on Windows, point PowerShell to your installed Mod Hub scripts and run:
+
+```powershell
+$env:DQM4_HUB_SCRIPTS = 'C:\path\to\ue4ss\Mods\ModHub\Scripts'
+python -m unittest discover -s tests -p "test_*.py"
+python tools/check_synthesis_hub.py --hub-scripts $env:DQM4_HUB_SCRIPTS
+```
+
+The registry check copies the required modules to a temporary directory and creates its own settings store. The gamepad tests load the installed Hub's Lua menu, input reader, UI, formatting and settings model. They supply simulated button samples, widgets and storage. These checks leave the game and live settings untouched.
+
+For a full Windows run, use an **x64 Visual Studio Developer Command Prompt** with the Windows SDK. Run `python tools/fetch_native_deps.py` first to provide the headers for the XInput fixture. Set `DQM4_HUB_SCRIPTS` in that shell and run the discovery command above. Check the summary for skipped tests. The native fixtures cover save-backup rotation with mock saves, the field throw guard and simulated controller state. Physical controllers, the Steam overlay and the game's own rendering require separate [in-game checks](release-audit.md#in-game-checks).
+
+## Optional native rebuild
+
+On Windows, open an **x64 Native Tools Command Prompt for Visual Studio** with the MSVC C++ toolchain and Windows SDK installed. The build derives an import library from the UE4SS DLL in your own game installation. Provide the loader version used by the game and these mods.
+
+```bat
+python tools/fetch_native_deps.py
+python tools/build_native.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include --minhook build/deps/minhook-1.3.4
+python tools/build_pad.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include
+```
+
+The first build script writes six DLLs under `build/native/<mod>/`. The second builds the separate XInput helper in `build/native/SynthesisAssist/`. To package a rebuilt helper, copy it into the matching `mods/<mod>/Scripts/` and rerun the package command. Runtime helpers depend on game structures specific to the supported PC build. Changes to game offsets require separate validation.

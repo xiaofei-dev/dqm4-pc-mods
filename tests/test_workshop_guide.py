@@ -1,0 +1,143 @@
+"""Offline checks for the in-game guide. No engine, files or save data needed."""
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+from mod_paths import SYNTH_SCRIPTS
+
+
+class WorkshopGuideTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.globals().scripts = SYNTH_SCRIPTS.as_posix()
+        self.lua.execute("""
+            package.path=scripts..'/?.lua;'..package.path
+            L=require('synth_locale')
+            G=require('workshop_guide')
+            P=require('mouse_panel')
+        """)
+
+    def test_complete_localized_sections_and_current_shortcuts(self):
+        self.lua.execute("""
+            local codes=L.option('').values
+            local ids={'start','rules','goals','reserves','monsters','review','recovery','gamepad'}
+            local starts={}
+            assert(#codes==9 and G.button()=='Guide')
+            for _,code in ipairs(codes) do
+                L.set(code)
+                local m=G.model('preview')
+                assert(m.screen=='guide' and m.title==G.button() and m.selectedId=='start',code)
+                assert(utf8.len(m.title)<=14 and #m.rows==#ids,code)
+                local intro=m.rows[1].sections[1].text
+                for _,hint in ipairs({L.t("配种后的命名 → 略过","Naming after synthesis → Skip"),
+                    L.t("配种后送至寄放所 → 自动","Send to the paddock after synthesis → Auto")}) do
+                    assert(intro:find(hint,1,true),code)
+                end
+                assert(not starts[intro],code..' duplicate localized introduction')
+                starts[intro]=true
+                for i,row in ipairs(m.rows) do
+                    assert(row.id==ids[i] and row.label==row.heading and #row.sections==3,code)
+                    assert(L.readableName(row.label) and utf8.len(row.label)<=26,code..' '..row.label)
+                    for _,section in ipairs(row.sections) do
+                        assert(section.role=='value' and L.readableName(section.label),code)
+                        assert(L.readableName(section.text),code..' '..row.id)
+                        assert(not (section.label..section.text):find('F'..'10',1,true),code)
+                    end
+                end
+                for _,s in ipairs(m.rows[5].sections) do
+                    assert(s.label~='Keep species' and s.label~='永久保留',code)
+                end
+                local start=m.rows[1].sections
+                local plus=require('priority_view').options().enhancement
+                assert(m.rows[2].sections[3].text:find(plus.help,1,true),code)
+                assert(start[1].label:find('F6',1,true),code)
+                assert(start[3].label=='F9 · '..L.t('核对所选配对','Review selected pairs'),code)
+                assert(m.rows[3].sections[3].label:find('F2',1,true),code)
+                assert(m.rows[6].sections[3].text:find('latest.zip',1,true),code)
+                assert(m.rows[7].sections[1].label:find('F8',1,true),code)
+                assert(m.rows[7].sections[2].label:find('F5',1,true),code)
+            end
+        """)
+
+    def test_rebound_keys_and_parent_report_are_explained_in_each_language(self):
+        self.lua.execute("""
+            local tips=require('hover_actions')
+            local pad=require('pad_copy')
+            L.setKeys('Num 3','Pause')
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local rows=G.model('preview').rows
+                local setup=rows[1].sections[1].text
+                for _,s in ipairs({'Num 3','Pause','F4','Mod Hub','Synthesis Assist'}) do
+                    assert(setup:find(s,1,true),code..' '..s)
+                end
+                assert(not setup:find('F[56]'),code)
+                local entry=rows[1].sections[2].text
+                local help=tips.action('eligibility','preview')
+                assert(entry:find(L.t('详情','Details'),1,true) and entry:find(help,1,true),code)
+                assert(not help:find('50',1,true),code)
+                local gamepad=rows[8].sections
+                assert(pad.description():match('1[.,]2') and gamepad[1].text:match('1[.,]2'),code)
+                assert(gamepad[3].text:find('B',1,true) and pad.legend('number'):find('A/B',1,true),code)
+            end
+        """)
+
+    def test_context_navigation_on_smallest_panel_is_read_only(self):
+        self.lua.execute("""
+            local sources={preview='start',status='start',unknown='start',settings='rules',
+                goals='goals',route='goals',quotas='reserves',['quota-12']='reserves',
+                locks='reserves',wanted='monsters',wantedDone='monsters',
+                confirm='review',review='review',recovery='recovery',gamepad='gamepad'}
+            for source,id in pairs(sources) do
+                local calls=0
+                local m=G.model(source)
+                local state=P.bind(nil,m,function(action) assert(action=='select'); calls=calls+1 end)
+                P.fitRows(state,440,760)
+                assert(P.selected(state).id==id and calls==0,source)
+                for _=1,#m.rows do P.select(state,P.navigate(state,'down')) end
+                assert(P.selected(state).id==id and calls==#m.rows,source)
+            end
+        """)
+
+    def test_gamepad_chapter_is_complete_for_every_language(self):
+        self.lua.execute("""
+            local seen={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local m=G.model('gamepad')
+                assert(m.selectedId=='gamepad' and m.pageSize==8,code)
+                local steps=m.rows[8].sections
+                local nav=steps[1].label..' '..steps[1].text
+                local actions=steps[2].text
+                local input=steps[3].text
+                for _,text in ipairs({nav,actions,input}) do
+                    assert(not seen[text],code..' duplicate paragraph')
+                    seen[text]=true
+                end
+                for _,button in ipairs({'L3+R3','LB/RB','LT/RT'}) do
+                    assert(nav:find(button,1,true),code..'/'..button)
+                end
+                for _,button in ipairs({'A','B','X','Y','Menu','View'}) do
+                    assert(actions:find(button,1,true),code..'/'..button)
+                end
+                for _,button in ipairs({'-10','+10','A','Steam Deck','Steam+X'}) do
+                    assert(input:find(button,1,true),code..'/'..button)
+                end
+            end
+        """)
+
+    def test_reopening_and_switching_language_retains_no_old_selection_or_edits(self):
+        self.lua.execute("""
+            local prior=G.model('recovery')
+            prior.rows[1].sections[1].text='modified'
+            L.set('zh-Hans')
+            local m=G.model()
+            assert(G.button()=='使用说明' and m.rows[1].label=='快速上手')
+            assert(m.selectedId=='start' and prior.selectedId=='recovery')
+            L.set('en')
+            assert(G.model().rows[1].sections[1].text~='modified')
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

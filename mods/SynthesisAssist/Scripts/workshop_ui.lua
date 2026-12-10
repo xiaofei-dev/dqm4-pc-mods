@@ -1,0 +1,583 @@
+local locale=require("synth_locale")
+local tr=locale.t
+local goals=require("goal_planner")
+local parents=require("parent_policy")
+local reserves=require("reserve_view")
+local priorityView=require("priority_view")
+local priorities=require("synthesis_priorities")
+local M={}
+local grades={"G","F","E","D","C","B","A","S","X"}
+local function action(id,label)
+    return {id=id,label=label}
+end
+local function destructive(id,label,detail)
+    return {id=id,label=label,destructive=true,confirmText=detail}
+end
+local function label(map,id)
+    local r=map[id]
+    return r and r.name and r.name~="" and r.name or id
+end
+local function parentName(m,db)
+    local species=label(db.species or {},m.kind)
+    return locale.monsterName(m,species or tostring(m.id))
+end
+local function parent(m,db)
+    local name=parentName(m,db)
+    local points=m.unspent
+    for _,sk in ipairs(m.skills) do
+        if type(points)=="number" and type(sk)=="table" and type(sk.points)=="number" then points=points+sk.points else points=nil end
+    end
+    local tags=(m.favorite and tr("　喜欢"," · Favourite") or "")..(m.party and tr("　出战"," · Active") or (m.reserve and tr("　替补"," · Reserve") or ""))
+    return (tr("%s　%d级 +%d%s%s　个体编号 %s","%s   Lv. %d  +%d%s%s   ID %s")):format(name,m.level,m.plus,points and (tr("　总技能点 ","   Total SP: ")..points) or "",tags,m.id)
+end
+local currentTab={
+    status="tabPreview",preview="tabPreview",settings="settings",goals="skills",
+    quotas="skills",wanted="monsters",wantedDone="monsters",
+    recovery="recovery",locks="skills",route="skills"
+}
+function M.workspace(model,hasRoute)
+    local screen=model.screen
+    local quota=screen:match("^quota%-")
+    local active=currentTab[screen] or (quota and "skills")
+    if not active then return model end
+    model.tabs={}
+    local tabs={
+        {"tabPreview",tr("配对预览","Pairs")},{"settings",tr("配对规则","Pairing rules")},
+        {"skills",tr("技能","Talents")},{"monsters",tr("怪物","Monsters")}
+    }
+    model.lastBatch={id="recovery",label=locale.lastBatchLabel(),
+        active=screen=="recovery",disabled=screen=="recovery",discardEdits=true}
+    for i,tab in ipairs(tabs) do
+        model.tabs[i]={id=tab[1],label=tab[2],active=active==tab[1],
+            disabled=active==tab[1] and screen~="wantedDone",discardEdits=true}
+    end
+    if active=="skills" then
+        model.subtabs={}
+        local function add(id,name)
+            model.subtabs[#model.subtabs+1]={id=id,label=name,active=screen==id or (id=="quotas" and quota~=nil),
+                disabled=screen==id,discardEdits=true}
+        end
+        add("goals",tr("培养目标","Talent goal"))
+        if hasRoute or screen=="route" then add("route",tr("培养步骤","Breeding steps")) end
+        add("quotas",tr("技能预留","Reserves"))
+        add("locks",tr("已锁材料","Locked parents"))
+    end
+    return model
+end
+function M.status(text,busy)
+    local actions=busy and {} or {action("search",tr("重新搜索","Search again"))}
+    return {screen="status",title=tr("合成助手","Synthesis Assist"),description=text,actions=actions}
+end
+-- Use the same recipes as the planner. A displayed source must be mastered by
+-- these parents after the planned spending, with only one qualifying recipe.
+local function evolutionRoute(index,target,points,cache)
+    if not index or not index.recipes or not index.caps then return end
+    if not cache[target] then cache[target]=goals.routes(index,target) end
+    local match
+    for _,route in ipairs(cache[target]) do
+        local ready=true
+        for _,id in ipairs(route) do
+            if not points[id] or not index.caps[id] or points[id]<index.caps[id] then ready=false; break end
+        end
+        if ready then
+            if match then return end
+            match=route
+        end
+    end
+    return match
+end
+local function treeId(skill)
+    if type(skill)=="table" then return skill.id end
+    return skill
+end
+local function inheritance(search,r,cache)
+    local names=search.db.skills
+    local points,owners,order,spend,spendHints={},{},{},{},{}
+    for n,parentId in ipairs({r.a,r.b}) do
+        for _,tree in ipairs(search.byId[parentId].skills) do
+            local id=treeId(tree)
+            if not owners[id] then order[#order+1]=id end
+            owners[id]=owners[id] and 3 or n
+            if type(tree)=="table" and type(tree.points)=="number" then points[id]=(points[id] or 0)+tree.points end
+        end
+        local allocation=r.allocation and r.allocation[parentId]
+        for _,sk in ipairs(allocation and allocation.skills or {}) do
+            if sk.add>0 then
+                if points[sk.id] then points[sk.id]=points[sk.id]+sk.add end
+                spend[#spend+1]=(tr("亲本%d　%s +%d","Parent %d: %s +%d")):format(n,label(names,sk.id),sk.add)
+                spendHints[#spendHints+1]={skill=sk.id,text=spend[#spend]}
+            end
+        end
+    end
+    local evolved,combined,materials,kept,trees,routes,treeHints={},{},{},{},{},{},{}
+    for _,id in ipairs(r.upgrades or {}) do evolved[id]=true end
+    for _,id in ipairs(r.combinations or {}) do combined[id]=true end
+    for j,skill in ipairs(r.skills or {}) do
+        local id=treeId(skill)
+        kept[id]=true
+        local value=r.skillPoints and r.skillPoints[j]
+        if not value and search.inherited and search.inherited[r.a] then value=search.inherited[r.a][id] end
+        local line=label(names,id)..(value and (tr("　%d 点","   %d SP")):format(value) or "")
+        if evolved[id] then
+            local route=evolutionRoute(search.index,id,points,cache)
+            local sources={}
+            for _,ingredient in ipairs(route or {}) do
+                sources[#sources+1]=label(names,ingredient)
+                materials[ingredient]=materials[ingredient] or {}
+                table.insert(materials[ingredient],label(names,id))
+            end
+            routes[id]=sources
+            if combined[id] then
+                line=line..(#sources>1 and tr("（%s 合成）"," (fusion of %s)"):format(table.concat(sources,tr("＋"," + "))) or tr("（双材料合成）"," (two-talent fusion)"))
+            else
+                line=line..(#sources>0 and tr("（由%s进化）"," (evolved from %s)"):format(table.concat(sources,tr("＋"," + "))) or tr("（本次进化）"," (evolved)"))
+            end
+        end
+        trees[#trees+1]=line
+        treeHints[#treeHints+1]={skill=id,text=line}
+    end
+    return {owners=owners,order=order,kept=kept,trees=trees,spend=spend,materials=materials,
+        routes=routes,evolved=evolved,combined=combined,treeHints=treeHints,spendHints=spendHints}
+end
+local function skillSections(info,names)
+    local sections={}
+    if #info.trees==0 then return sections end
+    sections[#sections+1]={label=tr("子代技能与起始点数","Inherited talents and starting SP"),text=table.concat(info.trees,"\n"),role="ok",talents=info.treeHints}
+    local omitted={{},{},{}}
+    for _,id in ipairs(info.order) do
+        if not info.kept[id] then
+            local list=omitted[info.owners[id]]
+            list[#list+1]=label(names,id)..(info.materials[id] and tr("（材料）"," (ingredient)") or "")
+        end
+    end
+    local lines,omittedHints={},{}
+    for n,side in ipairs({tr("亲本一","Parent 1"),tr("亲本二","Parent 2"),tr("双方都有","Both parents")}) do
+        if #omitted[n]>0 then lines[#lines+1]=side..tr("　","  ")..table.concat(omitted[n],tr("、",", ")) end
+        local position=0
+        for _,id in ipairs(info.order) do
+            if not info.kept[id] and info.owners[id]==n then
+                position=position+1
+                omittedHints[#omittedHints+1]={skill=id,text=side..tr("　","  ")..omitted[n][position]}
+            end
+        end
+    end
+    if #lines>0 then sections[#sections+1]={label=tr("亲本原有、子代未选","Parent talents left behind"),text=table.concat(lines,"\n"),role="warn",talents=omittedHints} end
+    if #info.spend>0 then sections[#sections+1]={label=tr("合成前给亲本加点","SP to spend before synthesis"),text=table.concat(info.spend,"\n"),talents=info.spendHints} end
+    return sections
+end
+
+local function gainReason(info,id,species)
+    local sources=info.routes[id]
+    if sources and #sources>0 then
+        local reason=#sources>1 and tr("由%s合成，子代已继承。","The offspring inherits a fusion of %s.") or
+            tr("由%s进化，子代已继承。","The offspring inherits the next tier of %s.")
+        return reason:format(table.concat(sources,tr("＋"," + ")))
+    end
+    if info.combined[id] then return tr("本对解锁双材料合成树，子代已继承。","The parents unlock this two-talent fusion and the offspring inherits it.") end
+    if info.evolved[id] then return tr("本对解锁进化树，子代已继承。","The parents unlock this evolution and the offspring inherits it.") end
+    if species and species.innate==id then return tr("子代继承了本种族的固有技能树。","The offspring inherits its species' innate talent.") end
+    return tr("双方亲本均未携带，子代选入了这棵树。","Neither parent has this talent. The offspring gains a copy.")
+end
+local function lossReason(info,id,childTrees,search)
+    local side=({tr("亲本一携带","Parent 1 carries this talent"),tr("亲本二携带","Parent 2 carries this talent"),tr("双方亲本各带一份","Both parents carry this talent")})[info.owners[id]]
+    if info.kept[id] then return side..tr("，子代合并继承一份。",". The offspring inherits a single copy.") end
+    if info.materials[id] then
+        return side..tr("，作为「%s」的进化材料，原树未继承。",". It was used to evolve %s. The offspring did not keep the original talent."):format(table.concat(info.materials[id],tr("、",", ")))
+    end
+    local lineage=search.index and search.index.lineage
+    if lineage and lineage.family[id] then
+        for _,tree in ipairs(childTrees) do
+            local kept=treeId(tree)
+            if lineage.family[kept]==lineage.family[id] and lineage.rank[kept]>lineage.rank[id] then
+                return side..tr("，子代保留了同路线的更高阶「%s」。",". The offspring keeps %s, a higher tier in the same line."):format(label(search.db.skills,kept))
+            end
+        end
+    end
+    if #childTrees==3 then return side..tr("，三个继承位均用于其他技能。",". All three slots go to other talents.") end
+    return side..tr("，本对选定的子代技能中未保留此树。",". The offspring's selected talents leave it out.")
+end
+local function collectChanges(entries,search,r,pairIndex,info)
+    local db=search.db
+    local pair=parentName(search.byId[r.a],db).." × "..parentName(search.byId[r.b],db)
+    local child=r.name or label(db.species or {},r.species) or tr("子代","Offspring")
+    local inherited={}
+    for _,skill in ipairs(r.skills) do
+        local id=treeId(skill)
+        local flags={}
+        if id==r.goalSkill then flags[#flags+1]=tr("目标","Goal") end
+        if search.index and search.index.terminal and search.index.terminal[id] then flags[#flags+1]=tr("毕业","Endgame") end
+        if info.combined[id] then flags[#flags+1]=tr("双材料","Fusion") elseif info.evolved[id] then flags[#flags+1]=tr("进化"," (evolution)") end
+        inherited[#inherited+1]=label(db.skills,id)..(#flags>0 and tr("（"," (")..table.concat(flags,tr("、",", "))..tr("）",")") or "")
+    end
+    local inheritedText=table.concat(inherited,tr("、",", "))
+    local function record(id,before,after,reason)
+        local item=entries[id]
+        if not item then
+            local cap=(db.maxPoints and db.maxPoints[id]) or (search.index and search.index.caps and search.index.caps[id])
+            item={id=id,name=tostring(label(db.skills,id)),cap=cap,added=0,removed=0,contributions={}}
+            entries[id]=item
+        end
+        local delta=after-before
+        if delta>0 then item.added=item.added+delta else item.removed=item.removed-delta end
+        item.contributions[#item.contributions+1]={pairId=r.a,pairIndex=pairIndex,parentA=r.a,parentB=r.b,
+            parents=pair,child=child,before=before,after=after,delta=delta,reason=reason,inherited=inheritedText}
+    end
+    for _,id in ipairs(info.order) do
+        local before=info.owners[id]==3 and 2 or 1
+        local after=info.kept[id] and 1 or 0
+        if before~=after then record(id,before,after,lossReason(info,id,r.skills,search)) end
+    end
+    local species=db.species and db.species[r.species]
+    for _,skill in ipairs(r.skills) do
+        local id=treeId(skill)
+        if not info.owners[id] then record(id,0,1,gainReason(info,id,species)) end
+    end
+end
+
+function M.backupLabel()
+    return tr("合成前自动备份","Auto backup before synthesis")
+end
+function M.backupHelp()
+    return tr("默认开启。合成前备份最近写入磁盘的游戏存档。关闭后不再新建备份，已有备份会保留。",
+        "On by default. Backs up the latest save on disk before synthesis. Turn it off to skip new backups and keep any existing backup.")
+end
+
+local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
+    if type(rows)~="table" or #rows==0 then return nil,tr("请先选择配对","No pairs selected.") end
+    if not search or not search.byId or not search.db or not search.db.skills then
+        return nil,tr("无法读取亲本及技能资料，请重新搜索","Could not read the parents or their talents. Run the search again.")
+    end
+    local entries,used={},{}
+    local bySpecies={}
+    local offspring={total=#rows,kinds={},unidentified=0,newKinds=0}
+    local registered=priorities.known(search.raw,search.input and search.input.previousBirths)
+    local points=0
+    for i=1,#rows do
+        local r=rows[i]
+        if type(r)~="table" then return nil,tr("无法核对所选配对，请重新搜索","Could not verify the selected pairs. Run the search again.") end
+        local a,b=search.byId[r.a],search.byId[r.b]
+        if not a or not b or a==b or used[r.a] or used[r.b] then
+            return nil,tr("无法核对这批配对的亲本，请重新搜索","Could not verify the parents in this batch. Run the search again.")
+        end
+        if not parents.validTrees(a.skills) or not parents.validTrees(b.skills) or not parents.validTrees(r.skills) then
+            return nil,tr("无法核对这批配对的技能树，请重新搜索","Could not verify the talents in this batch. Run the search again.")
+        end
+        used[r.a],used[r.b]=true,true
+        local info=inheritance(search,r,routeCache)
+        if inspected then inspected[r]=info end
+        collectChanges(entries,search,r,i,info)
+        points=points+(r.spend or r.cost or 0)
+        if r.species and r.species~="" then
+            local kind=bySpecies[r.species]
+            if not kind then
+                local data=search.db.species and search.db.species[r.species]
+                kind={id=r.species,name=data and data.name~="" and data.name or r.name or r.species,
+                    count=0,new=registered and not registered[r.species]}
+                bySpecies[r.species]=kind
+                offspring.kinds[#offspring.kinds+1]=kind
+                if kind.new then offspring.newKinds=offspring.newKinds+1 end
+            end
+            kind.count=kind.count+1
+        else
+            offspring.unidentified=offspring.unidentified+1
+        end
+    end
+    table.sort(offspring.kinds,function(a,b)
+        if a.count~=b.count then return a.count>b.count end
+        if a.name~=b.name then return a.name<b.name end
+        return a.id<b.id
+    end)
+    -- All other carriers survive this batch, so only these parents and their
+    -- selected offspring contribute to the roster-wide difference.
+    local changes={decreases={},increases={}}
+    local finals=search.index and search.index.terminal
+    local stock=search.raw and search.raw.monsters and parents.stock(search.raw.monsters)
+    local finalDelta,newFinals=0,0
+    for id,item in pairs(entries) do
+        local n=item.added-item.removed
+        if n~=0 then
+            local list=n<0 and changes.decreases or changes.increases
+            item.count=math.abs(n)
+            if stock then
+                item.stockBefore=stock[id] or 0
+                item.stockAfter=item.stockBefore+n
+            end
+            list[#list+1]=item
+            if finals and finals[id] then
+                finalDelta=finalDelta+n
+                if stock and (stock[id] or 0)==0 and n>0 then newFinals=newFinals+1 end
+            end
+        end
+    end
+    reserves.sortBySeries(changes.decreases)
+    reserves.sortBySeries(changes.increases)
+    local result=destructive("all",tr("核对所选配对","Review selected pairs"),
+        (tr("共 %d 对，消耗 %d 只亲本，投入 %d 技能点。","Selected pairs: %d. Parents consumed: %d. SP to spend: %d.")):format(#rows,2*#rows,points))
+    result.offspring=offspring
+    result.confirmText=result.confirmText.."\n"..tr("预计子代 %d 只，共 %d 种","Expected offspring: %d across %d species"):format(offspring.total,#offspring.kinds)
+    if offspring.unidentified>0 then
+        result.confirmText=result.confirmText..tr("，另有 %d 只种族未知"," (%d with unknown species)"):format(offspring.unidentified)
+    end
+    local highlights={}
+    if finalDelta~=0 then
+        highlights[#highlights+1]=(tr("毕业树净%s %d 份","Net endgame talent %s: %d")):format(finalDelta>0 and tr("增","gain") or tr("减","loss"),math.abs(finalDelta))
+    end
+    if newFinals>0 then highlights[#highlights+1]=(tr("补齐此前未持有的毕业树 %d 种","previously unowned endgame talents: %d")):format(newFinals) end
+    if offspring.newKinds>0 then highlights[#highlights+1]=tr("预计新开图鉴 %d 种","new species expected: %d"):format(offspring.newKinds) end
+    if #highlights>0 then result.confirmText=result.confirmText.."\n"..table.concat(highlights,tr("，",", "))..tr("。",".") end
+    local warning=autoBackup==false
+        and tr("自动备份已关闭。本批不会新建备份，已有备份会保留。","Auto backup is off. This batch will not create a backup. Any existing backup will be kept.")
+        or tr("开始前会备份最近写入磁盘的游戏存档，替换上次批量备份。","Starting this batch replaces the previous backup with the latest save written to disk.")
+    result.confirmText=result.confirmText.."\n"..warning
+    result.confirmTitle=tr("核对批量合成","Review batch")
+    result.confirmLabel=tr("确认并开始合成","Confirm and start synthesis")
+    result.cancelLabel=tr("返回预览","Back to preview")
+    result.skillChanges=changes
+    result.reviewRows=rows
+    return result
+end
+function M.batchConfirmation(search,rows,autoBackup)
+    return batchConfirmation(search,rows,{},nil,autoBackup)
+end
+
+-- The parent count belongs to the search snapshot, even after the user
+-- changes which pairs are selected. Pair constraints never subtract a parent.
+local function eligibility(c)
+    local excluded={}
+    local function add(count,name)
+        if count>0 then excluded[#excluded+1]=("%d   %s"):format(count,name) end
+    end
+    add(c.level,tr("低于 %d 级","Below level %d"):format(c.minLevel))
+    add(c.team,tr("保护出战和替补","Protect party and reserves"))
+    add(c.favorite,tr("保护喜欢的怪物","Protect favourites"))
+    add(c.maxed,tr("保护强化 +100","Protect +100 monsters"))
+    add(c.maxPlus,tr("强化超过 +%d","Enhancement above +%d"):format(c.plusCap))
+    add(c.trees,tr("技能树不符合条件","Talent tree requirements not met"))
+    add(c.locked,tr("已锁材料","Locked parents"))
+    add(c.other,tr("其他保护或数据异常","Other protections or invalid data"))
+    add(c.target or 0,tr("不符合指定技能目标","Outside the chosen talent goal"))
+    local sections={{label=tr("%d 级及以上共 %d 只","Level %d and above: %d monsters"):format(c.minLevel,c.atLevel),
+        text=tr("牧场共 %d 只，筛选后可用 %d 只。","Roster: %d   ·   Eligible after filters: %d"):format(c.total,c.eligible),role="ok"}}
+    if #excluded>0 then
+        sections[#sections+1]={label=tr("排除原因（每只只计首个原因）","Exclusions by first matching reason"),text=table.concat(excluded,"\n"),role="warn"}
+    end
+    local pairs=c.pairStats
+    if pairs then
+        if pairs.sampled then
+            sections[#sections+1]={label=tr("清理牧场","Paddock cleanup"),
+                text=tr("路线筛选覆盖全部候选，清理统计基于精选的 %d 种配对。","All candidates were checked for goals. Cleanup results use a shortlist of %d pairs."):format(pairs.sampled)}
+        end
+        local discovery=pairs.discovery
+        if discovery then
+            local note=tr("每种只计一次。候选可能共用亲本或受预留限制，未必能在同一批合成。","Each species counts once. Shared parents or reserves may prevent you from obtaining every candidate in one batch.")
+            if (discovery.added or 0)>0 then
+                note=note.."\n"..tr("原计划已包含最终核对时补回的 %d 种。","Entries restored during final checks and included in the plan: %d"):format(discovery.added)
+            end
+            sections[#sections+1]={
+                label=tr("新图鉴　原计划 %d 种 / 初筛候选 %d 种","New entries   ·   Original plan %d / Candidates %d"):format(discovery.planned,discovery.offered),
+                text=note,role="ok"}
+        end
+        local u=pairs.unmatched
+        if u then
+            local reasons={}
+            local function why(n,reason)
+                if n>0 then reasons[#reasons+1]=("%d   %s"):format(n,reason) end
+            end
+            why(u.route,tr("留作怪物目标的材料","Set aside for monster goals"))
+            why(u.gap,tr("与所有其他亲本的技能点差都超限","SP gap too large with every partner"))
+            why(u.none,tr("没有通过预留和配方检查的搭档","No partner passed reserve and recipe checks"))
+            why(u.busy,tr("合适的搭档已配对或留给怪物目标","Suitable partners already paired or reserved for goals"))
+            why(u.loss,tr("与剩余搭档合成会减少毕业或预留技能","Remaining options would lose endgame or reserved talents"))
+            why(u.batch,tr("仍有备选搭档，本批按优先级和继承限制未选用","Alternatives left out by batch priorities or inheritance limits"))
+            if (pairs.withheld or 0)>0 then
+                reasons[#reasons+1]=tr("为保住毕业技能和预留份数，暂缓 %d 对。","Endgame and reserve checks held back %d pairs."):format(pairs.withheld)
+            end
+            sections[#sections+1]={label=tr("本批 %d 对，使用 %d 只，剩余 %d 只","Plan: %d pairs   ·   Parents used: %d   ·   Unpaired: %d"):format(pairs.planned,pairs.planned*2,u.total),
+                text=table.concat(reasons,"\n"),role="ok"}
+        end
+        sections[#sections+1]={
+            label=tr("检查 %d 种组合，%d 种通过初筛","Combinations checked: %d   ·   Passed first checks: %d"):format(pairs.checked,pairs.offers),
+            text=tr("技能点差超限 %d 对，受技能或材料预留限制 %d 对。","Excluded by SP gap: %d   ·   By talent or parent reserves: %d"):format(pairs.gap,pairs.reserve).."\n"..
+                tr("其他条件排除 %d 种。不同组合可能用到同一只亲本，本批每只只能用一次。","Other exclusions: %d. Combinations can share a parent. Each parent can be used only once."):format(pairs.checked-pairs.gap-pairs.reserve-pairs.offers)}
+    end
+    sections[#sections+1]={label=tr("最大技能点差","Max SP difference").."   "..(c.gap or tr("不限","Any")),
+        text=tr("技能点差只在配对时检查。子代能继承预留技能时，亲本仍可参与合成。","The SP gap applies only to pairs. Parents can still be used if the offspring inherits the reserved talents.")}
+    return {screen="eligibility",title=tr("亲本筛选明细","Parent eligibility"),sections=sections}
+end
+
+function M.preview(p)
+    local modes={all=tr("全选","Select all"),manual=tr("手动选择","Custom selection"),upgrades=tr("只选有进化的配对","Select evolutions"),graduates=tr("只选新增毕业技能","Select endgame gains")}
+    local s=p.scope
+    local hasExclusions=s.excluded and next(s.excluded)~=nil
+    if hasExclusions then modes.all=tr("重新全选","Select all") end
+    local confirmation
+    local routeCache,inspected={},{}
+    if p.actionable and #p.rows>0 then
+        local reason
+        confirmation,reason=batchConfirmation(p.search,p.rows,routeCache,inspected,p.autoBackup)
+        if not confirmation then return M.status(reason) end
+    end
+    p.planKey=p.planKey or {}
+    local model={screen="preview",title=tr("配对预览","Pairs"),rows={},actions={},fitPairs=true,planKey=p.planKey}
+    local parts={}
+    if s.mode=="manual" then parts[#parts+1]=modes.manual end
+    if p.report then
+        local g=p.report
+        parts[#parts+1]=(tr("定向培育 · %s　现有 %d 份，合成后预计 %d 份，目标 %d 份","Target: %s   ·   Owned: %d   ·   After synthesis: %d   ·   Goal: %d")):format(label(p.search.db.skills,g.target),g.before,g.after,g.wanted)
+    else parts[#parts+1]=tr("清理牧场","Paddock cleanup") end
+    if p.search.wantedRoute then
+        local count=0
+        for _,r in ipairs(p.rows) do if r.wantedTarget then count=count+1 end end
+        parts[#parts+1]=count>0 and tr("目标路线已选 %d 对","%d selected pairs advance monster goals"):format(count) or
+            tr("本批未选中目标路线配对","No monster goal steps selected in this batch")
+    end
+    if p.resume then parts[#parts+1]=tr("续做上次批次","Resuming last batch") end
+    local points,upgrades,combos=0,0,0
+    -- The first selected pair for each missing species earns the label.
+    -- Rebuild from the selection after an exclusion or a change of offspring.
+    local registered=priorities.known(p.search.raw,p.search.input and p.search.input.previousBirths)
+    local discoveries,newCount={},0
+    for _,r in ipairs(p.rows) do
+        if registered and r.species and r.species~="" and not registered[r.species] and not discoveries[r.species] then
+            discoveries[r.species]=r.a
+            newCount=newCount+1
+        end
+        points=points+(r.cost or r.spend or 0)
+        upgrades=upgrades+#(r.upgrades or {})
+        combos=combos+#(r.combinations or {})
+    end
+    if registered and #s.base>0 then
+        table.insert(parts,1,tr("已选新图鉴 %d 种","New entries selected: %d"):format(newCount))
+    end
+    if #s.base>0 then parts[#parts+1]=(tr("双技能合成 %d 条","Two-talent fusions: %d")):format(combos) end
+    model.metrics={{label=tr("可用亲本","Eligible parents"),value=#p.search.eligible..tr(" 只","")},
+        {label=tr("已选配对","Selected pairs"),value=("%d / %d"):format(#p.rows,#s.base)},
+        {label=tr("计划投入","Planned SP"),value=points..tr(" 点","")},{label=tr("技能进化","Evolutions"),value=upgrades..tr(" 条","")}}
+    if p.search.filterCounts then model.metrics[1].report=eligibility(p.search.filterCounts) end
+    if #s.base>0 then
+        model.filters={}
+        for i,mode in ipairs({"all","upgrades","graduates"}) do
+            model.filters[i]={id="filter_"..mode,label=modes[mode],active=s.mode==mode and not (mode=="all" and hasExclusions)}
+        end
+    end
+    if #s.base==0 then
+        parts[#parts+1]=p.report and (p.report.before>=p.report.wanted and tr("目标份数已齐","Target reached") or tr("本代无可用配对，可查看路线","No available pair this generation. Check the route.")) or tr("当前条件下无可用配对","No pairs meet the current settings.")
+    end
+    model.description=table.concat(parts,tr("　｜　","   |   "))
+    for i,base in ipairs(s.base) do
+        local r=s.byParent[base.a] or base
+        local checked=s.byParent[base.a]~=nil
+        local info=inspected[r] or inheritance(p.search,r,routeCache)
+        local sections=skillSections(info,p.search.db.skills)
+        local first,second=p.search.byId[r.a],p.search.byId[r.b]
+        local lost,wasted,actual,cap=priorities.enhancement(first,second,r.rank)
+        if actual and (lost<0 or wasted<0) then
+            local note=lost<0 and tr("已有强化减少 %d","Existing enhancement lost: %d"):format(-lost)
+                or tr("等级奖励溢出 %d","Unused level bonus: %d"):format(-wasted)
+            table.insert(sections,1,{label=tr("强化等级","Enhancement"),role="warn",
+                text=("+%d → +%d  ·  %s"):format(math.max(first.plus,second.plus),cap,note)})
+        end
+        sections[#sections+1]={label=tr("亲本一","Parent 1"),text=parent(first,p.search.db)}
+        sections[#sections+1]={label=tr("亲本二","Parent 2"),text=parent(second,p.search.db)}
+        if p.report and r.goalSkill and r.goalSkill~=p.report.target then
+            sections[#sections+1]={label=tr("本代先培育","This generation's target"),text=label(p.search.db.skills,r.goalSkill),role="value"}
+        end
+        local grade=grades[r.rank] or "?"
+        local tag=#(r.combinations or {})>0 and tr(" · 双材料"," · Fusion") or ""
+        if r.wantedTarget then
+            sections[#sections+1]={label=tr("想要的怪物","Wanted monsters"),text=label(p.search.db.species,r.wantedTarget),role="ok"}
+            tag=tag..(r.wantedFinal and tr(" · 最终目标"," · Goal") or tr(" · 路线材料"," · Ingredient"))
+        end
+        local heading=tr("%s　%s 级","%s   Rank %s"):format(r.name,grade)
+        local badge=checked and discoveries[r.species]==r.a and ("["..tr("新图鉴","New entry").."] ") or ""
+        model.rows[i]={id=base.a,label=("%d. %s%s [%s]%s"):format(i,badge,r.name,grade,tag),heading=heading..(actual and ("  +"..actual) or ""),
+            selected=checked,sections=sections,parents=parentName(first,p.search.db).." × "..parentName(second,p.search.db),
+            actions={action("toggle",checked and tr("排除","Exclude") or tr("选入","Include"))}}
+    end
+    if p.report then
+        model.actions[#model.actions+1]=action("route",tr("培养步骤","Breeding steps"))
+    else
+        model.actions[#model.actions+1]=action("goals",tr("选择技能目标","Choose talent goal"))
+    end
+    if confirmation then
+        model.actions[#model.actions+1]=confirmation
+    end
+    return model
+end
+local function releaseAction(id,name,target)
+    local a=destructive(id,name,target.."\n\n"..tr("解除后，这些亲本可用于清理牧场和其他目标。其他保护规则仍然有效。",
+        "These parents can be used for paddock cleanup and other goals. All other protections still apply."))
+    a.confirmTitle=tr("解除材料预留","Release materials")
+    a.confirmLabel=name
+    a.cancelLabel=tr("返回","Back")
+    return a
+end
+
+function M.steps(report,locked)
+    local lines=report.lines
+    local sections,actions={},{}
+    local function block(label,first,limit,role)
+        if first<limit then sections[#sections+1]={label=label,text=table.concat(lines,"\n",first,limit-1),role=role} end
+    end
+    local finish=#lines+1
+    local owned=report.ownedStart or finish
+    local materials=report.materialStart or finish
+    local follow=report.followStart or finish
+    block(tr("本批产出","This batch"),2,owned,"ok")
+    block(tr("已有成品","Already owned"),owned,materials,"ok")
+    block(tr("材料与缺口","Ingredients and gaps"),materials,follow,"value")
+    block(tr("下一步","Next step"),follow,finish,"warn")
+    if next(report.reserved or {}) then
+        actions[#actions+1]=action("reserve",tr("预留这些材料","Reserve these materials"))
+    end
+    if locked then actions[#actions+1]=releaseAction("unreserve",tr("解除本目标预留","Release target reserves"),lines[1]) end
+    actions[#actions+1]=action("back",tr("返回预览","Back to preview"))
+    return {screen="route",title=tr("培养步骤","Breeding steps"),description=lines[1],sections=sections,actions=actions}
+end
+
+function M.materials(raw,db,locks)
+    local rows={}
+    local byId={}
+    for _,monster in ipairs(raw.monsters) do byId[monster.id]=monster end
+    for _,id in ipairs(locks.targets) do
+        local names={}
+        for uid in pairs(locks.byTarget and locks.byTarget[id] or {}) do
+            local m=byId[uid]
+            if m then names[#names+1]=parent(m,db) end
+        end
+        table.sort(names)
+        local title=label(db.skills,id)
+        rows[#rows+1]={id=id,label=title.."  ("..#names..")",heading=title,
+            detail=#names>0 and table.concat(names,"\n\n") or tr("当前没有可预留的实际亲本","No current parents can be reserved."),
+            detailActions={releaseAction("unlock",tr("解除材料预留","Release materials"),title.."  ("..#names..")")}}
+    end
+    return {screen="locks",title=tr("已锁材料","Locked parents"),rows=rows,
+        description=tr("为技能目标锁定的亲本不会用于清理牧场或其他目标。","Parents locked for a talent goal are skipped during cleanup and for other goals."),
+        emptyText=tr("先选择技能目标，再在培养步骤中预留亲本。","Choose a talent goal, then reserve parents in Breeding steps."),
+        actions={action("goals",tr("选择技能目标","Choose talent goal")),action("back",tr("返回预览","Back to preview"))}}
+end
+
+function M.settings(s)
+    return {screen="settings",title=tr("配对规则","Pairing rules"),
+        rulePages={{id="parents",label=tr("亲本筛选","Parent filters")},{id="priorities",label=tr("合成优先级","Synthesis priorities")}},
+        priorityOrder=priorities.normalize(s.priorities),priorityOptions=priorityView.options(),generation=s.generation,
+        fields={{id="minLevel",section=tr("候选亲本","Eligible parents"),label=tr("最低亲本等级","Minimum parent level"),type="number",value=s.minLevel or 10,min=10,max=100,step=10,slider=true,
+                caption=tr("范围 10 至 100 级","Level 10–100"),help=tr("10 至 100 级。两只亲本都达到这个等级，才会进入配对。","Both parents must meet this minimum, from level 10 to 100.")},
+            {id="maxPlus",section=tr("候选亲本","Eligible parents"),label=tr("最高强化","Max plus value"),type="number",value=s.maxPlus,min=0,max=100,step=10,slider=true,
+                caption=tr("范围 +0 至 +100","+0 to +100"),help=priorityView.plusHelp()},
+            {id="maxPointGap",section=tr("候选亲本","Eligible parents"),label=tr("最大技能点差","Max SP difference"),type="number",value=s.maxPointGap or -1,min=0,max=9999,step=10,allowUnlimited=true,
+                caption=tr("已加点数与剩余点数合计","Includes spent and unspent SP"),help=tr("分别加总每只亲本已投入和剩余的技能点，再比较两只的差值。","Compares the parents' total SP, counting spent and unspent points.")},
+            {id="onlyTwoSkills",section=tr("候选亲本","Eligible parents"),label=tr("只考虑两条技能树","Exactly two talent trees"),type="toggle",value=s.onlyTwoSkills==true,
+                help=tr("开启时双方都须恰好有两条树。关闭时，一至三条树可以互配。","When enabled, both parents must have exactly two trees. Otherwise, parents with one to three trees can pair.")},
+            {id="protectFavorite",section=tr("保护名单","Protected monsters"),sectionRole="green",label=tr("保护喜欢的怪物","Protect favourites"),type="toggle",value=s.protectFavorite~=false,
+                help=tr("开启后，标记为喜欢的怪物会从候选亲本中排除。","Exclude monsters marked as favourites from the parent pool.")},
+            {id="protectTeam",section=tr("保护名单","Protected monsters"),sectionRole="green",label=tr("保护出战和替补","Protect party and reserves"),type="toggle",value=s.protectTeam~=false,
+                help=tr("开启后，出战和替补栏中的怪物都受保护。","Protect all monsters in the active party and reserve slots.")},
+            {id="protectMaxPlus",section=tr("保护名单","Protected monsters"),sectionRole="green",label=tr("保护强化 +100","Protect +100 monsters"),type="toggle",value=s.protectMaxPlus~=false,
+                help=priorityView.plusProtectionHelp()}},
+        actions={action("applySettings",tr("重新搜索","Search again")),action("back",tr("返回","Back"))}}
+end
+M.quotas=reserves.list
+M.quota=reserves.editor
+M.action=action
+return M

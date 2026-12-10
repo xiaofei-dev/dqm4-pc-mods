@@ -1,0 +1,205 @@
+local locale=require("synth_locale")
+local tr=locale.t
+local M={}
+local names=require("local_names").skills
+local parents=require("parent_policy")
+local lineage=require("skill_lineage")
+
+local statOrder={HP=1,MP=2,["攻击力"]=3,["防御力"]=4,["敏捷"]=5,["智力"]=6}
+local function narrow(s)
+    return (s:gsub(utf8.charpattern,function(char)
+        local c=utf8.codepoint(char)
+        if c>=0xff01 and c<=0xff5e then return string.char(c-0xfee0) end
+        return char
+    end))
+end
+
+local function series(tree)
+    -- Prefer the verified catalog spelling when the active locale uses an alias.
+    local name=narrow(names[narrow(tostring(tree.id))] or tree.name):gsub("%s+","")
+    local stat,tier=name:match("^(.-)提升(%d+)$")
+    if stat and statOrder[stat] then return statOrder[stat],stat,tonumber(tier) end
+    local element=name:match("^(.-)之心$")
+    if element then return 7,element,1 end
+    element=name:match("^(.-)之精髓$")
+    if element then return 7,element,2 end
+    local sortName=tree.name or tree.label
+    return 8,sortName and narrow(sortName):lower() or name,0
+end
+
+local boosterTiers={I=1,II=2,III=3,IV=4}
+function M.boosterAlias(name)
+    local stat,tier=name:match("^(.-)%s+[Bb]ooster%s+([IV]+)$")
+    local n=boosterTiers[tier]
+    return n and (stat..n.." "..stat.." "..n.." "..stat.." Booster "..n) or ""
+end
+
+-- Use the same family and tier order wherever a list of skills is shown.
+-- Index binary recipes once per catalog, without expanding the route tree.
+function M.fusions(index)
+    local recipes=index and index.recipes or {}
+    local out={}
+    for _,outputs in pairs(recipes.special or {}) do
+        for _,id in ipairs(outputs) do out[id]=true end
+    end
+    for id,groups in pairs(recipes.groups or {}) do
+        if #groups==2 then
+            for _,a in ipairs(groups[1]) do
+                for _,b in ipairs(groups[2]) do if a~=b then out[id]=true; break end end
+                if out[id] then break end
+            end
+        end
+    end
+    return out
+end
+
+function M.facets(reserves)
+    local list={{id="all",label=tr("全部","All")},{id="owned",label=reserves and tr("路线有库存","In stock") or tr("已持有","Owned")},
+        {id="missing",label=tr("未持有","Missing")},{id="fusion",label=tr("双材料","Fusion")}}
+    if reserves then list[#list+1]={id="reserved",label=tr("已设预留","With reserves")} end
+    return list
+end
+
+function M.sortBySeries(rows)
+    for _,row in ipairs(rows) do
+        if not row.group then row.group,row.family,row.tier=series(row) end
+    end
+    table.sort(rows,function(a,b)
+        if a.group~=b.group then return a.group<b.group end
+        if a.family~=b.family then return a.family<b.family end
+        if a.tier~=b.tier then return a.tier<b.tier end
+        return tostring(a.id)<tostring(b.id)
+    end)
+end
+
+local function customMinimum(stage)
+    if stage.quota~=stage.suggested then
+        return (tr("手动设置 %d 份","Custom minimum: %d")):format(stage.quota)
+    end
+end
+
+local function recommendation(stage)
+    local info=stage.info
+    local lines={stage.label.."  ×"..stage.suggested}
+    local modes,total={},0
+    for _,pair in ipairs({{"pve","PvE"},{"pvp","PvP"},{"coop",tr("共斗","Co-op")}}) do
+        local copies=info.team and info.team[pair[1]]
+        if copies and copies>0 then
+            modes[#modes+1]=pair[2].." ×"..copies
+            total=total+copies
+        end
+    end
+    if info.coopRare then
+        lines[#lines+1]=tr("共斗稀有或衍生技能","Rare or evolved co-op talent")
+    elseif info.fallback then
+        lines[#lines+1]=tr("保留最后一份，供其他配法使用。","Keep the last copy for other builds.")
+    elseif total==0 then
+        lines[#lines+1]=info.unique and tr("专属技能","Signature talent")
+            or (info.evolved and tr("进阶技能","Evolved talent") or tr("备用配法","Alternative build"))
+    end
+    if total>0 then lines[#lines+1]=table.concat(modes,"  ·  ") end
+    if (total>0 or info.coopRare) and stage.suggested>total then
+        lines[#lines+1]=tr("额外培养备用","Extra training copies").." ×"..(stage.suggested-total)
+    end
+    return table.concat(lines,"\n")
+end
+
+local function finishRow(row,chain,paused)
+    local keep
+    local custom=customMinimum(row)
+    if paused then
+        keep=custom and (custom.."\n"..tr("预留已暂停。","Reserves are paused."))
+            or (tr("已设置 %d 份，当前暂停生效。","Minimum set to %d. Reserves are paused.")):format(row.quota)
+    elseif row.quota==0 then keep=custom or tr("未设置最低份数。","No minimum set.")
+    elseif row.held<row.quota then keep=(tr("现有 %d 份，还差 %d 份。","Owned: %d. Still needed: %d.")):format(row.held,row.quota-row.held)
+    elseif row.held==row.quota then keep=(tr("现有 %d 份，刚好达到下限。","Owned: %d, exactly the minimum.")):format(row.held)
+    else keep=(tr("现有 %d 份，超出下限 %d 份。","Owned: %d. Available above the minimum: %d.")):format(row.held,row.held-row.quota) end
+    if custom and row.quota>0 and not paused then keep=custom.."\n"..keep end
+    row.sections={{label=tr("本阶预留","Minimum for this tier"),text=keep}}
+    row.memberIds={}
+    local aliases,stages,reasons={},{},{}
+    for _,stage in ipairs(chain) do
+        row.memberIds[#row.memberIds+1]=stage.id
+        aliases[#aliases+1]=stage.label.." "..stage.id.." "..(names[narrow(stage.id)] or "").." "..M.boosterAlias(stage.label)
+        if stage.group<7 then aliases[#aliases+1]=stage.family..stage.tier end
+        row.facets.owned=row.facets.owned or stage.held>0
+        row.facets.reserved=row.facets.reserved or stage.quota>0
+        local summary=(tr("%s　持有 %d","%s   Owned: %d")):format(stage.label,stage.held)
+        local override=stage~=row and customMinimum(stage)
+        if override then summary=summary.."  ·  "..override
+        elseif stage.quota>0 then summary=summary..(tr("　预留 %d","   Reserved: %d")):format(stage.quota) end
+        stages[#stages+1]=summary
+        if stage.info then reasons[#reasons+1]=recommendation(stage) end
+        if stage~=row and (stage.quota>0 or stage.suggested>0) then
+            row.detailActions[#row.detailActions+1]={id="editQuota",targetId=stage.id,label=tr("调整","Edit ")..stage.label..tr("预留"," reserve")}
+        end
+    end
+    row.keywords=table.concat(aliases," ")
+    if #chain>1 then
+        row.sections[#row.sections+1]={label=tr("升级顺序与库存","Evolution line and stock"),text=table.concat(stages,"\n")}
+        if row.quota>row.held then
+            row.sections[#row.sections+1]={label=tr("低阶材料","Lower-tier ingredients"),text=paused and tr("预留已暂停。","Reserves are paused.") or
+                tr("按最高阶缺口保护可用的低阶材料，允许继续向上升级。","If the final tier is below its target, usable lower tiers are protected and can still evolve.")}
+        end
+    end
+    if #reasons>0 then
+        row.sections[#row.sections+1]={label=tr("推荐预留依据","Suggested reserves"),text=table.concat(reasons,"\n")}
+    end
+end
+
+function M.list(items,raw,policy,index)
+    local held=parents.stock(raw.monsters)
+    local quotas=policy.configuredThresholds or policy.thresholds
+    local paused=policy.quotasPaused
+    local t={screen="quotas",title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,pageSize=8,rows={},
+        searchHint=tr("搜索技能或系列，如「智力」或「HP4」","Find a talent or line, e.g. Wisdom or HP4"),
+        description=paused and tr("全部技能预留已暂停。下表保留你的设置，当前按原优先级配对。","Reserves are paused. Your settings are saved and normal pairing priorities apply.") or
+            (next(quotas) and tr("列表显示最高阶。选中后可分别调整第 3、4 阶的预留。","Select the final tier to set separate minimums for tiers III and IV.") or
+            tr("所有预留均为 0，当前按原优先级配对。","All reserves are zero. Normal pairing priorities apply.")),
+        columns={{label=tr("技能树","Talent")},{label=tr("持有","Owned"),width=56},{label=tr("预留","Minimum"),width=56}},
+        facets=M.facets(true),
+        actions={{id="toggleQuotas",label=paused and tr("启用技能预留","Enable reserves") or tr("暂停全部预留","Pause reserves")}}}
+    local byId={}
+    for _,tree in ipairs(items) do
+        local group,family,tier=series(tree)
+        local n,quota=held[tree.id] or 0,quotas[tree.id] or 0
+        byId[tree.id]={id=tree.id,label=tree.name,heading=tree.name,group=group,family=family,tier=tier,
+            pageGroup=group<8 and (group.."/"..family) or nil,
+            cap=index and index.caps and index.caps[tree.id],held=n,quota=quota,
+            suggested=policy.suggested and policy.suggested[tree.id] or 0,
+            info=policy.reserveDetails and policy.reserveDetails[tree.id],
+            cells={{text=tostring(n),role=n>0 and "title" or "hint"},
+                {text=tostring(quota),role=quota>0 and not paused and "ok" or "hint"}},
+            facets={},
+            detailActions={{id="editQuota",label=tr("调整预留份数","Edit minimum")}}}
+    end
+    local fusion=M.fusions(index)
+    local chains=index and index.lineage or lineage.build(byId,index and index.recipes or {})
+    for id,row in pairs(byId) do
+        if not byId[chains.after[id]] then
+            local chain={row}
+            local previous=chains.before[id]
+            while byId[previous] do
+                table.insert(chain,1,byId[previous])
+                previous=chains.before[previous]
+            end
+            finishRow(row,chain,paused)
+            -- A stocked lower tier can coexist with a missing final tier.
+            row.facets.missing=row.held==0
+            for _,stage in ipairs(chain) do if fusion[stage.id] then row.facets.fusion=true end end
+            t.rows[#t.rows+1]=row
+        end
+    end
+    M.sortBySeries(t.rows)
+    return t
+end
+
+function M.editor(id,name,n,defaultN,paused)
+    return {screen="quota-"..id,title=name,
+        description=(paused and tr("预留已暂停。以下设置会在启用后生效。","Reserves are paused. This setting takes effect when you enable them. ") or "")..
+            (tr("推荐预留 %d 份。填 0 取消本阶下限，升级材料随上阶缺口调整。","Suggested minimum: %d. Set 0 to remove the minimum for this tier. Lower tiers are protected as needed for higher tiers.")):format(defaultN),
+        fields={{id="copies",label=tr("本阶最低份数","Minimum copies"),type="number",value=n,min=0,max=99}},
+        actions={{id="applyQuota",label=tr("保存预留","Save minimum")},{id="defaultQuota",label=tr("恢复推荐值","Use suggested")},
+            {id="quotas",label=tr("返回技能列表","Back to talents"),back=true,discardEdits=true}}}
+end
+return M

@@ -1,0 +1,119 @@
+# Release versions and build history
+
+Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod uses its public version in Mod Hub and its ZIP filename. The startup line in the UE4SS log also includes a three-digit build number. Use the mod name, version and build together when reporting an issue.
+
+| Build | Mod Hub version | Identification |
+| --- | --- | --- |
+| 000 | 1.0.0 | First release baseline. Use the original archive hashes below. |
+| 001 | 1.0.1 | Previous test installation. Use the original archive hashes below. |
+| 002 | 1.0.0 | Previous test builds of all three mods. |
+| 003 | 1.0.0 | Game Pace and Minimap Explorer. Localized gamepad help, steadier scouting movement and active map layer tracking. |
+| 003 | 1.0.0 | Synthesis Assist. Contextual guide, adaptive pair list and a single confirmation flow. |
+| 004 | 1.0.0 | Synthesis Assist only. Optional hover tips for controls, talent trees and review. |
+| 005 | 1.0.0 | Synthesis Assist only. Gamepad navigation, guarded batch review and a localized controller guide. |
+| 006 | 1.0.0 | Synthesis Assist only. Isolate input while Mod Hub is open and dismiss result notices automatically. |
+| 004 | 1.0.0 | Game Pace and Minimap Explorer. Recover from expired sequence players, map layers and textures after travel. |
+| 005 | 1.0.0 | Minimap Explorer. Follow the active dungeon floor and native crop during movement. Show confirmed mini medals on the circular map and clear collected markers. |
+| 007 | 1.0.0 | Synthesis Assist. Reject interrupted stick shortcuts and prevent closing Mod Hub from stopping a batch. |
+| 008 | 1.0.0 | Synthesis Assist. Verify automatic party placement, capture fast clicks, save pairing rules automatically and manage up to eight goals in a dedicated view. |
+| 009 | 1.0.0 | Synthesis Assist. Show search progress, separate page controls from list rows, recover missed navigation clicks and filter goals by known recipes. Explain recovery mismatches and keep repeat searches within the remaining pairs. |
+| 010 | 1.0.0 | Synthesis Assist. Distinguish two talents that share a native name stem using their innate owners and the localized catalogue. |
+| 011 | 1.0.0 | Synthesis Assist. Browse the game during a search, inspect missing Monsterpedia ingredients and reserve separate talent copies for PvE, PvP and co-op. |
+| 012 | 1.0.0 | Synthesis Assist. Reorder enhancement protection, preview rank caps and keep +100 parents out of all batches. |
+| 013 | 1.0.0 | Synthesis Assist. Add autosaved +100 parent protection, enabled by default. Expand training reserves, cover 15 rare egg talents and fusions, and allocate inheritance slots against remaining shortages. |
+| 006 | 1.0.0 | Minimap Explorer. Give mini medals priority, filter five categories on each map and cycle the area map filter with F7. |
+| 014 | 1.0.0 | Synthesis Assist. Let parents pass on reserved talents, explain exclusions and offer optional rank X protection. Customize both shortcuts, open results automatically and review 200 SP talents. |
+| 007 | 1.0.0 | Minimap Explorer. Follow reused dungeon pages, avoid duplicate and wrong-floor markers, and redraw the 13 collectible icons. |
+| 015 | 1.0.0 | Synthesis Assist. Retry competing reserve matches, preserve eligible route pairs, defer optional upgrades and refresh shortcut hints after rebinding. |
+| 005 | 1.0.0 | Game Pace. Clarify dash speed and travel settings across all languages. Include the offline guide. |
+| 008 | 1.0.0 | Minimap Explorer. Correct the status for independent marker categories. Include the offline guide. |
+| 016 | 1.0.0 | Synthesis Assist. Show the configured level threshold and explain unpaired parents. Preserve ingredient locks across roster changes, clarify controls and include the offline guide. |
+| 017 | 1.0.0 | Synthesis Assist. Keep the green protection indicator after repeated toggles and controller focus changes. |
+| 018 | 1.0.0 | Synthesis Assist. Reassign occupied partners after inheritance checks and validate each larger batch. |
+| 009 | 1.0.0 | Minimap Explorer. Scale the scrolling terrain with the icons and distinguish stacked dungeon paths. |
+| 006 | 1.0.0 | Game Pace. Link to Mod Hub on Nexus and include standalone installation, update and removal instructions. |
+| 010 | 1.0.0 | Minimap Explorer. Link to Mod Hub on Nexus and include standalone installation, update and removal instructions. |
+| 019 | 1.0.0 | Synthesis Assist. Link to Mod Hub on Nexus and include standalone installation, update and removal instructions. |
+| 007 | 1.0.0 | Game Pace. Place Language above the speed controls on a single page and group dependent options under their switches. |
+| 011 | 1.0.0 | Minimap Explorer. Align marker scaling with the scrolling minimap image. Place Language above both map groups and identify the map on every row. |
+| 020 | 1.0.0 | Synthesis Assist. Check the game's naming and paddock options at search, preview, confirmation and before each pair. Stop if either option cannot be verified. |
+| 008 | 1.0.0 | Game Pace. Restore Running, Tempo and Scouting tabs and move Language to General. |
+| 012 | 1.0.0 | Minimap Explorer. Restore Minimap and Area map tabs and move Language to General. |
+| 021 | 1.0.0 | Synthesis Assist. Check the active parent screen before handling shortcuts. Ignore stale rooms and avoid scanning the entire interface in the field. |
+| 022 | 1.0.0 | Synthesis Assist. Keep the last copy of shared talents, retry missed Monsterpedia entries with equivalent parents and show distinct discoveries in the preview. |
+| 023 | 1.0.0 | Synthesis Assist. Compare alternative multi-generation recipes, retry unsafe first steps with other parents and show current pairs separately from later steps. |
+| 024 | 1.0.0 | Synthesis Assist. Recheck deep recipes against a shared inventory, preserve later ingredients between searches and shorten large paddock cleanup. |
+| 025 | 1.0.0 | Synthesis Assist. Check promotion thresholds and four-grandparent routes, prioritize complete goals and apply +100 protection on the next search. Retire the rank X switch. |
+| 026 | 1.0.0 | Synthesis Assist. Open monster planning directly, retire the species list and set aside named ingredients for unfinished routes. |
+| 027 | 1.0.0 | Synthesis Assist. Add the default-on F4 save backup option, keep history in both modes and reconsider routes as ingredients become available. |
+| 028 | 1.0.0 | Synthesis Assist. Start new profiles at level 50, +20 and a 100 SP gap. Preserve saved filters. |
+| 029 | 1.0.0 | Synthesis Assist. New profiles start at level 30, up to +50 enhancement and a 100 SP gap. Existing preferences are preserved. |
+| 013 | 1.0.0 | Minimap Explorer. Use build-specific positions observed in game and newly discovered objects for the area map. |
+
+Builds 000 and 001 were numbered retrospectively. A copy of the original 1.0.0 archive can share a filename with a newer build. The [release audit](release-audit.md) identifies the current downloads.
+
+## Historical ZIP hashes
+
+| Build | Mod | SHA-256 |
+| --- | --- | --- |
+| 000 | Game Pace | `781961b2e215d90bd0abeecd63336056da426646d9b15b7e68234016efe0b7f4` |
+| 000 | Minimap Explorer | `41d60328e434bb1d836ae96152f075a8c63f3064e8c64610868448512d64de80` |
+| 000 | Synthesis Assist | `8286c8fc44d8afb96ed849bafd0c58f32ba6f8550e7f88788a5948c58255ca46` |
+| 001 | Game Pace | `1e30d23d5806aec7d75ceddcbd27952d1210a6f3198cbf66851710affeb5886e` |
+| 001 | Minimap Explorer | `eb837886c0cb48decec944685bb39528b65e8871fe4b122fec4811f7adbe26d3` |
+| 001 | Synthesis Assist | `5bb90ddb6afc0e988ca2c9bae6afe9882555499ca51a0dca7c5e9a274c1c4dea` |
+| 002 | Game Pace | `3fb1a40b9bb215857f1e8b5e0b3d25e28dd043b94af52954fcc797524b0e4064` |
+| 002 | Minimap Explorer | `6ad01d7e7d5d4940df0a65ae087eab5053c6f8356b3b04d6c2c423859faa4d68` |
+| 002 | Synthesis Assist | `4df880cb25e3ed4eedb11f9d30f26a74e678dd0f050d3bb4f85a3ab442f5f285` |
+| 003 | Synthesis Assist | `68490be6c0ed940e31cc11c8979e934cb99b3ac544d84d9da6ddbbe3bf7dc554` |
+| 004 | Synthesis Assist | `e3c002c3aa7c4913fffd5860e08b0d29fe8052348afafa7171bc78cdf7302cc8` |
+| 004 | Minimap Explorer | `f334bbc04544b2e9eaa7c21cae737cafc87ae488e02e95c31a521eb74a33780c` |
+| 005 | Synthesis Assist | `176b07dc93a8720e72bfc206a56857701cbfa13a315ed6036763b8023317127e` |
+| 003 | Game Pace | `fe53e60bd524776f038fa0079435332c1990a6235d04c900fc8c40339c54f3e5` |
+| 003 | Minimap Explorer | `ee744716f618d2b92984ee7b461ed30b6a1327cb281dbd7820cea4a92dfed0f7` |
+| 006 | Synthesis Assist | `dc4b3b18d7014e80ea9e3eb0edde1da23aa5ae5adf0a6db77f3eb52d1eaa8059` |
+| 007 | Synthesis Assist | `ca6fa7f2de4c5b16baba959077256f793a412621cdbf60f1c28503d20406c450` |
+| 008 | Synthesis Assist | `c30232f70f703ae6e9064e4cb9304e33bc119249a1b57142e0b097962f97c2f9` |
+| 009 | Synthesis Assist | `e7ade555bef456f0677859da0acdec9a53e6e1ceb32255b7188a06c6dcae8f7f` |
+| 010 | Synthesis Assist | `f2f1b05c8569e8704ff3caac578bb0a090e56ee63948a8102c52651112e4d0c4` |
+| 011 | Synthesis Assist | `8bace337c3a459ac66eb65c3f825a90a5aeed56278e02c6a33ce84999cd32447` |
+| 012 | Synthesis Assist | `8c26f9469d370e75edeac0f97bd62a00a35d4b6ad55df75e88c8bfb96e3ac954` |
+| 005 | Minimap Explorer | `db0bda96e0b2bf50d0ee753da8af03d5b1255d768a90bdecb1a331be832f0f07` |
+| 013 | Synthesis Assist | `6c3cff3e9c10b059236cc7644975cb25a6b5451d9a199db15188ca7df1817d80` |
+| 006 | Minimap Explorer | `1d0ce85626009e419f9a775dfa6d529d97cba4fbda1f28135a8cd825dd1eb096` |
+| 014 | Synthesis Assist | `3984dc48628259eb55a4ad0c1f4cbf6c99f99ef314453c3bd0f7c8f20d2cc61e` |
+| 004 | Game Pace | `63c6a90c8b46dd378547177ca8c297e06f29db953b43b57db9c78b44798fc29e` |
+| 007 | Minimap Explorer | `8542e6157e6b5a7c179bacafd36a23b3c2beef4ab07c41b9d6d113e02c8fb347` |
+| 015 | Synthesis Assist | `d55b5dcb296bac04e97bd766ee9a440349452db8be5e12177564c9af19f07d2c` |
+| 016 | Synthesis Assist | `29a9ca42c32073e4d482256d021582bac37acc480af4bd7882d1c13b332d31e8` |
+| 017 | Synthesis Assist | `83371ac371fc00e63f39a9dc1f55c764c50946aa110f2aeb03cb2b830a28e396` |
+| 008 | Minimap Explorer | `836f8661dff5b3c6aa61371d61544d4cceebfe157a2508baf11e8c3108be3563` |
+| 005 | Game Pace | `47d9dea98ea0aced676cd3688da802098836179f04841ad57b6c258c4abb8f8e` |
+| 009 | Minimap Explorer | `e92c8a199312848b66b9cdbd8f898871761739e1b3b675cf767f9b7b5d4cfc7e` |
+| 018 | Synthesis Assist | `761412985cf10640fd291d6917de405116d6e73b0edb4bc351385786c31d3036` |
+| 006 | Game Pace | `09cd409ad2660808f1049c0f1e6e9f889af2c6afa95026b02745874e37745c30` |
+| 010 | Minimap Explorer | `30cd36b0910748121ce24813b19640bd761093e4c2562fd50f1f5e5cd104689e` |
+| 019 | Synthesis Assist | `a6ca67d95dc7e22b2debc3e0812d668eb77954a20d3995cbcd52cf8a8f229aff` |
+| 007 | Game Pace | `9c46bb75791cf3b12780d296145be404508f44307ac3d43cc051baad5505f111` |
+| 011 | Minimap Explorer | `052989e6de46941021969bc09504dbef763afb40f8a7bb9e9529e8523e5f3ffd` |
+| 020 | Synthesis Assist | `a0d91c0646603c78135533c630330116e4990c88d384560297cac9700ad11f1e` |
+| 021 | Synthesis Assist | `79f434f5a4c797995e29ad0c00340654a32edd9ee1f06c9f0d7634f862aa1951` |
+| 022 | Synthesis Assist | `e36679119aa5c7d952ae70c96eb6893a4582dc6aa2914c1b51cfa79ba9d6081a` |
+| 023 | Synthesis Assist | `f1d2f8d24508c48b7414628b18065ba5dc96f3a2c7aeb68ec4ece87c25e1075e` |
+| 024 | Synthesis Assist | `492d3019a191b5b4f0bc9e533058dea4cff77116a5d481b73443a196b1c06519` |
+| 025 | Synthesis Assist | `d491371b1cbe6b7f899a8ecba1ab413386cbb7972f155a7d7c5a7e3235bc9633` |
+| 026 | Synthesis Assist | `f5dd977c8dc4303ee7c79026fedb5c66bb2bc0695d68e8e82236475407de2489` |
+| 027 | Synthesis Assist | `4a8d1616399cb549e0e6997fbda661ccd07086e654400612bfdee21131b0bf61` |
+| 028 | Synthesis Assist | `7fd4c216b90448421c0d0afd088f3fff13e3d767d3fea7fbafd6b2db73a8f1c7` |
+| 012 | Minimap Explorer | `2e28df317a0f4d3961246cca5c8dca7dcc68bce5c625b23bb4b2a6361f4a4c07` |
+| 008 | Game Pace (prior guide) | `261539532be29eef1ec1216d24febd1cdd89851a60904be72f53e5dc7b614653` |
+
+## Building a revision
+
+Increment the build number in the affected mod's startup line in `Scripts/main.lua`. When changing a public version, update that line and the Mod Hub registration together. Game Pace registers its version in `Scripts/pace_settings.lua`. The two other mods register in `Scripts/main.lua`.
+
+Run `python tools/package.py --mod GamePace` to produce one ZIP and its local JSON record under `build/manifests/`. Substitute `MinimapExplorer` or `SynthesisAssist` to build another mod. Each record identifies the archive, file count, version, build and SHA-256 digest. Keep the stable baseline outside the package directory and reuse it across development builds.
+
+To regenerate the included map icons, install Node.js with `sharp` and run `node tools/draw_icons.cjs mods/MinimapExplorer/Icons`. Players do not need either dependency.
+
+Run `python tools/package.py --verify` to compare each ZIP against its runtime files and any matching local record. A fresh checkout can verify the archive contents directly. Run `python tools/check_release.py` to verify the release audit, guides, build history and download identity together.

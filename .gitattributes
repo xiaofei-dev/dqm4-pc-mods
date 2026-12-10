@@ -1,0 +1,5 @@
+* text=auto eol=lf
+/mods/** -text whitespace=trailing-space,cr-at-eol
+*.zip binary
+*.dll binary
+*.png binary

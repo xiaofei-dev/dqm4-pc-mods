@@ -1,0 +1,91 @@
+"""Check page boundaries in design units, including a late Slate layout pass."""
+import unittest
+
+from lupa.lua54 import LuaRuntime
+from mod_paths import SYNTH_SCRIPTS
+
+
+class PagedLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.vm=LuaRuntime()
+        self.vm.globals().scripts=SYNTH_SCRIPTS.as_posix()
+        self.vm.execute("""
+            package.path=scripts..'/?.lua;'..package.path
+            P=require('mouse_panel')
+            function make(screen,n)
+                local pair=screen=='preview'
+                local columns=not pair and screen~='goals'
+                local model={screen=screen,fitPairs=pair,queryable=not pair,rows={},
+                    columns=columns and {} or nil,metrics=pair and {} or nil,
+                    skillCostFilter=screen=='quotas' or screen=='goals'}
+                for i=1,n do model.rows[i]={id=i,label='Item '..i} end
+                return P.bind(nil,model,function() error('paging must not dispatch an action') end)
+            end
+            function roundTrip(s)
+                local first,total,n=P.page(s)
+                local seen={}
+                P.turnPage(s,-1)
+                assert(s.page==1)
+                for p=1,total do
+                    local rows=P.page(s)
+                    assert(s.page==p and rows[1].id==s.selected)
+                    for _,row in ipairs(rows) do
+                        assert(not seen[row.id],row.id)
+                        seen[row.id]=true
+                    end
+                    P.turnPage(s,1)
+                end
+                assert(s.page==total)
+                for i=1,n do assert(seen[i],i) end
+                for p=total,1,-1 do
+                    assert(s.page==p and P.page(s)[1].id==s.selected)
+                    P.turnPage(s,-1)
+                end
+                assert(s.page==1 and s.selected==1)
+            end
+        """)
+
+    def test_4k_planning_pager_has_its_own_space_even_with_a_stale_geometry(self):
+        self.vm.execute("""
+            local s=make('wanted',53)
+            local rect=P.window(s,{height=690,width=996},3840,2160,2)
+            P.fitRows(s,rect.height,rect.width)
+            assert(#P.page(s)==10) -- No secondary monster tab consumes a row.
+            -- Available height from the observed 4K row and pager positions.
+            local observed=(1800-1127)/(2160/936)
+            local usable=P.listSpace(690,348,549,290,141,1)
+            assert(usable==291 and P.listSpace(690,nil,549,290,141,1)==291)
+            assert(P.listSpace(690,observed,nil)==observed)
+            P.measurePairs(s,690,996,usable,true)
+            assert(s.pageCapacity==9 and s.pageCapacity*31<=observed)
+            roundTrip(s)
+        """)
+
+    def test_all_lists_first_last_and_reverse_including_partial_pages(self):
+        self.vm.execute("""
+            for _,screen in ipairs({'preview','wanted','quotas','goals'}) do
+                for _,size in ipairs({{440,760,73},{560,920,231},{690,996,291},{900,1300,477}}) do
+                    local s=make(screen,83)
+                    local pitch=s.model.columns and 31 or 40
+                    P.fitRows(s,size[1],size[2])
+                    P.measurePairs(s,size[1],size[2],size[3],true)
+                    assert(s.pageCapacity*pitch<=size[3],screen)
+                    roundTrip(s)
+                end
+            end
+        """)
+
+    def test_click_before_measurement_never_rebounds_or_skips_following_rows(self):
+        self.vm.execute("""
+            for _,available in ipairs({227,351}) do
+                local s=make('wanted',53)
+                P.fitRows(s,690,996)
+                P.turnPage(s,1)
+                assert(s.page==2 and s.selected==11)
+                P.measurePairs(s,690,996,available,true)
+                assert(s.page==2 and P.page(s)[1].id<=11)
+                P.turnPage(s,-1)
+                assert(s.page==1 and s.selected==1)
+                roundTrip(s)
+            end
+        """)

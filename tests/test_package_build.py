@@ -1,0 +1,93 @@
+"""Verify version metadata without replacing any release downloads."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+import json
+from pathlib import Path
+from shutil import copytree, ignore_patterns
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = spec_from_file_location("mod_packager", ROOT / "tools/package.py")
+packager = module_from_spec(spec)
+spec.loader.exec_module(packager)
+
+
+class PackageBuildTests(unittest.TestCase):
+    def setUp(self):
+        workspace = TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.addCleanup(setattr, packager, "ROOT", packager.ROOT)
+        packager.ROOT = self.root
+        copytree(ROOT / "docs", self.root / "docs")
+
+    def test_independent_archives_and_local_manifests(self):
+        with redirect_stdout(StringIO()):
+            for mod, (stem, _) in packager.MODS.items():
+                copytree(ROOT / "mods" / mod, self.root / "mods" / mod, ignore=ignore_patterns("GUIDE.md"))
+                packager.package(mod, False)
+                packager.package(mod, True)
+                archive, = (self.root / "packages").glob(f"{stem}-*.zip")
+                manifest, = (self.root / "build/manifests").glob(f"{archive.stem}-build-*.json")
+                data = json.loads(manifest.read_text("utf-8"))
+                self.assertEqual(data["mod"], mod)
+                self.assertEqual(data["archive"], archive.name)
+                self.assertEqual(archive.name, f"{stem}-{data['version']}.zip")
+                self.assertRegex(data["build"], r"^[0-9]{3}$")
+                self.assertEqual(data["sha256"], sha256(archive.read_bytes()).hexdigest())
+                with ZipFile(archive) as package:
+                    self.assertEqual(data["files"], len(package.namelist()))
+                    self.assertEqual(package.namelist()[0], f"{packager.INSTALL}/{mod}/enabled.txt")
+                    entry = package.read(f"{packager.INSTALL}/{mod}/Scripts/main.lua").decode()
+                    self.assertIn(f"{data['version']} build {data['build']} ", entry)
+                    guide = package.read(f"{packager.INSTALL}/{mod}/GUIDE.md")
+                    self.assertEqual(guide, (self.root / "docs" / (stem.lower() + ".md")).read_bytes())
+
+                # ZIP comments alter the digest while keeping every file intact.
+                with ZipFile(archive, "a") as package:
+                    package.comment = b"changed"
+                with self.assertRaisesRegex(ValueError, "local build manifest"):
+                    packager.package(mod, True)
+                manifest.unlink()
+                packager.package(mod, True)
+                self.assertFalse(manifest.exists())
+
+    def test_stale_guide_and_unexpected_player_files_block_publication(self):
+        with redirect_stdout(StringIO()):
+            folder = self.root / "mods/GamePace"
+            copytree(ROOT / "mods/GamePace", folder, ignore=ignore_patterns("GUIDE.md"))
+            archive, _, build = packager.package("GamePace", False)
+            original = archive.read_bytes()
+            guide = self.root / "docs/game-pace.md"
+            text = guide.read_text("utf-8")
+            guide.write_text(text.replace("build " + build, "build 999"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "guide"):
+                packager.package("GamePace", False)
+            for broken in (text.replace(packager.HUB_PAGE, "https://example.org"),
+                           text + "\n[Install](https://github.com/xiaofei-dev/dqm4-mods#installation)",
+                           text.replace("GamePace/Scripts/main.lua", "ModHub/Scripts/main.lua")):
+                with self.subTest(guide=broken[-80:]):
+                    guide.write_text(broken, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "public Mod Hub"):
+                        packager.package("GamePace", False)
+                    self.assertEqual(original, archive.read_bytes())
+            guide.write_text(text, encoding="utf-8")
+            (folder / "settings").mkdir()
+            (folder / "settings/local.lua").write_text("return {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unexpected runtime file"):
+                packager.package("GamePace", False)
+            self.assertEqual(original, archive.read_bytes())
+
+    def test_inconsistent_or_ambiguous_startup_version_is_rejected(self):
+        prefix = f"{packager.INSTALL}/GamePace/"
+        files = {prefix + "enabled.txt": b"", prefix + "Scripts/pace_settings.lua": b'version="1.0.0"'}
+        tag = b'print("[GamePace] 1.0.0 build 003 loaded.")\n'
+        for entry in (tag.replace(b"1.0.0", b"1.0.1"), tag + tag, tag.replace(b"003", b"3")):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "startup build"):
+                files[prefix + "Scripts/main.lua"] = entry
+                packager.release_identity("GamePace", files)

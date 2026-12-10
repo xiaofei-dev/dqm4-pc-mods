@@ -1,0 +1,97 @@
+"""Check the actual workshop hover strings, without starting the game."""
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+from mod_paths import SYNTH_SCRIPTS
+
+
+class HoverActionTests(unittest.TestCase):
+    def setUp(self):
+        vm = self.vm = LuaRuntime()
+        vm.globals().scripts = SYNTH_SCRIPTS.as_posix()
+        vm.execute("""
+            package.path=scripts..'/?.lua;'..package.path
+            locale=require('synth_locale')
+            H=require('hover_actions')
+        """)
+
+    def test_all_actions_in_each_language_in_one_session(self):
+        self.vm.execute("""
+            local screens={
+                preview='tabPreview settings skills monsters guide recovery toggle all filter_all filter_upgrades filter_graduates',
+                settings='parents priorities minLevel maxPlus maxPointGap onlyTwoSkills protectFavorite protectTeam protectMaxPlus unlimited applySettings discovery enhancement diversity talents rank raise lower reset',
+                goals='goals route quotas locks copies target cleanup browseCleanup searchQuery clearQuery costFilter',
+                route='reserve unreserve',
+                locks='unlock',
+                quotas='editQuota toggleQuotas facet_all facet_owned facet_reserved',
+                ['quota-123']='copies applyQuota defaultQuota',
+                wanted='wantedEnabled enableWanted disableWanted addWanted removeWanted facet_selected wantedDone search',
+                wantedDone='continueWanted removeWanted',
+                review='talents offspring skillDetail excludePair excludeReviewPair backToTotals confirmBatch costFilter',
+                recovery='resume discard',
+                running='stop',
+            }
+            local english={}
+            local function check(code,key,text)
+                assert(type(text)=='string' and text:find('%S'),code..'/'..key)
+                assert(utf8.len(text) and not text:find(utf8.char(0xfffd),1,true),key)
+                assert(not text:find('[%c]') and not text:find('%%[ds]'),key)
+                assert(utf8.len(text)<=170,code..'/'..key..'/'..text)
+                if code=='en' then english[key]=text
+                else assert(text~=english[key],code..'/'..key..' fell back to English') end
+            end
+            local codes=locale.option('').values
+            assert(#codes==9 and codes[1]=='en')
+            for _,code in ipairs(codes) do
+                locale.set(code)
+                check(code,'setting',H.setting())
+                check(code,'description',H.description())
+                for screen,ids in pairs(screens) do
+                    for id in ids:gmatch('%S+') do
+                        check(code,screen..'/'..id,H.action(id,screen))
+                    end
+                end
+                assert(H.action('all','preview')~=H.action('confirmBatch','preview'))
+                assert(H.action('filter_all','preview')~=H.action('facet_all','quotas'))
+                assert(H.action('copies','goals')~=H.action('copies','quota-1'))
+                assert(H.action('talents','settings')~=H.action('talents','preview'))
+                assert(H.action('enableWanted')~=H.action('disableWanted'))
+                assert(H.action('protectX','settings')==nil,code)
+                for _,old in ipairs({'kept','keepSpecies','unkeepSpecies','facet_kept'}) do
+                    assert(H.action(old,'wanted')==nil,code..'/'..old)
+                end
+            end
+            locale.set('en')
+            assert(H.action('rank','settings')==english['settings/rank'])
+            assert(H.setting()==english.setting)
+        """)
+
+    def test_reuses_settings_and_priority_help(self):
+        self.vm.execute("""
+            local ui=require('workshop_ui')
+            for _,code in ipairs(locale.option('').values) do
+                locale.set(code)
+                local settings=ui.settings({maxPlus=0})
+                for _,field in ipairs(settings.fields) do
+                    assert(H.action(field.id,'settings')==field.help,code..'/'..field.id)
+                end
+                for id,option in pairs(settings.priorityOptions) do
+                    assert(H.action(id,'settings')==option.help,code..'/'..id)
+                end
+                local preview=ui.workspace({screen='preview'})
+                for _,tab in ipairs(preview.tabs) do assert(H.action(tab.id,'preview')) end
+                assert(H.action(preview.lastBatch.id,'preview'))
+            end
+        """)
+
+    def test_review_is_distinct_from_execution_and_unknown_actions_are_silent(self):
+        self.vm.execute("""
+            assert(H.action('all','preview'):find('No parents or SP',1,true))
+            assert(H.action('confirmBatch','preview'):find('last save on disk',1,true))
+            assert(H.action('resume','recovery'):find('unfinished original pairs',1,true))
+            assert(H.action('discard','recovery'):find('Completed syntheses stay',1,true))
+            assert(H.action('first','preview')==nil)
+            assert(H.action('unknown')==nil and H.action({})==nil and H.action(nil)==nil)
+            assert(H.action('_setting')==nil and H.action('_description')==nil)
+        """)

@@ -1,0 +1,1819 @@
+from pathlib import Path
+import os
+import unittest
+from tempfile import TemporaryDirectory
+
+from lupa.lua54 import LuaRuntime
+
+from mod_paths import SYNTH_SCRIPTS
+
+
+class MousePanelTests(unittest.TestCase):
+    def setUp(self):
+        self.vm = LuaRuntime()
+        self.vm.globals().scripts = SYNTH_SCRIPTS.as_posix()
+        self.vm.execute("package.path=scripts..'/?.lua;'..package.path; require('synth_locale').set('zh-Hans'); P=require('mouse_panel')")
+
+    def test_filter_paging_and_rebind_preserve_named_row_and_draft(self):
+        self.vm.execute("""
+            local rows={}
+            for i=1,318 do rows[i]={id='TREE_'..i,label='技能 '..i} end
+            rows[289].label='攻击力提升4'
+            local model={screen='goals',pageSize=7,rows=rows,
+                fields={{id='copies',type='number',value=1,min=1,max=99}}}
+            local function cb() end
+            local s=P.bind(nil,model,cb)
+            local r,p,count=P.page(s)
+            assert(count==318 and p==46 and r[1].id=='TREE_1')
+            s.page=46; r=P.page(s); assert(#r==3 and r[3].id=='TREE_318')
+            P.filter(s,' 攻击力 '); r=P.page(s)
+            assert(#r==1 and s.selected=='TREE_289')
+            s.draft.copies='17'
+            s=P.bind(s,model,cb); r=P.page(s)
+            assert(s.query=='攻击力' and s.draft.copies=='17' and s.selected=='TREE_289')
+            P.filter(s,'tree_318'); r=P.page(s); assert(r[1].id=='TREE_318')
+            P.filter(s,'不存在'); r,p,count=P.page(s); assert(count==0 and s.selected==nil)
+            model.fieldContext='other-tree'; s=P.bind(s,model,cb); assert(s.draft.copies==1)
+        """)
+
+    def test_full_tree_sp_filter_composes_with_search_and_survives_quota_edit(self):
+        self.vm.execute("""
+            local items,skills,caps={},{},{}
+            for i,cost in ipairs({99,100,149,150,200}) do
+                local id='t'..i
+                caps[id]=cost
+                skills[id]={name='技能'..i}
+                items[i]={id=id,name=skills[id].name}
+            end
+            local raw={monsters={}}
+            local idx={caps=caps}
+            local quota=require('reserve_view').list(items,raw,{thresholds={}},idx)
+            table.insert(items,1,{name='清理牧场'})
+            local goal=require('goal_view').build({items=items,copies=1,cursor=1},raw,{skills=skills},idx)
+            local function cb() error('filter dispatched an action') end
+            for _,model in ipairs({quota,goal}) do
+                local s=P.bind(nil,model,cb)
+                s.minSkillCost=100
+                local rows,_,n=P.page(s)
+                assert(n==4 and rows[1].cap==100)
+                s.minSkillCost=150
+                rows,_,n=P.page(s)
+                assert(n==2 and rows[1].cap==150 and rows[2].cap==200)
+                P.filter(s,'技能4')
+                rows,_,n=P.page(s)
+                assert(n==1 and rows[1].cap==150 and s.selected=='t4')
+                if model.screen=='quotas' then
+                    local edit=P.bind(s,{screen='quota-t4'},cb)
+                    local back=P.bind(edit,model,cb)
+                    assert(back.minSkillCost==150 and back.query=='技能4' and back.selected=='t4')
+                end
+            end
+        """)
+
+    def test_accented_and_fullwidth_talent_names_match_keyboard_queries(self):
+        self.vm.execute("""
+            local model={screen='goals',queryable=true,rows={
+                {id='sword',label='Épée'},{id='fire',label='Großbrand'},
+                {id='hp',label='ＨＰアップ４'},{id='lightning',label='Relámpago'}}}
+            local s=P.bind(nil,model,function() end)
+            for _,case in ipairs({{'epee','sword'},{'ÉPÉE','sword'},{'GROSSBRAND','fire'},
+                {'Hpアップ4','hp'},{'RELAMPAGO','lightning'}}) do
+                P.filter(s,case[1]); local rows,_,count=P.page(s)
+                assert(count==1 and rows[1].id==case[2],case[1])
+            end
+            assert(P.searchText('E'..utf8.char(0x301)..'pe'..utf8.char(0x301)..'e')=='epee')
+        """)
+
+    def test_costly_actions_require_fresh_confirmation_and_numeric_fields(self):
+        self.vm.execute("""
+            local model={screen='settings',fields={
+                {id='gap',type='number',value=50,min=0,max=9999,allowUnlimited=true},
+                {id='fav',type='toggle',value=false}}}
+            local calls={}
+            local function cb(event,id,fields) calls[#calls+1]={event,id,fields} end
+            local s=P.bind(nil,model,cb)
+            local action={id='all',destructive=true}
+            s.draft.gap='1e5'; P.action(s,action,'a')
+            assert(s.error and not s.confirm and #calls==0)
+            s.draft.gap='不限'; P.action(s,action,'a'); assert(s.confirm)
+            P.confirm(s,false); P.confirm(s,true); assert(#calls==0)
+            P.action(s,action,'a'); s=P.bind(s,model,cb); P.confirm(s,true); assert(#calls==0)
+            P.action(s,action,'a'); P.confirm(s,true); P.confirm(s,true)
+            assert(#calls==1 and calls[1][1]=='all' and calls[1][2]=='a')
+            assert(calls[1][3].gap==-1 and calls[1][3].fav==false)
+            s.draft.gap=''
+            P.action(s,{id='applySettings'}); assert(s.error and #calls==1)
+            P.action(s,{id='back'}); assert(not s.error and #calls==2 and calls[2][1]=='back')
+            P.action(s,{id='quotas',discardEdits=true}); assert(calls[3][1]=='quotas')
+        """)
+
+    def test_quota_editor_returns_to_filtered_tree_after_resort(self):
+        self.vm.execute("""
+        local cb=function() end
+        local function tree(k) return {id=k,label='恢复 '..k} end
+        local list={screen='quotas',pageSize=2,rows={tree('A'),tree('B'),tree('C'),tree('D'),tree('E')}}
+        local s=P.bind(nil,list,cb)
+        P.filter(s,'恢复'); s.page=2; P.page(s); assert(s.selected=='C')
+        -- The player clicks D's row action while C is selected.
+        local editor=P.bind(s,{screen='quota-D',fields={{id='copies',value=1}}},cb)
+        editor.draft.copies=5
+        list.rows={tree('D'),tree('A'),tree('B'),tree('C'),tree('E')}
+        local result=P.bind(editor,list,cb); local shown=P.page(result)
+        assert(result.page==1 and result.query=='恢复' and result.selected=='D' and shown[1].id=='D')
+        assert(result.draft.copies==nil and not result.confirm)
+        P.filter(result,'只筛一条'); P.page(result)
+        local manual=P.bind(result,{screen='quota-D'},cb)
+        local empty=P.bind(manual,list,cb); local rows,p,count=P.page(empty)
+        assert(count==0 and #rows==0 and p==1 and empty.selected==nil and empty.query=='只筛一条')
+        local fresh=P.bind(nil,list,cb); assert(fresh.query=='' and fresh.page==1)
+        list.selectedId='E'; local keyboard=P.bind(fresh,list,cb); assert(keyboard.page==3 and keyboard.selected=='E')
+        """)
+
+    def test_editing_saved_intermediate_quota_returns_to_its_route(self):
+        self.vm.execute("""
+            local legacy={id='editQuota',targetId='I2'}
+            local row={id='I4',label='智力提升4',keywords='智力提升2',facets={owned=true},detailActions={legacy}}
+            local list={screen='quotas',facets={{id='owned'}},rows={row}}
+            local edited
+            local function cb(action,id) if action=='editQuota' then edited=id end end
+            local s=P.bind(nil,list,cb)
+            P.filter(s,'智力提升2'); P.facet(s,'owned'); P.page(s)
+            P.action(s,legacy,s.selected); assert(edited=='I2')
+            local editor=P.bind(s,{screen='quota-'..edited},cb)
+            row.detailActions={} -- The old reserve was cleared.
+            local back=P.bind(editor,list,cb)
+            assert(back.selected=='I4' and back.facet=='owned' and back.query=='智力提升2')
+            P.action(back,{id='editQuota'},back.selected); assert(edited=='I4')
+        """)
+
+    def test_window_geometry_is_stable_across_views_and_scales_with_viewport_dpi(self):
+        self.vm.execute("""
+            local ui=require('workshop_ui')
+            local settings=P.bind(nil,ui.workspace(ui.settings({
+                maxPlus=0,maxPointGap=50,protectFavorite=true,protectTeam=true})),function() end)
+            local sw,sh=P.size(settings)
+            local pw,ph=P.size({model={screen='preview',rows={{id='a'}}}})
+            assert(sw==pw and sh==ph)
+            for _,v in ipairs({{1280,720,.75},{1920,1080,1},{3840,2160,2},{3440,1440,1.33}}) do
+                local w,h=P.slotSize(sw,sh,v[1],v[2],v[3])
+                local fx,fy=w*v[3]/v[1],h*v[3]/v[2]
+                assert(fx>.35 and fx<.8 and fy>.50 and fy<.8)
+                local otherW,otherH=P.slotSize(sw,sh,v[1],v[2],v[3]*1.4)
+                assert(math.abs(otherW*1.4-w)<1e-5 and math.abs(otherH*1.4-h)<1e-5)
+                for _,state in ipairs({settings,{model={screen='status'}},{model={screen='wanted'}},
+                    {model={},confirm={action={}}},{model={},confirm={action={skillChanges={decreases={},increases={}}},skill='HP'}}}) do
+                    local r=P.window(state,nil,table.unpack(v))
+                    assert(r.width==sw and r.height==sh and math.abs(w-r.width*r.unit)<.001)
+                    assert(r.x==0 and r.y<0 and r.y-r.height/2>=-r.maxH/2)
+                    local pinned=P.window(state,{width=860,height=480,x=20,y=-18},table.unpack(v))
+                    assert(pinned.width==860 and pinned.height==480 and pinned.x==20 and pinned.y==-18)
+                end
+            end
+            local smallW,smallH=P.slotSize(pw,ph,640,360,1)
+            assert(smallW<640 and smallH<360)
+            assert(P.buttonWidth('返回')<P.buttonWidth('保存并重算'))
+            assert(P.buttonWidth('保存并重算')<sw/3)
+        """)
+
+    def test_each_window_edge_preserves_the_opposite_edge_and_stays_on_screen(self):
+        self.vm.execute("""
+            local state=P.bind(nil,{screen='preview',rows={{id='1'}},pageSize=4},function() end)
+            for _,screen in ipairs({{1280,720,.75},{1920,1080,1},{3840,2160,2},{640,360,1},{3440,1440,1.33}}) do
+                local r=P.window(state,nil,table.unpack(screen))
+                for x=-1,1 do for y=-1,1 do
+                    if x~=0 or y~=0 then
+                        for _,distance in ipairs({-5000,-30,60,5000}) do
+                            local d=P.dragWindow(r,x*distance,y*distance,x,y)
+                            assert(math.abs((d.x-x*d.width/2)-(r.x-x*r.width/2))<.001)
+                            assert(math.abs((d.y-y*d.height/2)-(r.y-y*r.height/2))<.001)
+                            assert(d.width>=r.minW-.001 and d.height>=r.minH-.001)
+                            assert(math.abs(d.x)+d.width/2<=r.maxW/2+.001)
+                            assert(math.abs(d.y)+d.height/2<=r.maxH/2+.001)
+                        end
+                    end
+                end end
+            end
+            local larger=P.window(state,{width=1390,height=800,x=120,y=40},1920,1080,1)
+            local small=P.window(state,larger,640,360,1)
+            assert(math.abs(small.x)+small.width/2<=small.maxW/2+.001)
+            assert(math.abs(small.y)+small.height/2<=small.maxH/2+.001)
+            local rows={}
+            for i=1,55 do rows[i]={id=tostring(i),label=tostring(i)} end
+            local page=P.bind(nil,{screen='preview',rows=rows,pageSize=4,selectedId='23'},function() end)
+            for _,h in ipairs({522,682,482,522}) do
+                P.fitRows(page,h)
+                local selected=false
+                for _,row in ipairs(P.page(page)) do selected=selected or row.id=='23' end
+                assert(selected and page.selected=='23')
+            end
+        """)
+
+    def test_preview_measures_local_list_space_and_preserves_selection(self):
+        self.vm.execute("""
+            local rows={}
+            for i=1,83 do rows[i]={id=i} end
+            local s=P.bind(nil,{screen='preview',rows=rows,fitPairs=true,selectedId=35},function() end)
+            P.fitRows(s,560,920)
+            assert(s.pageCapacity==9 and s.selected==35)
+            assert(not P.measurePairs(s,560,920,0,true))
+            assert(P.measurePairs(s,560,920,326,true))
+            assert(#P.page(s)==8 and s.selected==35 and s.page==5)
+            assert(not P.measurePairs(s,560,920,240,true))
+            P.fitRows(s,800,920)
+            assert(P.measurePairs(s,800,920,562,true))
+            assert(#P.page(s)==14 and s.selected==35 and s.page==3)
+            P.fitRows(s,800,760)
+            assert(P.measurePairs(s,800,760,504,true) and s.pageCapacity==12)
+            s.confirm={}
+            P.fitRows(s,460,760)
+            assert(s.pageCapacity==12 and s.selected==35)
+            s.confirm=nil
+            P.fitRows(s,440,760); assert(s.pageCapacity==6)
+            assert(P.measurePairs(s,440,760,109,true) and s.pageCapacity==2)
+            for n=1,83 do
+                P.page(s,n)
+                local found=false
+                for _,item in ipairs(P.page(s)) do if item.id==n then found=true end end
+                assert(found)
+            end
+        """)
+
+    def test_window_preferences_survive_restart_and_partial_write(self):
+        with TemporaryDirectory() as directory:
+            self.vm.globals().geometry_path = Path(directory, 'window').as_posix()
+            self.vm.execute("""
+                local geometry=require('window_geometry')
+                local first=geometry.open(geometry_path)
+                assert(first.rect==nil)
+                assert(first:save({width=1130.5,height=670.25,x=64.75,y=-12.25}))
+                local second=geometry.open(geometry_path)
+                assert(second.rect.width==1130.5 and second.rect.y==-12.25)
+                assert(second:save({width=1280,height=720,x=0,y=0}))
+                assert(geometry.open(geometry_path).rect.width==1280)
+                local f=assert(io.open(geometry_path..'.0','wb')); f:write('2 123'); f:close()
+                local restored=geometry.open(geometry_path)
+                assert(restored.rect.width==1130.5 and restored.rect.height==670.25)
+                assert(restored:save({width=950,height=700,x=0,y=0}))
+                assert(geometry.open(geometry_path).rect.width==950)
+            """)
+
+    def test_latched_stepper_repeats_once_and_discards_stale_clicks(self):
+        self.vm.execute("""
+            local P=require('mouse_panel')
+            local function yes(fn) return fn()==true end
+            local hit={hover=true,pressed=true,checked=false}
+            function hit:IsHovered() return self.hover end
+            function hit:IsPressed() return self.pressed end
+            function hit:IsChecked() return self.checked end
+            function hit:SetIsChecked(v) self.checked=v end
+            local clicks,states=0,{}
+            local b={latch=hit,enabled=true,repeatable=true,
+                onClick=function() clicks=clicks+1 end,
+                mouseLook=function(look) states[#states+1]=look end}
+            local group={buttons={b}}
+            local function tick(t)
+                local fn=P.release(group,yes,t)
+                if fn then fn() end
+            end
+            tick(0); tick(.39); tick(.40); tick(.52)
+            assert(clicks==2 and #states==1 and states[1]=='pressed')
+            hit.pressed,hit.checked=false,true; tick(.54); tick(.56)
+            assert(clicks==2 and not hit.checked and states[2]=='hovered')
+            hit.hover=false; hit.checked=true; tick(.6); tick(.7)
+            assert(clicks==3 and states[3]=='normal','completed click lost after pointer moved')
+            b.enabled=false; hit.checked=true; tick(.8)
+            b.enabled=true; tick(.9)
+            assert(clicks==3 and not hit.checked)
+            hit.pressed=true
+            local replacement={buttons=group.buttons}
+            P.transferPress(group,replacement,yes)
+            group=replacement
+            assert(group.waitForRelease)
+            tick(1); hit.pressed,hit.checked=false,true; tick(1.1); tick(1.2)
+            assert(not group.waitForRelease and clicks==3 and not hit.checked)
+            hit.checked=true; tick(1.3); tick(1.4)
+            assert(clicks==4)
+            function hit:SetIsChecked() end
+            hit.checked=true; tick(1.5); tick(1.6)
+            assert(clicks==4,'a failed reset replayed an action')
+        """)
+
+    def test_completed_click_with_a_stale_pressed_frame_does_not_eat_the_next_page_click(self):
+        self.vm.execute("""
+            local function yes(f) return f()==true end
+            local function page()
+                local h={checked=true,pressed=true}
+                function h:IsHovered() return true end
+                function h:IsPressed() return self.pressed end
+                function h:IsChecked() return self.checked end
+                function h:SetIsChecked(v) self.checked=v end
+                return {buttons={{latch=h,enabled=true,onClick=function() end}}},h
+            end
+            local first=page()
+            local nextPage,h=page()
+            assert(P.release(first,yes,1))
+            P.transferPress(first,nextPage,yes)
+            h.pressed=false
+            assert(not nextPage.waitForRelease and P.release(nextPage,yes,1.02))
+            assert(not P.release(nextPage,yes,1.03))
+            local held=page()
+            assert(P.release(held,yes,2,nil,1))
+            P.transferPress(held,nextPage,yes)
+            assert(nextPage.waitForRelease,'physical press crossed widget replacement')
+        """)
+
+    def test_pointer_repair_requires_a_full_foreground_gesture_and_never_confirms(self):
+        self.vm.execute("""
+            local function yes(f) return f()==true end
+            local function button(safe)
+                local h={hover=true,checked=false}
+                function h:IsHovered() return self.hover end
+                function h:IsPressed() return false end
+                function h:IsChecked() return self.checked end
+                function h:SetIsChecked(v) self.checked=v end
+                return {latch=h,enabled=true,pointerSafe=safe,onClick=function() end}
+            end
+            local b,c=button(true),button(false)
+            local g={buttons={b,c}}
+            local t=1
+            local function tick(physical)
+                t=t+.016
+                return P.release(g,yes,t,nil,physical)
+            end
+            assert(not tick(1) and not tick(0) and not tick(0)) -- opened while down
+            assert(not tick(1) and not tick(1) and not tick(0))
+            assert(tick(0)==b.onClick)
+            b.latch.checked=true
+            assert(not tick(0) and not b.latch.checked,'late duplicate')
+            assert(not tick(1) and not tick(0))
+            b.latch.checked=true
+            assert(tick(0)==b.onClick and not tick(0),'Slate and fallback both fired')
+            assert(not tick(1) and not tick(-1) and not tick(0) and not tick(0))
+            assert(not tick(1))
+            b.latch.hover=false
+            assert(not tick(1) and not tick(0) and not tick(0))
+            assert(not tick(1) and not tick(0) and not tick(0),'confirmation inferred')
+            b.latch.hover=true
+            assert(not tick(1))
+            P.cancelPointer(g)
+            assert(not tick(0) and not tick(0),'drag / controller handoff')
+            assert(not tick(1) and not tick(0))
+            b.enabled=false
+            assert(not tick(0))
+            b.enabled=true
+            assert(not tick(0))
+            assert(not tick(1) and not tick(0))
+            local replacement={buttons={b,c}}
+            P.transferPress(g,replacement,yes)
+            g=replacement
+            assert(not tick(0) and not tick(0),'release crossed pages')
+            c.latch.checked=true
+            assert(not tick(-1) and not c.latch.checked and not tick(0),'confirmed outside the game')
+            assert(not tick(1) and not tick(0))
+            function b.latch:IsPressed() return true end
+            assert(not tick(0) and not tick(0))
+            function b.latch:IsPressed() return false end
+            assert(tick(0)==b.onClick and not tick(0),'lost late button release')
+            g.waitForRelease=true
+            c.latch.checked=true
+            assert(not tick(-1) and not g.waitForRelease and not c.latch.checked,
+                'a parked cursor blocked controller use after Hub handoff')
+        """)
+
+    def test_native_widget_buttons_fields_and_cancel_then_confirm(self):
+        hub = os.environ.get("DQM4_HUB_SCRIPTS")
+        shipped = Path(hub, "mh/ui.lua") if hub else None
+        if not shipped or not shipped.is_file():
+            self.skipTest("installed Mod Hub UI fixture unavailable")
+        self.vm.globals().hub_widget_source = shipped.read_text(encoding="utf-8-sig")
+        self.vm.execute("""
+            local props={}
+            for _,name in ipairs({'SetBackgroundColor','SetBrushColor','SetPadding','SetSize','SetAnchors',
+                'SetAlignment','SetPosition','SetOffsets','SetAutoSize','SetStretch','SetWidthOverride',
+                'SetHeightOverride','SetMaxDesiredHeight','SetMaxDesiredWidth','SetVerticalAlignment','SetAutoWrapText','SetColorAndOpacity',
+                'SetFont','SetJustification','SetHintText','SetIsEnabled','SetVisibility'}) do
+                props[name]=function() end
+            end
+            local current
+            local function w(kind)
+                return setmetatable({kind=kind,children={},Font={TypefaceFontName='Bold'},alive=true},
+                    {__index=props})
+            end
+            function props:IsValid() return self.alive end
+            function props:GetAddress() return self end
+            function props:IsInViewport() return current==self and not self.detached end
+            function props:IsVisible() return self.visibility~=1 and self.visibility~=2 end
+            function props:SetContent(child) self.children={child}; child.Slot=w('slot'); child.parent=self; return child.Slot end
+            function props:AddChild(child)
+                self.children[#self.children+1]=child; child.Slot=w('slot'); child.parent=self; return child.Slot
+            end
+            props.AddChildToVerticalBox=props.AddChild
+            props.AddChildToHorizontalBox=props.AddChild
+            props.AddChildToCanvas=props.AddChild
+            function props:AddToViewport() current=self end
+            function props:SetVisibility(value) self.visibility=value end
+            function props:SetStretch(value) self.stretch=value end
+            function props:SetAnchors(value) self.anchors=value end
+            function props:SetAlignment(value) self.alignment=value end
+            function props:SetPosition(value) self.position=value end
+            function props:SetSize(value) self.size=value end
+            function props:SetWidthOverride(value) self.width=value end
+            function props:SetHeightOverride(value) self.height=value end
+            function props:SetAutoWrapText(value) self.wrap=value end
+            function props:SetBackgroundColor(value) self.bg=value end
+            function props:SetBrushColor(value) self.brushColor=value end
+            function props:SetBrush(value) self.Background=value end
+            function props:GetScrollOffset() return self.scrollOffset or 0 end
+            function props:SetScrollOffset(value) self.scrollOffset=value end
+            function props:ScrollWidgetIntoView(widget) self.lastFocus=widget end
+            function props:SetToolTip(value) self.tooltip=value end
+            function props:SetStyle(value) self.WidgetStyle=value end
+            function props:SetColorAndOpacity(value) self.fg=value.SpecifiedColor end
+            local vw,vh,dpi=1920,1080,1.0
+            function props:GetViewportSize() return {X=vw,Y=vh} end
+            function props:GetViewportScale() return dpi end
+            function props:RemoveFromParent() self.alive=false; if current==self then current=nil end end
+            function props:Create() local v=w('user'); v.WidgetTree=w('tree'); return v end
+            function props:SetText(t) self.text=t end
+            function props:GetText() return self.text end
+            function props:GetValue() return self.value or 0 end
+            function props:SetValue(n)
+                self.requested=n; self.writes=(self.writes or 0)+1
+                if not self.defer then self.value=n end
+            end
+            function props:HasKeyboardFocus() return self.focus==true end
+            local nativePage,nativeGrid,nativeParent=w('user'),w('grid'),w('favorite-button')
+            nativePage.WidgetTree={RootWidget=nativeGrid}
+            nativeGrid:AddChild(nativeParent)
+            local inputMode,focus,unflushed='both',nativeParent,{}
+            local paused,modeWrites,pauseChanges,standalone=false,0,0,true
+            local level,background,root=w('mating-level'),nativePage,w('room')
+            level.tickEnabled=true
+            local ready=true
+            package.loaded.room_view={inputTargets=function() return level,background,root end}
+            package.loaded.mating_controller={current=function()
+                return {screen='parents_and_child',ready=ready}
+            end}
+            function props:IsStandalone(context) return standalone end
+            function props:IsGamePaused(pc) return paused end
+            function props:SetGamePaused(pc,value) paused=value; pauseChanges=pauseChanges+1; return true end
+            function props:IsActorTickEnabled() return self.tickEnabled end
+            function props:SetActorTickEnabled(on) self.tickEnabled=on end
+            function props:GetIsEnabled() return self.enabled~=false end
+            function props:SetIsEnabled(on) self.enabled=on end
+            function props:GetAllWidgetsOfClass(pc,out)
+                out[1]={get=function() return nativePage end}
+                if current then out[2]={get=function() return current end} end
+            end
+            function props:GetChildrenCount() return #self.children end
+            function props:GetChildAt(i) return self.children[i+1] end
+            function props:HasUserFocus() return focus==self end
+            function props:HasUserFocusedDescendants()
+                local node=focus
+                while node do
+                    if node==self or (self.WidgetTree and node==self.WidgetTree.RootWidget) then return true end
+                    node=node.parent
+                end
+                return false
+            end
+            local function setRoute(mode,pc,w,flush)
+                assert(pc and pc:IsValid())
+                modeWrites=modeWrites+1
+                inputMode,focus=mode,w
+                if flush then unflushed={} end
+            end
+            function props:SetInputMode_UIOnlyEx(pc,w,lock,flush) setRoute('ui',pc,w,flush) end
+            function props:SetInputMode_GameOnly(pc,flush) setRoute('game',pc,nil,flush) end
+            function props:SetInputMode_GameAndUIEx(pc,w,lock,hide,flush) setRoute('both',pc,w,flush) end
+            function props:FlushInput() unflushed={} end
+            props.FlushPressedKeys=props.FlushInput
+            props.FlushPlayerInput=props.FlushInput
+            function props:SetIsFocusable(on) self.bIsFocusable=on end
+            function props:SetUserFocus(pc) focus=self end
+            function props:SetKeyboardFocus() focus=self end
+            function props:SetAllNavigationRules(rule) self.navigationRule=rule end
+            function props:IsPressed() return self.pressed==true end
+            function props:IsHovered() return self.hover==true end
+            function FText(x) return x end
+            function FName(x) return x end
+            function StaticFindObject(path) return w(path:match('%.(.*)$')) end
+            function StaticConstructObject(cls)
+                local o=w(cls.kind)
+                local function brush() return {OutlineSettings={}} end
+                if cls.kind=='Border' then o.Background=brush() end
+                if cls.kind=='Button' then o.WidgetStyle={Normal=brush(),Hovered=brush(),Pressed=brush(),Disabled=brush()} end
+                if cls.kind=='EditableTextBox' then
+                    o.WidgetStyle={TextStyle={Font={}},BackgroundImageNormal={},BackgroundImageHovered={},BackgroundImageFocused={}}
+                end
+                return o
+            end
+            package.loaded['mh.ui']=assert(load(hub_widget_source,'@mh/ui.lua'))()
+            local V=require('search_view')
+            local pc=w('pc'); pc.bShowMouseCursor=false
+            local world=w('World')
+            function pc:GetWorld() return world end
+            local model={screen='preview',title='配对预览',description='审阅亲本',queryable=true,
+                tabs={{id='home',label='配对预览',active=true,disabled=true},{id='settings',label='亲本设置',discardEdits=true}},
+                metrics={{label='可用亲本',value='4 只'},{label='已勾选',value='2 对'}},
+                filters={{id='filter_all',label='全部方案',active=true},{id='filter_upgrades',label='本代进化'}},
+                fields={{id='copies',label='份数',type='number',min=0,max=99,value=1}},
+                rows={{id='pairA',label='第一对',detail='甲 × 乙',actions={{id='toggle',label='排除'}}},
+                      {id='pairB',label='第二对',displayLabel='第二对 · S',detail='丙 × 丁',heading='史莱姆骑士',
+                        sections={{label='亲本一',text='丙'},{label='继承',text='超恢复SP',role='ok'}}}},
+                actions={{id='sampleConfirm',label='确认操作',confirmText='消费两只',destructive=true}}}
+            local events={}
+            local function cb(a,id,values,reviewRows)
+                events[#events+1]={a,id,values,reviewRows}
+                if a=='close' then V.close() end
+            end
+            local function find(root,kind,label)
+                if root.kind==kind and (not label or root.text==label or
+                    (root.children[1] and root.children[1].text==label) or
+                    (kind=='Button' and find(root,'TextBlock',label))) then return root end
+                for _,node in ipairs(root.children) do
+                    local match=find(node,kind,label); if match then return match end
+                end
+            end
+            local function pick(kind,label) return find(current.WidgetTree.RootWidget,kind,label) end
+            local function pageRow(label)
+                local row=assert(pick('Button',label),label)
+                local parent=row.parent
+                while parent do
+                    assert(parent.kind~='ScrollBox','paged list also scrolls: '..label)
+                    parent=parent.parent
+                end
+                return row
+            end
+            local function click(label,dragOut)
+                local b=assert(pick('Button',label),label)
+                b.hover,b.pressed=true,true; V.tick()
+                b.hover,b.pressed=not dragOut,false; V.tick()
+            end
+            -- The background already contains an intentional parent and a favorite.
+            local ranch={parent='manual',favorite=true,cursor=1}
+            local function rawNativeInput(key)
+                if key=='mouse' then
+                    local root=current and current.WidgetTree.RootWidget
+                    local shield=root and root.children[1]
+                    local a=shield and shield.Slot and shield.Slot.anchors
+                    if current and (current.visibility==0 or current.visibility==4)
+                        and a and a.Minimum.X==0 and a.Maximum.X==1 and a.Minimum.Y==0 and a.Maximum.Y==1
+                        and shield.kind=='Button' then return end
+                elseif key=='favorite' then
+                    if paused or (level and not level.tickEnabled) or inputMode=='ui' then return end
+                elseif current and current:HasUserFocusedDescendants() and focus.alive then
+                    local rule=current and current.navigationRule or focus.navigationRule
+                    if key~='gamepad' or rule==2 or rule==3 then return end -- Wrap or Stop at boundary.
+                end
+                if key=='mouse' or key=='enter' then ranch.parent='other'
+                elseif key=='favorite' then ranch.favorite=not ranch.favorite
+                elseif key=='gamepad' then ranch.cursor=ranch.cursor+1 end
+            end
+            local function assertBackgroundBlocked()
+                for _,k in ipairs({'mouse','enter','favorite','gamepad'}) do
+                    rawNativeInput(k)
+                    assert(ranch.parent=='manual' and ranch.favorite and ranch.cursor==1,
+                        k..' modified a native parent, favorite or cursor behind the assistant')
+                end
+            end
+            local function assertBackgroundRestored()
+                assert(not paused,'assistant left the game paused')
+                assert(inputMode=='both','assistant left the native menu in the wrong input mode')
+                assert(focus==nativeParent,'original selection page lost the focused widget')
+                assert(not next(unflushed),'a held key reached the background during handoff')
+                for _,k in ipairs({'mouse','favorite','gamepad'}) do rawNativeInput(k) end
+                assert(ranch.parent=='other' and not ranch.favorite and ranch.cursor==2,'original controls were not restored')
+                ranch.parent,ranch.favorite,ranch.cursor='manual',true,1
+            end
+            local makeWidget=StaticConstructObject
+            StaticConstructObject=function(cls,...)
+                if cls.kind=='VerticalBox' then error('first panel build interrupted') end
+                return makeWidget(cls,...)
+            end
+            assert(not V.panel(pc,model,cb))
+            assert(not V.isPanelOpen() and not pc.bShowMouseCursor)
+            assertBackgroundRestored()
+            StaticConstructObject=makeWidget
+            ready=false
+            assert(not V.panel(pc,model,cb) and level.tickEnabled and background:GetIsEnabled())
+            assertBackgroundRestored()
+            ready=true
+            local setFocus=props.SetUserFocus
+            function props:SetUserFocus(pc)
+                setFocus(self,pc)
+                if self~=nativeParent then error('new focused control disappeared') end
+            end
+            assert(not V.panel(pc,model,cb))
+            assert(not V.isPanelOpen() and not pc.bShowMouseCursor)
+            assertBackgroundRestored()
+            props.SetUserFocus=setFocus
+            paused=true
+            local priorPauseChanges=pauseChanges
+            assert(V.panel(pc,model,cb))
+            assertBackgroundBlocked(); V.close()
+            assert(paused and focus==nativeParent,'assistant released a pre-existing pause or lost focus')
+            assert(pauseChanges==priorPauseChanges,'assistant took ownership of a pre-existing pause')
+            paused=false
+            level,background=w('mating-level'),nativePage
+            level.tickEnabled=true
+            assert(V.panel(pc,model,cb))
+            assert(not paused and not level.tickEnabled and not background:GetIsEnabled())
+            assertBackgroundBlocked()
+            local hubFocus=w('hub')
+            local routed=modeWrites
+            V.tick(); V.tick()
+            assert(routed>0 and modeWrites==routed and inputMode=='both','cursor routed on every frame')
+            focus=hubFocus
+            assert(V.modalLostFocus() and V.coverForHub(true))
+            assert(not current:IsVisible() and not V.padOwner() and not V.canConfirm(pc))
+            assert(not level.tickEnabled and not background:GetIsEnabled() and focus==hubFocus)
+            pc.bShowMouseCursor=false
+            inputMode='game'
+            assert(V.coverForHub(false) and current:IsVisible() and pc.bShowMouseCursor)
+            assert(inputMode=='both' and modeWrites==routed+1,'first click would recapture the viewport')
+            assert(not V.modalLostFocus() and not V.padOwner())
+            V.tick()
+            assert(V.padOwner() and V.canConfirm(pc))
+            V.close()
+            assert(level.tickEnabled and background:GetIsEnabled())
+            assertBackgroundRestored()
+            assert(V.panel(pc,model,cb))
+            local rejectOnce=true
+            function level:SetActorTickEnabled(on)
+                if on and rejectOnce then rejectOnce=false; return end
+                self.tickEnabled=on
+            end
+            V.close()
+            assert(level.tickEnabled or V.hasModal(),'room release failure lost the pending restore')
+            V.tick()
+            assert(level.tickEnabled and not V.hasModal())
+            assertBackgroundRestored()
+            level.tickEnabled,background.enabled=false,false
+            assert(V.panel(pc,model,cb)); V.close()
+            assert(not level.tickEnabled and not background:GetIsEnabled(),'assistant enabled a previously disabled room')
+            level,background=nil,nil
+            nativePage.enabled=true
+            standalone=false; background=nativePage
+            assert(not V.panel(pc,model,cb),'ambiguous online selection page was allowed to take input')
+            assert(not paused and not V.isPanelOpen() and nativePage:GetIsEnabled())
+            assertBackgroundRestored()
+            background=nil
+            local beforeOnline=pauseChanges
+            assert(not V.panel(pc,model,cb) and not paused)
+            V.close(); assert(pauseChanges==beforeOnline)
+            assertBackgroundRestored()
+            standalone=true
+            local atExit=pauseChanges
+            assert(not V.panel(pc,model,cb) and pauseChanges==atExit)
+            V.show(pc,{'Batch complete'},nil,true)
+            assert(not V.hasModal() and not paused and focus==nativeParent and pauseChanges==atExit)
+            V.close(true)
+            function root:GetAddress() return 518 end
+            background=nativePage
+            assert(not V.panel(pc,model,cb) and not paused,'no explicit F6 request')
+            V.beginParentSession(root)
+            ready=false
+            assert(not V.panel(pc,model,cb) and not paused,'parent fade was frozen')
+            ready=true
+            assert(V.panel(pc,model,cb) and paused and not nativePage:GetIsEnabled())
+            assertBackgroundBlocked()
+            assert(not V.panel(pc,{screen='status',title='Result',actions={}},cb))
+            assert(not paused and nativePage:GetIsEnabled(),'root-only fallback leaked into a report')
+            V.close(true)
+            assert(not V.panel(pc,model,cb) and not paused,'F8 left the root armed')
+            level,background=w('mating-level'),nativePage
+            level.tickEnabled=true
+            V.show(pc,{'原有预览'})
+            assert(V.canConfirm(pc))
+            current.detached=true
+            assert(not V.canConfirm(pc) and V.tick()==false and not V.hasModal())
+            assertBackgroundRestored()
+            V.show(pc,{'原有预览'})
+            local legacy=current
+            assertBackgroundBlocked()
+            local constructor=StaticConstructObject
+            StaticConstructObject=function(cls,...)
+                if cls.kind=='ScaleBox' then error('mock unavailable') end
+                return constructor(cls,...)
+            end
+            assert(not V.panel(pc,model,cb) and legacy.alive and current==legacy)
+            assertBackgroundBlocked()
+            StaticConstructObject=constructor
+            local ok,err=V.panel(pc,model,cb); assert(ok,err)
+            assert(not legacy.alive and pc.bShowMouseCursor and V.isPanelOpen())
+            assertBackgroundBlocked()
+            local function checkFonts(node)
+                if node.kind=='TextBlock' or node.kind=='EditableTextBox' then
+                    local font=node.kind=='TextBlock' and node.Font or node.WidgetStyle.TextStyle.Font
+                    assert(font.TypefaceFontName=='Regular' and font.FontObject.kind=='Roboto')
+                    assert(font.Size>0)
+                end
+                for _,child in ipairs(node.children) do checkFonts(child) end
+            end
+            checkFonts(current.WidgetTree.RootWidget)
+            do
+                local original=StaticConstructObject
+                local composite=w('CJK')
+                StaticConstructObject=function(cls,...)
+                    local node=original(cls,...)
+                    local font=cls.kind=='TextBlock' and node.Font or
+                        (cls.kind=='EditableTextBox' and node.WidgetStyle.TextStyle.Font)
+                    if font then font.FontObject=composite; font.TypefaceFontName='CJKFace' end
+                    return node
+                end
+                assert(V.panel(pc,model,cb))
+                local title=pick('TextBlock',model.title).Font
+                local field=pick('EditableTextBox').WidgetStyle.TextStyle.Font
+                for _,font in ipairs({title,field}) do
+                    assert(font.FontObject==composite and font.TypefaceFontName=='CJKFace' and font.Size>0)
+                end
+                StaticConstructObject=original
+                assert(V.panel(pc,model,cb))
+            end
+            local fit=pick('ScaleBox')
+            local shell=current
+            local shield=shell.WidgetTree.RootWidget.children[1]
+            local firstPage=fit.children[1]
+            StaticConstructObject=function(cls,...)
+                if cls.kind=='VerticalBox' then error('mock page build failure') end
+                return constructor(cls,...)
+            end
+            assert(not V.panel(pc,model,cb))
+            assert(current==shell and shell.alive and fit.children[1]==firstPage and pc.bShowMouseCursor)
+            assertBackgroundBlocked()
+            StaticConstructObject=constructor
+            focus=nativeParent -- Replacing an editable page can return Slate focus to the game.
+            assert(V.panel(pc,model,cb) and current==shell)
+            assertBackgroundBlocked()
+            assert(fit.stretch==2 and fit.children[1].width==P.size())
+            assert(fit.Slot.anchors.Minimum.X==.5 and fit.Slot.anchors.Maximum.X==.5)
+            local initialWidth=fit.Slot.size.X
+            vw,vh,dpi=3840,2160,2
+            for _=1,42 do V.tick() end
+            assert(math.abs(initialWidth-fit.Slot.size.X)<.01)
+            assert(pick('TextBlock','可用亲本') and pick('TextBlock','4 只'))
+            assert(pick('Button','配对预览').bg.G>pick('Button','亲本设置').bg.G)
+            do
+                -- Drive the native latch on a real view, then restore the
+                -- older UButton-only fixture to exercise its fallback too.
+                props.AddChildToOverlay=props.AddChild
+                function props:SetHorizontalAlignment(n) self.align=n end
+                function props:SetClickMethod(n) self.method=n end
+                function props:SetRenderOpacity(n) self.opacity=n end
+                function props:SetIsChecked(on) self.checked=on end
+                function props:IsChecked() return self.checked==true end
+                assert(V.panel(pc,model,cb))
+                local function target(label)
+                    local face=assert(pick('Button',label),label)
+                    local layer=face.parent.parent
+                    assert(layer.kind=='Overlay' and #layer.children==2)
+                    local hit=layer.children[2]
+                    assert(hit.kind=='CheckBox' and hit.IsFocusable==false and hit.method==0)
+                    assert(hit.opacity==.01 and hit.Slot.align==0 and face.IsFocusable==false)
+                    return hit
+                end
+                local function tap(label)
+                    local hit=target(label)
+                    hit.checked=true -- A complete click between two Lua ticks.
+                    V.tick(); V.tick()
+                    assert(not hit.checked)
+                end
+                local measures=0
+                function props:GetCachedGeometry() return {Y=174} end
+                function props:GetLocalSize(geo) measures=measures+1; return geo end
+                tap('配对预览'); assert(#events==0)
+                local hit=target('本代进化')
+                hit.pressed,hit.hover=true,false; V.tick() -- Slate hover is one frame late.
+                assert(measures==0,'measurement detached a held control')
+                hit.pressed,hit.hover,hit.checked=false,true,true; V.tick()
+                assert(#events==1 and events[1][1]=='filter_upgrades' and measures==0)
+                V.tick(); V.tick(); V.tick()
+                assert(measures==1 and #events==1,'idle list did not settle after the click')
+                props.GetCachedGeometry,props.GetLocalSize=nil,nil
+                tap('本代进化'); assert(#events==2 and events[2][1]=='filter_upgrades')
+                tap('第二对 · S'); assert(#events==3 and events[3][2]=='pairB')
+                tap('亲本设置'); assert(#events==4 and events[4][1]=='settings')
+                V.startPad(); assert(V.panel(pc,model,cb) and V.padOwner().padActive)
+                tap('确认操作'); assert(V.confirming() and not V.padOwner().padActive)
+                local accept=target('确认并开始合成')
+                accept.hover,accept.pressed=true,true; V.tick()
+                accept.hover,accept.pressed=false,false; V.tick()
+                accept.hover=true; V.tick() -- Move back after releasing elsewhere.
+                assert(V.confirming() and #events==4)
+                accept.checked=true
+                assert(V.coverForHub(true) and V.coverForHub(false))
+                V.tick(); V.tick()
+                assert(V.confirming() and #events==4 and not accept.checked)
+                tap('确认并开始合成')
+                assert(#events==5 and events[5][1]=='sampleConfirm' and not V.confirming())
+                assertBackgroundBlocked()
+                local device=require('pad_input')
+                local savedReader=device.pointer
+                local physical=0
+                device.pointer=function() return physical end
+                assert(V.panel(pc,model,cb))
+                local tab=target('亲本设置')
+                tab.checked=true
+                assert(V.coverForHub(true) and V.coverForHub(false))
+                assert(not tab.checked and #events==5)
+                tap('亲本设置')
+                assert(#events==6 and events[6][1]=='settings','Hub swallowed first click')
+                tab=target('亲本设置')
+                tab.hover=true
+                physical=1; V.tick()
+                physical=0; V.tick(); V.tick()
+                assert(#events==7 and events[7][1]=='settings','missing tab recovery')
+                tab.hover=false
+                tap('确认操作')
+                local final=target('确认并开始合成')
+                final.hover=true
+                physical=1; V.tick()
+                physical=0; V.tick(); V.tick()
+                assert(#events==7 and V.confirming(),'native confirmation bypassed')
+                final.checked=true; physical=-1; V.tick()
+                physical=0; V.tick()
+                assert(#events==7 and V.confirming() and not final.checked)
+                assert(V.backFromConfirmation())
+                local function showScan(stage,n)
+                    local ok,err=V.background(pc,"",{
+                        heading=stage,clock="00:12",count=n.." / 73",fraction=n/73,
+                        summary="12246 / 12246",cancel="F8 / L3+R3"})
+                    assert(ok,err)
+                end
+                showScan("匹配亲本",11)
+                local strip=current
+                assert(not V.padOwner() and not V.hasModal() and not V.isPanelOpen())
+                assert(strip.visibility==3 and strip.WidgetTree.RootWidget.visibility==3)
+                local progressSlot=strip.WidgetTree.RootWidget.children[1].Slot
+                assert(progressSlot.anchors.Minimum.X==.5 and progressSlot.anchors.Maximum.X==.5)
+                assert(progressSlot.alignment.X==.5 and progressSlot.position.X==0 and progressSlot.position.Y==12)
+                physical=-1; assert(not V.canAutoOpen(pc))
+                physical=1; assert(not V.canAutoOpen(pc))
+                physical=0; assert(V.canAutoOpen(pc))
+                assert(not pick("Button") and not pick("CheckBox") and not pc.bShowMouseCursor)
+                assertBackgroundRestored()
+                V.tick()
+                showScan("核对技能继承",36)
+                assert(current==strip and pick('TextBlock').text:find('36 / 73',1,true))
+                assert(pick('TextBlock').text:find('核对技能继承',1,true))
+                assert(V.background(pc,"F6 / L3+R3"))
+                V.tick()
+                assert(current==strip and pick('TextBlock','F6 / L3+R3') and #events==7)
+                assertBackgroundRestored()
+                V.close()
+                -- The real renderer retains a previous ResourceObject even
+                -- when a later brush changes DrawAs and the background tint.
+                do
+                    local skin=require('panel_skin')
+                    local workshop=require('workshop_ui')
+                    function props:ImportFileAsTexture2D(_,path) return w(path) end
+                    skin.reset()
+                    local ids={'protectFavorite','protectTeam','protectMaxPlus'}
+                    local function openRules()
+                        local settings=workshop.settings({maxPlus=100,protectFavorite=true,protectTeam=true,
+                            protectMaxPlus=true,onlyTwoSkills=false})
+                        assert(V.panel(pc,workshop.workspace(settings),function() error('unexpected dispatch') end))
+                        V.tick(); V.tick()
+                        local owner=assert(V.padOwner())
+                        assert(owner.nav.keys['field:onlyTwoSkills'][1].w.WidgetStyle.Normal.ResourceObject,
+                            'glass must be active in this test')
+                        return owner
+                    end
+                    local function check(b,on)
+                        assert(b.w.bg.G>b.w.bg.R and (b.w.bg.G>b.w.bg.B)==on)
+                        assert(b.label.w.text==(on and '已开启' or '已关闭'))
+                        for _,state in ipairs({'Normal','Hovered','Pressed','Disabled'}) do
+                            local brush=b.w.WidgetStyle[state]
+                            assert(brush.DrawAs==4 and not brush.ResourceObject and not brush.Margin,
+                                state..' retained a texture on '..b.padRow.key)
+                        end
+                    end
+                    for reopen=1,2 do
+                        local owner=openRules()
+                        for _,id in ipairs(ids) do
+                            local b=owner.nav.keys['field:'..id][1]
+                            check(b,true)
+                            local hit=assert(b.latch)
+                            for cycle=1,6 do
+                                hit.hover=true; V.tick()
+                                hit.pressed=true; V.tick()
+                                hit.pressed=false; hit.checked=true; V.tick()
+                                hit.hover=false; V.tick()
+                                assert(owner.state.draft[id]==(cycle%2==0))
+                                check(b,cycle%2==0)
+                            end
+                        end
+                        V.close()
+                    end
+                    V.startPad()
+                    local owner=openRules()
+                    for _=1,4 do assert(V.handlePad('down')) end
+                    for _,id in ipairs(ids) do
+                        local b=owner.nav.focus
+                        assert(b.padRow.key=='field:'..id,b.padRow.key)
+                        assert(V.handlePad('accept') and not owner.state.draft[id])
+                        assert(V.handlePad('accept') and owner.state.draft[id])
+                        if id==ids[#ids] then V.resetPad() else assert(V.handlePad('down')) end
+                        check(b,true)
+                    end
+                    V.close()
+                    props.ImportFileAsTexture2D=nil
+                    skin.reset()
+                end
+                device.pointer=savedReader
+                props.AddChildToOverlay,props.SetHorizontalAlignment,props.SetClickMethod=nil,nil,nil
+                props.SetRenderOpacity,props.SetIsChecked,props.IsChecked=nil,nil,nil
+                events={}
+                assert(V.panel(pc,model,cb))
+                assert(current~=shell and not shell.alive)
+                shell,fit=current,pick('ScaleBox')
+                firstPage,shield=fit.children[1],shell.WidgetTree.RootWidget.children[1]
+            end
+            click('配对预览'); assert(#events==0)
+            click('本代进化'); assert(events[1][1]=='filter_upgrades'); events={}
+            click('第二对 · S',true); assert(#events==0)
+            click('第二对 · S'); assert(#events==1 and events[1][2]=='pairB')
+            assert(current==shell and pick('ScaleBox')==fit and fit.children[1]~=firstPage)
+            assert(shell.WidgetTree.RootWidget.children[1]==shield and pc.bShowMouseCursor)
+            assert(pick('TextBlock','史莱姆骑士') and pick('TextBlock','超恢复SP') and not pick('TextBlock','丙 × 丁'))
+            local edit=assert(pick('EditableTextBox','1')); edit.focus=true
+            assert(V.typing()); edit:SetText('7'); edit.focus=false
+            click('排除'); assert(events[2][1]=='toggle' and events[2][2]=='pairA' and events[2][3].copies==7)
+            click('确认操作'); assert(V.confirming() and #events==2)
+            assertBackgroundBlocked()
+            assert(not pick('Button','亲本设置') and not pick('Button','本代进化'))
+            click('返回检查'); assert(not V.confirming() and #events==2)
+            click('确认操作'); click('确认并开始合成'); V.tick()
+            assert(#events==3 and events[3][1]=='sampleConfirm' and events[3][3].copies==7)
+            local search=pick('EditableTextBox',''); search:SetText('第二')
+            click('搜索'); assert(not pick('Button','第一对') and pick('Button','第二对 · S'))
+            do
+                local before=#events
+                assert(not V.reviewBatch())
+                local selectedRows={{a='A',b='B'}}
+                local batch={id='all',label='核对所选配对',destructive=true,confirmTitle='核对批量合成',
+                    confirmLabel='确定并开始合成',confirmText='勾选 1 对，消耗 2 只亲本，投入 0 点。',
+                    reviewRows=selectedRows,
+                    skillChanges={decreases={{name='HP提升1',count=2}},increases={{name='HP提升2',count=1}}}}
+                for i=1,31 do table.insert(batch.skillChanges.decreases,{name='减少技能'..i,count=i}) end
+                model.actions[2]=batch
+                assert(V.panel(pc,model,cb))
+                click('核对所选配对')
+                assert(V.confirming() and #events==before and V.reviewBatch())
+                local body=assert(pick('TextBlock',batch.confirmText))
+                assert(pick('TextBlock','核对批量合成') and pick('TextBlock','32 种') and pick('TextBlock','1 种'))
+                local function scrollParent(node)
+                    while node and node.kind~='ScrollBox' do node=node.parent end
+                    return node
+                end
+                local left=assert(scrollParent(assert(pick('TextBlock','减少技能31'))))
+                local right=assert(scrollParent(assert(pick('TextBlock','HP提升2'))))
+                assert(left~=right and find(left,'TextBlock','HP提升1') and find(left,'TextBlock','2 份'))
+                assert(find(right,'TextBlock','1 份'))
+                for _,caption in ipairs({'返回检查','确定并开始合成','减少','新增'}) do
+                    assert(not scrollParent(assert(pick('TextBlock',caption))))
+                end
+                local summary=assert(scrollParent(body))
+                assert(summary~=left and summary~=right)
+                click('返回检查'); assert(not V.confirming() and #events==before)
+                batch.offspring={total=3,newKinds=1,unidentified=0,kinds={
+                    {name='子代甲',count=2,new=true},{name='子代乙',count=1}}}
+                assert(V.reviewBatch()); assert(V.confirming() and #events==before)
+                click('150 SP 起')
+                click('子代种族明细')
+                assert(scrollParent(assert(pick('TextBlock','子代甲'))) and pick('TextBlock','子代乙'))
+                assert(pick('TextBlock','2 只') and pick('TextBlock','1 只') and pick('TextBlock','新图鉴'))
+                assert(not pick('Button','150 SP 起') and #events==before)
+                click('技能变化'); assert(pick('TextBlock','此档位没有变化的技能。'))
+                click('全部')
+                click('确定并开始合成'); V.tick()
+                assert(#events==before+1 and events[#events][1]=='all' and events[#events][4]==selectedRows)
+                batch.skillChanges.increases={}
+                assert(V.panel(pc,model,cb)); assert(V.reviewBatch())
+                assert(pick('TextBlock','减少') and not pick('TextBlock','新增'))
+                click('返回检查')
+                batch.skillChanges.decreases={}
+                assert(V.panel(pc,model,cb)); assert(V.reviewBatch())
+                assert(pick('TextBlock','各技能树的持有份数均无变化。'))
+                assert(not pick('TextBlock','新增') and not pick('TextBlock','减少'))
+                click('子代种族明细'); assert(pick('TextBlock','子代乙'))
+                click('返回检查')
+                assert(#events==before+1)
+                local changed={id='Wis3',name='智力提升3',cap=150,count=1,added=4,removed=5,
+                    stockBefore=7,stockAfter=6,contributions={}}
+                local checked={}
+                for i=1,9 do
+                    checked[i]={a='a'..i,b='b'..i}
+                    changed.contributions[i]={pairId=checked[i].a,pairIndex=i,delta=i<=4 and 1 or -1,
+                        parents='双亲'..i,child='子代'..i,reason='变动原因'..i,inherited='继承方案'..i}
+                end
+                batch.reviewRows=checked
+                batch.skillChanges.decreases={changed,{id='low',name='低消耗',count=1,cap=99}}
+                batch.skillChanges.increases={{id='edge',name='中消耗',count=1,cap=100},
+                    {id='high',name='高消耗',count=1,cap=200},
+                    {id='almost',name='未满两百',count=1,cap=199},
+                    {id='unknown',name='消耗未知',count=1}}
+                assert(V.panel(pc,model,cb)); assert(V.reviewBatch())
+                click('100 SP 起')
+                assert(pick('Button','智力提升3') and pick('Button','中消耗'))
+                assert(not pick('Button','低消耗') and not pick('Button','消耗未知'))
+                click('200 SP 起')
+                assert(pick('Button','高消耗') and not pick('Button','未满两百'))
+                assert(not pick('Button','智力提升3') and not pick('Button','消耗未知'))
+                click('150 SP 起')
+                assert(not pick('Button','中消耗'))
+                scrollParent(assert(pick('Button','智力提升3'))):SetScrollOffset(120)
+                click('智力提升3')
+                assert(pick('TextBlock','增加 4 份') and pick('TextBlock','减少 5 份') and pick('TextBlock','净减 1 份'))
+                assert(pick('TextBlock','持有 7 → 6 份') and pick('TextBlock','满树 150 SP'))
+                for i=1,9 do
+                    assert(pick('TextBlock','亲本　双亲'..i) and pick('TextBlock','变动原因'..i))
+                    assert(pick('TextBlock','子代继承　继承方案'..i))
+                end
+                assert(not pick('Button','确定并开始合成') and #events==before+1)
+                click('返回变化汇总'); assert(not pick('Button','中消耗') and pick('Button','智力提升3'))
+                assert(scrollParent(assert(pick('Button','智力提升3'))):GetScrollOffset()==120)
+                click('全部'); assert(pick('Button','低消耗') and pick('Button','消耗未知'))
+                assert(scrollParent(assert(pick('Button','智力提升3'))):GetScrollOffset()==0)
+                click('智力提升3'); click('排除此对')
+                assert(events[#events][1]=='excludeReviewPair' and events[#events][2]=='a5' and events[#events][4]==checked)
+                assert(not V.confirming() and not pick('Button','确定并开始合成') and #events==before+2)
+                model.actions[2]=nil
+            end
+            unflushed.favorite=true
+            click('关闭'); assert(not pc.bShowMouseCursor and not V.isPanelOpen())
+            assertBackgroundRestored()
+            assert(V.panel(pc,model,cb))
+            local stops=0
+            local function stop() stops=stops+1 end
+            unflushed.enter=true
+            assert(V.progress(pc,'已完成 2 / 9',stop))
+            assert(not V.isPanelOpen() and pc.bShowMouseCursor)
+            assertBackgroundRestored()
+            local strip=current
+            assert(current.visibility==4 and current.WidgetTree.RootWidget.visibility==4)
+            assert(pick('Border').visibility==4 and pick('HorizontalBox').visibility==4)
+            assert(pick('TextBlock','已完成 2 / 9').visibility==3)
+            assert(V.progress(pc,'已完成 3 / 9',stop) and current==strip)
+            assert(pick('TextBlock','已完成 3 / 9'))
+            click('停止合成',true); assert(stops==0)
+            click('停止合成'); click('正在停止'); assert(stops==1)
+            V.dismissProgress(); assert(not strip.alive and not pc.bShowMouseCursor)
+            local settings={screen='settings',title='亲本设置',description='审阅亲本限制',fields={
+                {id='maxPointGap',label='最大点差',type='number',section='候选亲本',value=50,max=9999,step=10,allowUnlimited=true},
+                {id='protectFavorite',label='喜欢的怪物',type='toggle',section='保护名单',sectionRole='green',value=true,help='保护已标记为喜欢的亲本。'}},
+                actions={{id='applySettings',label='保存并重算'},{id='back',label='返回'}}}
+            ok,err=V.panel(pc,settings,cb); assert(ok,err)
+            assert(pick('TextBlock','候选亲本') and pick('TextBlock','保护名单'))
+            fit=pick('ScaleBox'); assert(fit.children[1].width==P.size())
+            local title=pick('TextBlock','亲本设置'); assert(title.fg.R>.9 and title.fg.G>.9 and title.fg.B>.9)
+            local n=pick('TextBlock','最大点差'); assert(n.Slot.size.SizeRule==1)
+            local save=pick('Button','保存并重算')
+            assert(save.parent.width==P.buttonWidth('保存并重算') and not save.parent.Slot.size)
+            assert(save.bg.R<save.bg.B and save.children[1].fg.R>.9)
+            assert(save.WidgetStyle.Hovered.TintColor.SpecifiedColor.R>save.WidgetStyle.Normal.TintColor.SpecifiedColor.R)
+            local band=pick('TextBlock','喜欢的怪物').parent.parent
+            do
+                local clock,time=os.clock,1
+                os.clock=function() return time end
+                function props:GetMousePositionOnViewport() return {X=235,Y=175} end
+                local message='保护已标记为喜欢的亲本。'
+                band.hover=true
+                V.tick()
+                assert(not pick('TextBlock',message))
+                time=1.60; V.tick()
+                local body=assert(pick('TextBlock',message))
+                local bg=body.parent.parent
+                local popup=bg.parent
+                assert(popup.visibility==3 and bg.brushColor.A<1 and body.fg.A==1)
+                V.setHints(false)
+                assert(popup.visibility==1)
+                time=2.2; V.tick(); assert(popup.visibility==1)
+                V.setHints(true); V.tick()
+                time=2.8; V.tick(); assert(popup.visibility==3)
+                band.hover=false; V.tick()
+                assert(popup.visibility==1)
+                props.GetMousePositionOnViewport=nil
+                os.clock=clock
+            end
+            local toggle=pick('Button','已开启'); assert(toggle.bg.G>toggle.bg.R)
+            local gapEdit=assert(pick('EditableTextBox','50'))
+            checkFonts(current.WidgetTree.RootWidget)
+            assert(gapEdit.WidgetStyle.TextStyle.Font.Size==pick('TextBlock','+10').Font.Size)
+            local gapPlus=assert(pick('Button','+10'))
+            click('+10'); assert(pick('EditableTextBox','60')==gapEdit and pick('Button','+10')==gapPlus)
+            click('不限'); assert(pick('EditableTextBox','不限')==gapEdit)
+            click('-10'); assert(pick('EditableTextBox','50')==gapEdit)
+            do
+                local clock,t=os.clock,0
+                os.clock=function() return t end
+                gapPlus.hover,gapPlus.pressed=true,true; V.tick()
+                t=.39; V.tick(); assert(gapEdit.text=='60')
+                t=.52; V.tick(); assert(gapEdit.text=='70')
+                gapPlus.pressed=false; V.tick(); assert(gapEdit.text=='70')
+                os.clock=clock
+            end
+            gapEdit:SetText('9998'); click('+10'); assert(gapEdit.text=='9999')
+            click('+10'); assert(gapEdit.text=='9999')
+            click('-10'); assert(gapEdit.text=='9989')
+            click('已开启'); click('保存并重算'); assert(events[#events][3].protectFavorite==false)
+            assert(events[#events][3].maxPointGap==9989)
+            assert(fit.children[1].children[1].Background.OutlineSettings.CornerRadii.X==19)
+            assert(package.loaded['mh.ui'].C.buttonNormal.R==1 and package.loaded['mh.ui'].C.buttonNormal.B==1)
+            do
+                local physical=false
+                function FName(s) return s end
+                function pc:IsInputKeyDown(key) return key.KeyName=='LeftMouseButton' and physical end
+                for _,heldOnOpen in ipairs({true,false}) do
+                    local old=assert(pick('Button','+10')); old.hover,old.pressed=true,true
+                    physical=true; V.tick(); V.close()
+                    physical=heldOnOpen
+                    assert(V.panel(pc,settings,cb))
+                    local plus=assert(pick('Button','+10'))
+                    if heldOnOpen then
+                        V.tick() -- newly mounted Slate buttons initially report up
+                        plus.hover,plus.pressed=true,true; V.tick()
+                        plus.pressed,physical=false,false; V.tick()
+                        assert(pick('EditableTextBox','50'),'old held press fired on reopened page')
+                    end
+                    click('+10'); assert(pick('EditableTextBox','60'),'first fresh tap lost on reopen')
+                end
+            end
+            do
+                V.close()
+                local actual=require('workshop_ui').settings({
+                    minLevel=30,maxPlus=10,maxPointGap=50,protectFavorite=true,protectTeam=true})
+                assert(V.panel(pc,actual,cb))
+                local sliders,buttons={},{}
+                local function visit(node)
+                    if node.kind=='Slider' then sliders[#sliders+1]=node end
+                    if node.kind=='Button' and node.children[1] then
+                        local t=node.children[1].text
+                        if t then buttons[t]=(buttons[t] or 0)+1 end
+                    end
+                    for _,child in ipairs(node.children) do visit(child) end
+                end
+                visit(current.WidgetTree.RootWidget)
+                assert(#sliders==2 and math.abs(sliders[1]:GetValue()-20/90)<1e-6)
+                assert(buttons['-10']==3 and buttons['+10']==3)
+                assert(not buttons['+'] and not buttons['-'])
+                local level,plus=sliders[1],sliders[2]
+                local edit=assert(pick('EditableTextBox','30'))
+                local writes=level.writes
+                level.value=1; V.tick(); assert(edit.text=='100')
+                level.value=.5; V.tick(); V.tick(); assert(edit.text=='55' and level:GetValue()==.5)
+                level.value=0; V.tick()
+                local minus=assert(pick('Button','-10'))
+                assert(edit.text=='10' and level.writes==writes)
+                local muted=minus.children[1].fg.G
+                edit:SetText('37'); V.tick(); assert(math.abs(level:GetValue()-.3)<1e-6)
+                assert(minus.children[1].fg.G>muted)
+                click('+10'); assert(edit.text=='47' and math.abs(level:GetValue()-37/90)<1e-6)
+                click('-10'); assert(edit.text=='37' and math.abs(level:GetValue()-.3)<1e-6)
+                -- If GetValue still reads the old thumb after SetValue, keep the typed draft.
+                level.defer=true; edit:SetText('76'); V.tick(); V.tick()
+                assert(edit.text=='76')
+                edit:SetText(''); V.tick(); level.value=level.requested; V.tick()
+                assert(edit.text=='')
+                level.value=.8; V.tick(); assert(edit.text=='82')
+                plus.value=1; V.tick(); local plusEdit=assert(pick('EditableTextBox','100'))
+                plusEdit:SetText('1'); click('重新搜索')
+                local saved=events[#events]
+                assert(saved[1]=='applySettings' and saved[3].minLevel==82 and saved[3].maxPlus==1)
+                assert(saved[3].maxPointGap==50)
+            end
+            local quotaItems={{id='a',label='恢复A'},{id='b',label='恢复B',actions={{id='editQuota',label='设置份数'}}},
+                {id='c',label='恢复C'}}
+            local list={screen='quotas',queryable=true,pageSize=1,rows=quotaItems}
+            local detail={screen='quota-b',title='恢复B',tabs={{id='quotas',label='技能预留',active=true,disabled=false,discardEdits=true}}}
+            function cb(a,id)
+                if a=='editQuota' then assert(id=='b'); assert(V.panel(pc,detail,cb))
+                elseif a=='quotas' then list.rows={quotaItems[2],quotaItems[3],quotaItems[1]}; assert(V.panel(pc,list,cb)) end
+            end
+            assert(V.panel(pc,list,cb))
+            pick('EditableTextBox',''):SetText('恢复'); click('搜索'); click('下一页'); click('设置份数')
+            assert(pick('Button','技能预留') and not pick('Button','下一页')); click('技能预留')
+            assert(pick('EditableTextBox','恢复') and pick('Button','恢复B') and pick('TextBlock','1 / 3 页　共 3 项'))
+            V.close()
+            do
+                local reserves=require('reserve_view')
+                local trees={{id='HPアップ1',name='HP提升1'},{id='HPアップ4',name='HP提升4'},
+                    {id='かしこさアップ4',name='智力提升4'}}
+                local quotaRules={thresholds={['HPアップ4']=1,['かしこさアップ4']=2}}
+                local function listModel() return reserves.list(trees,{monsters={}},quotaRules) end
+                local editing
+                local function quotaEvent(a,id,values)
+                    if a=='editQuota' then
+                        editing=id
+                        assert(id=='かしこさアップ4')
+                        assert(V.panel(pc,reserves.editor(id,'智力提升4',quotaRules.thresholds[id],2),quotaEvent))
+                    elseif a=='applyQuota' then
+                        quotaRules.thresholds[editing]=values.copies
+                        assert(V.panel(pc,listModel(),quotaEvent))
+                    end
+                end
+                assert(V.panel(pc,listModel(),quotaEvent))
+                assert(pick('TextBlock','持有') and pick('TextBlock','预留'))
+                click('已设预留')
+                assert(not pick('Button','HP提升1') and pick('Button','HP提升4'))
+                local quotaRow=pick('Button','智力提升4')
+                assert(find(quotaRow,'TextBlock','2'),'reserve count must share the row hit target')
+                click('智力提升4'); assert(V.selectedId()=='かしこさアップ4')
+                pick('EditableTextBox',''):SetText('智力'); click('搜索')
+                click('调整预留份数')
+                assert(not pick('Button','+10')); click('+'); assert(pick('EditableTextBox','3'))
+                click('-'); pick('EditableTextBox','2'):SetText('3'); click('保存预留')
+                assert(quotaRules.thresholds['かしこさアップ4']==3)
+                assert(V.selectedId()=='かしこさアップ4' and pick('EditableTextBox','智力'))
+                click('清空'); assert(pageRow('HP提升1') and pageRow('HP提升4'))
+                click('已设预留'); assert(not pick('Button','HP提升1') and pageRow('智力提升4'))
+                click('全部'); assert(pageRow('HP提升1'))
+            end
+            local goalRows={}
+            for i=1,7 do goalRows[i]={id='g'..i,label=(i==2 and '别的' or '火焰')..i,
+                actions={{id='target',label='选为目标'}}} end
+            local goals={screen='goals',queryable=true,pageSize=2,rows=goalRows,
+                fields={{id='copies',type='number',label='份数',value=1,min=1,max=99}}}
+            events={}
+            local function goalEvent(a,id,values) events[#events+1]={a,id,values} end
+            assert(V.panel(pc,goals,goalEvent))
+            pick('EditableTextBox',''):SetText('火焰');click('搜索'); assert(V.selectedId()=='g1')
+            assert(V.navigate('down') and V.selectedId()=='g3' and pick('Button','火焰3'))
+            assert(V.navigate('down') and V.selectedId()=='g4' and pick('TextBlock','2 / 3 页　共 6 项'))
+            assert(V.navigate('page') and V.selectedId()=='g6')
+            assert(V.navigate('page') and V.selectedId()=='g1')
+            assert(V.navigate('up') and V.selectedId()=='g7')
+            pick('EditableTextBox','1'):SetText('8'); assert(V.acceptTarget())
+            assert(events[#events][1]=='target' and events[#events][2]=='g7' and events[#events][3].copies==8)
+            pick('EditableTextBox','火焰'):SetText('不存在'); click('搜索')
+            local nEvents=#events
+            assert(V.selectedId()==nil and V.navigate('page') and V.acceptTarget() and #events==nEvents)
+            V.close()
+            assert(not V.navigate('up') and not V.acceptTarget() and not V.selectedId())
+            local names={w1={name='智力提升1'},w2={name='智力提升2'},w3={name='智力提升3'},w4={name='智力提升4'}}
+            local index={caps={w1=100,w2=120,w3=150,w4=200},recipes={nextSkills={w1={'w2'},w2={'w3'},w3={'w4'}}}}
+            local items={}
+            for i=1,4 do items[i]={id='w'..i,name=names['w'..i].name} end
+            local applied={target='w4',copies=3}
+            local picker=require('target_picker').new(items,applied)
+            local actual=require('goal_view').build(picker,{monsters={{skills={{id='w3'},{id='w3'}}}}},{skills=names},index,applied)
+            assert(V.panel(pc,actual,goalEvent))
+            assert(V.selectedId()=='w4' and pick('TextBlock','智力提升 1 → 2 → 3 → 4'))
+            assert(pick('TextBlock','智力提升3　150 点 · 持有 1 份') and pick('Button','按此目标预览'))
+            pick('EditableTextBox',''):SetText('智力提升3'); click('搜索')
+            assert(V.selectedId()=='w3' and pick('TextBlock','智力提升4') and applied.target=='w4')
+            assert(V.adjustGoalCopies(1) and pick('EditableTextBox','4'))
+            assert(V.acceptTarget() and events[#events][1]=='target' and events[#events][2]=='w3' and events[#events][3].copies==4)
+            click('按此目标预览'); assert(events[#events][1]=='target' and not V.confirming())
+            click('查看清理牧场')
+            assert(V.selectedId()=='@cleanup' and events[#events][1]=='select' and not pick('EditableTextBox','4'))
+            assert(pick('Button','预览清理方案') and V.acceptTarget() and events[#events][1]=='cleanup')
+            assert(applied.target=='w4' and applied.copies==3)
+            V.close()
+
+            do
+                local workshop=require('workshop_ui')
+                local raw={monsters={{skills={{id='b'}}}}}
+                local trees={{id='a',name='火焰 099'},{id='b',name='火焰 100'},
+                    {id='c',name='火焰 149'},{id='d',name='火焰 150'},{id='e',name='冰霜 200'}}
+                local idx={caps={a=99,b=100,c=149,d=150,e=200},
+                    recipes={nextSkills={},groups={d={{'a'},{'b'}}}}}
+                local db={skills={}}
+                for _,tree in ipairs(trees) do db.skills[tree.id]=tree end
+                local goals=require('goal_view').build(require('target_picker').new(trees),raw,db,idx)
+                local quotas=require('reserve_view').list(trees,raw,{thresholds={d=1}},idx)
+                for _,model in ipairs({goals,quotas}) do
+                    assert(V.panel(pc,workshop.workspace(model),goalEvent))
+                    pick('EditableTextBox',''):SetText('火焰'); click('搜索')
+                    click('100 SP 起')
+                    assert(not pick('Button','火焰 099') and pageRow('火焰 100') and pageRow('火焰 149'))
+                    assert(pageRow('火焰 150') and not pick('Button','冰霜 200'))
+                    click(model==goals and '已持有' or '路线有库存')
+                    assert(pageRow('火焰 100') and not pick('Button','火焰 149'))
+                    click('150 SP 起'); assert(not V.selectedId())
+                    click('未持有'); assert(pageRow('火焰 150') and not pick('Button','火焰 149'))
+                    click('双材料'); assert(V.selectedId()=='d' and pageRow('火焰 150'))
+                    if model.screen=='quotas' then click('已设预留'); assert(pageRow('火焰 150')) end
+                    click('清空'); assert(pick('EditableTextBox','') and pageRow('火焰 099'))
+                    click('200 SP 起'); assert(pageRow('冰霜 200') and not pick('Button','火焰 150'))
+                    V.close()
+                end
+            end
+
+            do
+                local goals=require('wanted_view')
+                local workshop=require('workshop_ui')
+                local raw={registered={completed=true}}
+                local db={species={completed={name='已完成的目标',rank='X'},
+                    other={name='AAA',rank='S'},x={name='晨星 X',rank='X'}}}
+                for i=1,36 do db.species['s'..i]={name=('晨星 %02d'):format(i),rank='S'} end
+                local keys={S={},X={}}
+                for _,s in pairs(require('species_recipes').species) do
+                    if keys[s[3]] then table.insert(keys[s[3]],s[1]) end
+                end
+                for _,s in pairs(db.species) do s.catalogId=assert(table.remove(keys[s.rank])) end
+                local settings={wantedEnabled=true,wantedSpecies={'completed','x','s1'}}
+                local function model() return workshop.workspace(goals.model(raw,db,settings)) end
+                local function dispatch(id,row)
+                    if id=='removeWanted' then
+                        assert(row=='completed' and raw.registered[row])
+                        table.remove(settings.wantedSpecies,1)
+                        assert(V.panel(pc,model(),dispatch))
+                    end
+                end
+                assert(V.panel(pc,model(),dispatch))
+                pick('EditableTextBox',''):SetText('晨星'); click('搜索'); click('S')
+                assert(pageRow('晨星 01') and not pick('Button','晨星 X') and not pick('Button','AAA'))
+                click('下一页')
+                local selected=V.selectedId()
+                assert(selected~='s1' and pageRow(db.species[selected].name))
+                click('目标池 3/8')
+                assert(pick('Button','返回列表') and not pick('Button','下一页') and not pick('EditableTextBox'))
+                assert(pick('TextBlock','已完成的目标') and pick('TextBlock','已完成'))
+                assert(pick('TextBlock','晨星 X') and pick('TextBlock','晨星 01') and pick('TextBlock','空位'))
+                click('移除目标')
+                assert(pick('TextBlock','目标池 2/8') and not pick('TextBlock','已完成的目标'))
+                assert(table.concat(settings.wantedSpecies,',')=='x,s1' and raw.registered.completed)
+                click('返回列表')
+                assert(pick('EditableTextBox','晨星') and pick('Button','目标池 2/8'))
+                assert(V.selectedId()==selected and pageRow(db.species[selected].name))
+                click('上一页')
+                assert(pageRow('晨星 01') and not pick('Button','晨星 X') and not pick('Button','AAA'))
+                click('X'); assert(pageRow('晨星 X') and not pick('Button','晨星 01'))
+                click('清空'); assert(pageRow('晨星 X') and pageRow('AAA') and pageRow('晨星 01'))
+                V.close()
+            end
+
+            -- Dragging an actual corner must reflow the app while that same
+            -- Button still owns the press, then preserve the chosen size.
+            do
+                local many={screen='preview',rows={},pageSize=4}
+                for i=1,32 do
+                    many.rows[i]={id='r'..i,label='配对 '..i,heading='继承明细 '..i,detail='亲本与技能 '..i}
+                end
+                local mouseX,mouseY=510,520
+                function props:GetMousePositionOnViewport() return {X=mouseX,Y=mouseY} end
+                assert(V.panel(pc,many,cb))
+                local shell=current.WidgetTree.RootWidget
+                local fit=pick('ScaleBox')
+                local gripFrame=shell.children[3]
+                local grip=gripFrame.children[8]
+                local originalWidth,originalHeight=fit.children[1].width,fit.children[1].height
+                local function detailWidth()
+                    local node=assert(pick('TextBlock','继承明细 1'))
+                    while node and node.kind~='SizeBox' do node=node.parent end
+                    return assert(node and node.width)
+                end
+                local originalDetails=detailWidth()
+                local initialCount=#events
+                assert(pick('TextBlock','配对 4') and not pick('TextBlock','配对 5'))
+                grip.pressed=true; V.tick()
+                mouseX,mouseY=mouseX+100,mouseY+110; V.tick()
+                assert(fit.children[1].width>originalWidth and fit.children[1].height>originalHeight)
+                assert(detailWidth()>originalDetails)
+                assert(pick('TextBlock','配对 6') and pick('TextBlock','配对 1').Font.Size==14)
+                assert(current.WidgetTree.RootWidget==shell and gripFrame.children[8]==grip)
+                assertBackgroundBlocked()
+                grip.pressed=false; V.tick()
+                local savedW,savedH=fit.children[1].width,fit.children[1].height
+                assert(#events==initialCount)
+                V.close()
+                assert(V.panel(pc,many,cb))
+                fit=pick('ScaleBox')
+                assert(fit.children[1].width==savedW and fit.children[1].height==savedH)
+                assert(pick('TextBlock','配对 6'))
+                local wanted={screen='wanted',queryable=true,rows={
+                    {id='one',label='目标甲'},
+                    {id='two',label='目标乙',actions={{id='toggleWanted',label='选乙'}}}},
+                    actions={{id='all',label='检查合成',destructive=true}}}
+                local function wantedAction(id,row)
+                    if id=='toggleWanted' then
+                        assert(row=='two')
+                        wanted.rows[2].actions[1].label='移除乙'
+                        assert(V.panel(pc,wanted,wantedAction))
+                    end
+                end
+                assert(V.panel(pc,wanted,wantedAction))
+                local function checkSize()
+                    local node=pick('ScaleBox').children[1]
+                    assert(node.width==savedW and node.height==savedH)
+                end
+                checkSize()
+                pageRow('目标乙')
+                click('选乙')
+                assert(pick('Button','移除乙') and V.selectedId()=='two' and pageRow('目标乙'))
+                click('检查合成'); assert(V.confirming()); checkSize()
+                click('返回检查'); checkSize()
+                local stable=pick('ScaleBox').Slot.size.X
+                local oldVW,oldVH,oldDPI=vw,vh,dpi
+                vw,vh,dpi=0,0,0
+                for _=1,42 do V.tick() end
+                assert(pick('ScaleBox').Slot.size.X==stable)
+                vw,vh,dpi=640,360,1
+                for _=1,42 do V.tick() end
+                assert(pick('ScaleBox').Slot.size.X<=640 and pick('ScaleBox').Slot.size.Y<=360)
+                vw,vh,dpi=oldVW,oldVH,oldDPI
+                for _=1,42 do V.tick() end
+                checkSize()
+                local function consentModel(enabled)
+                    return {screen='wanted',rows=enabled and {{id='undiscovered',label='未登记种族'}} or nil,
+                        fields={{type='toggle',id='enabled',label='查看目标',value=enabled,onToggle=enabled
+                        and {id='disableWanted'} or {id='enableWanted',destructive=true,label='查看未登记种族',
+                        confirmTitle='图鉴剧透提示',confirmText='列表会显示未登记种族。',confirmLabel='显示列表',
+                        cancelLabel='暂不显示',confirmRole='primary'}}}}
+                end
+                local toggles=0
+                local function consentAction(id,row,draft)
+                    toggles=toggles+1
+                    assert((id=='enableWanted' and draft.enabled==false) or (id=='disableWanted' and draft.enabled==true))
+                    assert(V.panel(pc,consentModel(id=='enableWanted'),consentAction))
+                end
+                assert(V.panel(pc,consentModel(false),consentAction)); assert(not pick('TextBlock','未登记种族'))
+                click('已关闭'); assert(V.confirming() and toggles==0); checkSize()
+                click('暂不显示'); assert(toggles==0 and pick('Button','已关闭') and not pick('TextBlock','未登记种族'))
+                click('已关闭'); click('显示列表'); assert(toggles==1 and pick('Button','未登记种族'))
+                click('已开启'); assert(toggles==2 and not pick('TextBlock','未登记种族') and not V.confirming()); checkSize()
+                do
+                    local db={species={target={name='Alpha',rank='X',catalogId='ケイローン'},
+                        other={name='Beta',rank='S',catalogId='竜王'},
+                        part={name='Ingredient C',rank='A'},hidden={name='Other ingredient',rank='G'}}}
+                    local settings={wantedSpecies={'target'},wantedEnabled=true}
+                    local route={goals={target={ready=1,missing=2},other={ready=1,missing=3}},
+                        rows={{wantedTarget='target',species='part'},{wantedTarget='other',species='hidden'}}}
+                    local view=require('wanted_view')
+                    local raw={registered={}}
+                    local locale=require('synth_locale')
+                    local original=locale.current()
+                    for _,code in ipairs(locale.option('').values) do
+                        locale.set(code)
+                        local tr=locale.t
+                        local heading=tr('上次搜索的路线','Route at last search')
+                        local text=tr('还缺 %d 只可用怪物','Eligible monsters missing: %d'):format(2)
+                        assert(V.panel(pc,view.model(raw,db,settings,route),cb))
+                        click('Alpha'); assert(pick('TextBlock',text) and pick('TextBlock',heading),code)
+                        assert(pick('TextBlock','Ingredient C') and not pick('TextBlock','Other ingredient'))
+                        checkSize()
+                        click('Beta'); assert(not pick('TextBlock',text) and not pick('TextBlock',heading),code)
+                        assert(pick('TextBlock',tr('加入目标后重新搜索，可查看还缺哪些材料。','Add this goal and search again to see missing ingredients.')),code)
+                        checkSize()
+                        assert(V.panel(pc,view.model(raw,db,settings,nil),cb))
+                        click('Alpha'); assert(not pick('TextBlock',heading),code)
+                        assert(pick('TextBlock',tr('重新搜索，按当前牧场核对材料。','Search again to check your current roster.')),code)
+                    end
+                    locale.set(original)
+                end
+                V.close()
+            end
+            do
+                local locale=require('synth_locale')
+                local previous=locale.current()
+                locale.set('en')
+                local workshop=require('workshop_ui')
+                local parents=workshop.workspace(workshop.settings({
+                    minLevel=30,maxPlus=10,maxPointGap=50,protectFavorite=true,protectTeam=true}))
+                local action, values
+                local writes={}
+                parents.saveRules=function(v)
+                    writes[#writes+1]=v
+                    return {generation=#writes}
+                end
+                assert(V.panel(pc,parents,function(id,_,draft) action,values=id,draft end))
+                assert(pick('TextBlock','Autosaved') and #writes==0)
+                assert(pick('TextBlock','Synthesis Assist') and pick('TextBlock','Eligible parents'))
+                assert(pick('TextBlock','Protected monsters') and pick('Button','On'))
+                do
+                    local label=assert(pick('TextBlock','Protect +100 monsters'))
+                    local line=label.parent
+                    while line and line.kind~='HorizontalBox' do line=line.parent end
+                    local toggle=assert(find(line,'Button','On'))
+                    toggle.hover,toggle.pressed=true,true; V.tick()
+                    toggle.pressed=false; V.tick()
+                    assert(#writes==1 and writes[1].protectMaxPlus==false)
+                    assert(writes[1].protectFavorite and writes[1].protectTeam and writes[1].maxPlus==10)
+                    assert(find(line,'Button','Off') and pick('TextBlock','Autosaved'))
+                    toggle.hover=false
+                    assert(not pick('TextBlock','Protect rank X monsters') and writes[1].protectX==nil)
+                end
+                assert(not pick('Button','1. New species'))
+                click('Synthesis priorities')
+                assert(not pick('TextBlock','Eligible parents'))
+                assert(pick('Button','1. New species') and pick('Button','2. Enhancement') and pick('Button','5. Offspring rank'))
+                click('Move down')
+                assert(pick('Button','1. Enhancement') and pick('Button','2. New species'))
+                click('5. Offspring rank')
+                assert(V.editPriorities('raise') and pick('Button','4. Offspring rank'))
+                click('Reset order')
+                assert(pick('Button','5. Offspring rank') and pick('Button','1. New species'))
+                click('Move down')
+                click('Parent filters')
+                click('Off')
+                click('Any')
+                local field=assert(pick('EditableTextBox','Any'))
+                field:SetText('any')
+                click('Search again')
+                assert(action=='applySettings' and values.maxPointGap==-1 and values.onlyTwoSkills and values.protectMaxPlus==false and values.protectX==nil)
+                assert(table.concat(values.priorities,',')=='enhancement,discovery,diversity,talents,rank')
+                assert(V.flushRules() and writes[#writes].maxPointGap==-1 and writes[#writes].onlyTwoSkills)
+                local count=#writes
+                local level=assert(pick('EditableTextBox','30'))
+                level:SetText('63')
+                assert(V.flushRules() and #writes==count+1 and writes[#writes].minLevel==63)
+                level:SetText('4')
+                assert(not V.flushRules(true) and V.confirming() and pick('Button','Discard changes'))
+                assert(V.backFromConfirmation() and pick('EditableTextBox','4') and #writes==count+1)
+                V.close()
+                locale.set(previous)
+            end
+            do
+                local locale=require('synth_locale')
+                local workshop=require('workshop_ui')
+                local original=locale.current()
+                vw,vh,dpi=1024,600,1.25
+                do
+                    local narrow=workshop.workspace({screen='wanted',rows={}})
+                    for i,tab in ipairs(narrow.tabs) do tab.label=string.rep('W',31)..i end
+                    assert(V.panel(pc,narrow,cb))
+                    local function navRow(i)
+                        local node=pick('Button',narrow.tabs[i].label)
+                        while node and node.kind~='HorizontalBox' do node=node.parent end
+                        return assert(node)
+                    end
+                    assert(#narrow.tabs==4 and navRow(1)==navRow(2) and navRow(3)==navRow(4) and navRow(1)~=navRow(4))
+                end
+                for _,code in ipairs(locale.option('Options').values) do
+                    locale.set(code)
+                    local tr=locale.t
+                    local catalog={species={retained={name='Gem',rank='X'},hidden={name='Unseen X',rank='X',catalogId='ケイローン'},
+                        lower={name='Known A',rank='A'}}}
+                    local raw={registered={retained=true,lower=true}}
+                    local prefs={wantedEnabled=false,wantedSpecies={}}
+                    local lists=require('wanted_view')
+                    local function monsterModel()
+                        local model=workshop.workspace(lists.model(raw,catalog,prefs))
+                        assert(model.screen=='wanted' and model.tabs[4].active and #(model.subtabs or {})==0,code)
+                        return model
+                    end
+                    local function dispatchMonster(id)
+                        assert(id=='enableWanted' or id=='disableWanted',id)
+                        prefs.wantedEnabled=id=='enableWanted'
+                        assert(V.panel(pc,monsterModel(),dispatchMonster))
+                    end
+                    assert(V.panel(pc,monsterModel(),dispatchMonster))
+                    local function checkGroup()
+                        assert(pick('Button',tr('怪物','Monsters')),code)
+                        assert(not pick('Button',tr('永久保留','Keep species')),code)
+                        assert(not pick('Button','Gem') and not pick('Button','Known A'),code)
+                    end
+                    checkGroup()
+                    assert(not pick('TextBlock','Unseen X'),code)
+                    assert(not pick('TextBlock',tr('显示未获得的怪物？','Reveal uncollected monsters?')),code)
+                    local caption=pick('ScaleBox').children[1]
+                    local width,height=caption.width,caption.height
+                    click(tr('已关闭','Off')); assert(V.confirming() and not prefs.wantedEnabled,code)
+                    click(tr('返回','Back')); checkGroup()
+                    assert(not pick('TextBlock','Unseen X') and not prefs.wantedEnabled,code)
+                    click(tr('已关闭','Off')); click(tr('显示并开启','Reveal and enable'))
+                    checkGroup(); assert(prefs.wantedEnabled and pick('Button','Unseen X'),code)
+                    caption=pick('ScaleBox').children[1]
+                    assert(caption.width==width and caption.height==height,code)
+                    local selected
+                    local model=workshop.workspace(workshop.settings({
+                        minLevel=30,maxPlus=10,maxPointGap=50,protectFavorite=true,protectTeam=true}))
+                    assert(V.panel(pc,model,function(id,_,values)
+                        if id=='applySettings' then selected=values end
+                    end))
+                    for _,tab in ipairs(model.tabs) do assert(pick('Button',tab.label),code..' tab '..tab.id) end
+                    local close=tr('关闭','Close')
+                    assert(pick('Button',close).parent.width>=P.buttonWidth(close),code..' close width')
+                    assert(pick('Button',model.lastBatch.label))
+                    local locale=require('synth_locale')
+                    assert(V.coverForHub(true))
+                    locale.setKeys('F1','Num 2')
+                    assert(V.coverForHub(false))
+                    assert(pick('Button','Num 2  '..tr('上次批次','Last batch')),code)
+                    assert(V.coverForHub(true))
+                    locale.setKeys('F6','F5')
+                    assert(V.coverForHub(false))
+                    V.tick()
+                    click(tr('不限','Any'))
+                    click(tr('合成优先级','Synthesis priorities'))
+                    assert(pick('Button','2. '..tr('强化等级','Enhancement')),code)
+                    click(tr('下移','Move down'))
+                    local guide=require('workshop_guide')
+                    click(guide.button())
+                    assert(V.selectedId()=='rules' and not V.reviewBatch() and not V.openGuide(),code)
+                    assertBackgroundBlocked()
+                    Key={PAGE_UP=33,PAGE_DOWN=34,F7=7}
+                    assert(V.guideKey(9) and V.selectedId()=='rules' and not selected,code)
+                    assert(V.guideKey(34) and V.selectedId()=='goals',code)
+                    assert(V.guideKey(33) and V.selectedId()=='rules',code)
+                    assert(V.guideKey(8,true) and not V.guideKey(8,true),code)
+                    assert(pick('Button',tr('下移','Move down')) and not selected,code)
+                    click(tr('亲本筛选','Parent filters'))
+                    assert(pick('EditableTextBox',tr('不限','Any')),code)
+                    click(tr('合成优先级','Synthesis priorities'))
+                    click(tr('重新搜索','Search again'))
+                    assert(selected and selected.maxPointGap==-1 and selected.priorities[1]=='enhancement' and selected.protectTeam and selected.protectFavorite,code)
+                    local trees={{id='q',name='Q'},{id='r',name='R'},{id='s',name='S'}}
+                    local picker=require('target_picker').new(trees)
+                    local db,raw,index={skills={q=trees[1],r=trees[2],s=trees[3]}},{monsters={}},{caps={q=150,r=199,s=200}}
+                    local goal=workshop.workspace(require('goal_view').build(picker,raw,db,index))
+                    local cb=function() end
+                    local function checkCostFilter()
+                        click(tr('200 SP 起','200+ SP'))
+                        assert(V.selectedId()=='s' and pick('Button','S') and not pick('Button','R') and not pick('Button','Q'),code)
+                        click(tr('不限 SP','Any SP'))
+                        assert(pick('Button','R') and pick('Button','Q'),code)
+                    end
+                    assert(V.panel(pc,goal,cb))
+                    checkCostFilter()
+                    pick('EditableTextBox',''):SetText('Q'); click(tr('搜索','Search'))
+                    assert(V.selectedId()=='q' and pick('Button',tr('按此目标预览','Preview this goal')),code)
+                    local reserve=workshop.workspace(require('reserve_view').list(trees,raw,{thresholds={q=1}},index))
+                    assert(V.panel(pc,reserve,cb))
+                    checkCostFilter()
+                    local minimum=tr('预留','Minimum')
+                    local head=assert(pick('TextBlock',minimum))
+                    assert(head.parent.width>=P.buttonWidth(minimum,56),code..' reserve column width')
+                    click(tr('已设预留','With reserves'))
+                    assert(pick('Button','Q'),code)
+                    assertBackgroundBlocked()
+                    local steps=workshop.workspace(workshop.steps({lines={'Q','P1','P2','P3','P4'},
+                        ownedStart=3,materialStart=4,followStart=5,reserved={a=true}},true),true)
+                    assert(V.panel(pc,steps,cb))
+                    for i=1,4 do assert(pick('TextBlock','P'..i),code) end
+                    local scroll=pick('TextBlock','P1')
+                    while scroll and scroll.kind~='ScrollBox' do scroll=scroll.parent end
+                    assert(scroll)
+                    assert(V.navigate('down') and scroll:GetScrollOffset()>0,code)
+                    assert(V.navigate('up') and scroll:GetScrollOffset()==0,code)
+                    assert(pick('Button',steps.actions[1].label) and not V.reviewBatch(),code)
+                    assert(V.reviewRelease() and V.confirming(),code)
+                    assert(pick('Button',steps.actions[2].label) and not pick('Button',tr('确认并开始合成','Start synthesis')),code)
+                    assert(V.backFromConfirmation() and not V.confirming(),code)
+                    local locked=workshop.workspace(workshop.materials(raw,db,{targets={'q'},byTarget={q={}}}))
+                    assert(V.panel(pc,locked,cb))
+                    assert(V.reviewRelease() and V.confirming(),code)
+                    assert(V.backFromConfirmation() and not V.confirming(),code)
+                    local changes={increases={{id='z',name='Z',count=1,cap=200,added=1,removed=0,contributions={}}},decreases={}}
+                    local batch={id='all',label=tr('核对所选配对','Review selected pairs'),confirmTitle=tr('核对批量合成','Review batch'),
+                        confirmLabel=tr('确认并开始合成','Confirm and start synthesis'),cancelLabel=tr('返回预览','Back to preview'),
+                        confirmText=string.rep(tr('合成优先级','Synthesis priorities')..' ',24),destructive=true,skillChanges=changes}
+                    local approvals=0
+                    assert(V.panel(pc,workshop.workspace({screen='preview',rows={},actions={batch}}),
+                        function(id) if id=='all' then approvals=approvals+1 end end))
+                    assert(V.reviewBatch() and V.confirming() and not V.openGuide())
+                    local back=tr('返回预览','Back to preview')
+                    assert(pick('Button',back).parent.width>=P.buttonWidth(back),code..' review back width')
+                    local helper=assert(pick('TextBlock',tr('点击技能查看配对','Select a talent to see its pairs')))
+                    assert(helper.wrap and helper.Slot.size.SizeRule==1,code..' wrapping hint')
+                    click('Z')
+                    assert(V.backFromConfirmation() and V.confirming() and approvals==0,code)
+                    assert(V.backFromConfirmation() and not V.confirming() and approvals==0,code)
+                    assert(V.reviewBatch()); click(tr('确认并开始合成','Confirm and start synthesis'))
+                    assert(approvals==1 and not V.confirming(),code)
+                    -- Use actual registered actions in each locale. The review
+                    -- shortcut cannot commit, even if repeated on the modal.
+                    local function pad(event) assert(V.padOwner() and V.handlePad(event),code..' '..event) end
+                    pad('review'); pad('up'); pad('up')
+                    assert(V.padOwner().nav.focus.padRow.key=='reviewCost',code)
+                    pad('right'); pad('right'); pad('right'); pad('accept')
+                    assert(V.padOwner().state.reviewMinCost==200 and pick('Button','Z') and approvals==1,code)
+                    pad('back')
+                    pad('review'); pad('review'); pad('accept')
+                    assert(approvals==1 and not V.confirming(),code..' safe default')
+                    pad('review'); pad('up'); pad('accept')
+                    assert(V.confirming() and V.padOwner().state.confirm.skill==changes.increases[1],code)
+                    pad('back'); pad('right'); V.resetPad(); pad('accept')
+                    assert(approvals==1 and V.confirming() and V.padOwner().nav.focus.padCol==1,code)
+                    pad('accept')
+                    assert(approvals==1 and not V.confirming(),code..' cancel after disconnect')
+                    pad('review'); pad('right'); pad('accept')
+                    assert(approvals==2 and not V.confirming(),code)
+                    V.resetPad()
+                    checkFonts(current.WidgetTree.RootWidget)
+                    do
+                        function props:GetCachedGeometry() return {Y=230} end
+                        function props:GetLocalSize(g) return g end
+                        local m={screen='wanted',key='pager-'..code,queryable=true,rows={},
+                            columns={{label='Name'},{label='Rank',width=55}}}
+                        for i=1,17 do m.rows[i]={id=i,label='monster '..i,cells={{text='S'}}} end
+                        assert(V.panel(pc,workshop.workspace(m),cb))
+                        for i=1,8 do V.tick() end
+                        local prev,nextPage=tr('上一页','Previous'),tr('下一页','Next')
+                        for _,i in ipairs({1,8,15,8,1}) do
+                            if i~=V.selectedId() then click(i>V.selectedId() and nextPage or prev) end
+                            for j=1,8 do V.tick() end
+                            assert(V.selectedId()==i and pageRow('monster '..i),code..' pager bounced')
+                            assert(not pick('Button','monster '..(i+7)),code..' overflowing row')
+                            local line=pageRow('monster '..i)
+                            while line and line.kind~='HorizontalBox' do line=line.parent end
+                            assert(line and line.Slot.size.SizeRule==1,code..' list row overlaps the pager')
+                        end
+                    end
+                    do
+                        local measured=0
+                        function props:GetCachedGeometry() return {Y=327} end
+                        function props:GetLocalSize(geo) measured=measured+1; return geo end
+                        local pairsModel={screen='preview',rows={},fitPairs=true}
+                        local counts={total=225,eligible=37,level=158,team=8,favorite=6,maxed=5,
+                            maxPlus=7,trees=2,locked=1,other=1,atLevel=67,minLevel=40,plusCap=90,gap=150}
+                        local eligible={}
+                        for i=1,37 do eligible[i]={} end
+                        local sample=workshop.preview({search={filterCounts=counts,eligible=eligible},
+                            scope={mode='all',base={}},rows={}})
+                        pairsModel.metrics=sample.metrics
+                        local report=sample.metrics[1].report
+                        assert(#report.sections==3 and report.sections[1].label:find('40.*67')
+                            and report.sections[1].text:find('225.*37')
+                            and report.sections[3].label:find('150',1,true),code)
+                        assert(select(2,report.sections[2].text:gsub(string.char(10),''))==7,code)
+                        for i=1,53 do pairsModel.rows[i]={id=i,label='pair '..i,parents='A × B'} end
+                        assert(V.panel(pc,workshop.workspace(pairsModel),cb))
+                        for i=1,55 do V.tick() end
+                        assert(measured==1 and pick('Button','pair 8') and not pick('Button','pair 9'),code)
+                        click('pair 7'); click(guide.button())
+                        assert(V.selectedId()=='start',code)
+                        click('F8  '..tr('返回','Back'))
+                        assert(V.selectedId()==7 and pick('Button','pair 8'),code)
+                        click(sample.metrics[1].value..'  '..tr('详情','Details'))
+                        assert(pick('TextBlock',report.title) and pick('TextBlock',report.sections[2].text),code)
+                        assert(not V.reviewBatch() and V.guideKey(34),code)
+                        click('F8  '..tr('返回','Back'))
+                        assert(V.selectedId()==7 and pick('Button','pair 8'),code)
+                        pairsModel.rows={{id='short',label='short pair',parents='A × B'}}
+                        assert(V.panel(pc,workshop.workspace(pairsModel),cb))
+                        assert(pick('TextBlock','A × B'),code)
+                        local calls={}
+                        V.startPad()
+                        local function dispatch(id,row) calls[#calls+1]={id,row} end
+                        local demo={screen='preview',metrics=sample.metrics,rows={
+                            {id='first',label='First',parents='A × B'},
+                            {id='second',label='Second',parents='C × D',actions={{id='toggle',label='Toggle'}}}}}
+                        assert(V.panel(pc,workshop.workspace(demo),dispatch))
+                        assert(V.padOwner().padActive)
+                        pad('up')
+                        assert(V.padOwner().nav.focus.padHint=='eligibility',code)
+                        pad('accept')
+                        assert(V.padOwner().state.model.screen=='eligibility',code)
+                        pad('scrollDown'); assert(V.padOwner().reportScroll:GetScrollOffset()>0,code)
+                        pad('back')
+                        assert(V.selectedId()=='first' and #calls==0,code)
+                        pad('down'); assert(V.selectedId()=='second',code)
+                        pad('hint'); assert(V.padOwner().padTip and V.padOwner().card.visible)
+                        pad('back'); assert(not V.padOwner().padTip and not V.padOwner().card.visible)
+                        pad('toggle'); assert(calls[#calls][1]=='toggle' and calls[#calls][2]=='second',code)
+                        pad('guide'); assert(V.selectedId()=='start')
+                        pad('down'); assert(V.selectedId()~='start')
+                        pad('scrollDown'); assert(V.padOwner().detailScroll:GetScrollOffset()>0)
+                        pad('back'); assert(V.selectedId()=='second')
+                        pad('nextTab'); assert(calls[#calls][1]=='settings')
+                        assert(V.panel(pc,workshop.workspace(workshop.settings({maxPlus=10,protectFavorite=true,protectTeam=true})),dispatch))
+                        for _=1,5 do pad('down') end
+                        assert(V.padOwner().nav.focus.padRow.key=='field:protectTeam',code)
+                        pad('down')
+                        local maxToggle=V.padOwner().nav.focus
+                        assert(maxToggle.padRow.key=='field:protectMaxPlus' and maxToggle.padScroll==V.padOwner().listScroll,code)
+                        assert(maxToggle.padScroll.lastFocus==maxToggle.w,code)
+                        pad('hint'); assert(V.padOwner().padTip,code)
+                        pad('back'); pad('accept')
+                        local draft=V.padOwner().state.draft
+                        assert(draft.protectMaxPlus==false and draft.protectTeam and draft.protectFavorite,code)
+                        pad('accept'); assert(draft.protectMaxPlus,code)
+                        assert(not V.padOwner().nav.keys['field:protectX'] and draft.protectX==nil,code)
+                        pad('nextSub'); pad('down')
+                        assert(V.padOwner().nav.focus.padRow.key=='priority:enhancement',code)
+                        pad('hint'); assert(V.padOwner().padTip,code)
+                        pad('back'); pad('right'); pad('accept')
+                        assert(V.padOwner().state.priorityOrder[1]=='enhancement',code)
+                        assert(V.padOwner().nav.focus.padRow.key=='priority:enhancement',code)
+                        for _=1,4 do pad('down') end
+                        assert(V.padOwner().nav.focus.padRow.key=='priority:rank',code)
+                        local fields={{id='limit',type='number',step=10,min=0,max=100,value=10,label='Test'}}
+                        assert(V.panel(pc,{screen='settings',fields=fields,rows={}},dispatch))
+                        pad('right'); pad('accept'); pad('right'); pad('back')
+                        assert(V.padOwner().state.draft.limit=='11' or V.padOwner().state.draft.limit==11,code)
+                        assert(V.panel(pc,{screen='goals',queryable=true,rows={{id='q',label='Q'}}},dispatch))
+                        local keyboard=0
+                        pad('up')
+                        assert(V.padOwner().nav.focus.query,code)
+                        V.handlePad('accept',{showKeyboard=function() keyboard=keyboard+1; return true end})
+                        assert(keyboard==1 and V.padOwner().padEdit,code)
+                        pad('accept'); assert(keyboard==1 and V.padOwner().padEdit,code)
+                        pad('back'); assert(not V.padOwner().padEdit)
+                        assert(V.panel(pc,monsterModel(),dispatch))
+                        assert(V.padOwner().state.model.screen=='wanted',code)
+                        local before=#calls
+                        V.handlePad('nextSub')
+                        assert(#calls==before,code..' unexpectedly navigated to a monster subtab')
+                        V.resetPad()
+                    end
+                    V.close()
+                end
+                locale.set(original)
+            end
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

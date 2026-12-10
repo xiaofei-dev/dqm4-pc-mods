@@ -1,0 +1,1117 @@
+"""Multigeneration, one-sample species routing against the shipped Lua planner."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from lupa.lua54 import LuaRuntime
+
+
+from mod_paths import SYNTH_SCRIPTS as SCRIPTS
+
+
+class SpeciesRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.vm = LuaRuntime()
+        self.vm.globals().scripts = SCRIPTS.as_posix()
+        self.vm.execute("""
+            package.path=scripts..'/?.lua;'..package.path
+            R=require('species_routes'); G=require('species_route_graph'); P=require('pair_search')
+            function mon(id,k,level,locked)
+                return {id=id,kind=k,nickname='',level=level or 20,plus=0,unspent=0,favorite=locked,
+                    protected=locked==true,skills={{id='t',points=0},{id='u',points=0}}}
+            end
+            function source(monsters,rules,offers,wanted,ranks,registered,ancestry,thresholds)
+                local g={rules=rules,carriers={},rank={},outputs={}}
+                local db={species={},skills={},wantedGraph=g}
+                for out,rs in pairs(rules) do
+                    g.outputs[#g.outputs+1]=out
+                    for _,r in ipairs(rs) do for _,id in ipairs(r) do g.rank[id]=1 end end
+                    g.rank[out]=1
+                end
+                table.sort(g.outputs)
+                for _,m in ipairs(monsters) do g.rank[m.kind]=1 end
+                for _,c in pairs(offers) do for _,id in ipairs(c) do g.rank[id]=1 end end
+                for _,id in ipairs(wanted) do g.rank[id]=8 end
+                for id in pairs(g.rank) do db.species[id]={name=id,rank=(ranks or {})[id] or ('GFEDCBASX'):sub(g.rank[id],g.rank[id])} end
+                -- The artificial graph provides the route, but goals still
+                -- need distinct, valid species identities in the catalogue.
+                local ids={35,36,37,38,39,120,314,430}
+                for i,id in ipairs(wanted) do db.species[id].catalogId=require('species_recipes').species[ids[i]][1] end
+                local raw={monsters=monsters,registered=registered or {},pedigree=ancestry or {}}
+                for _,m in ipairs(monsters) do raw.registered[m.kind]=true end
+                local filter=assert(P.prepare(raw,{maxPlus=3,wantedSpecies=wanted,thresholds=thresholds}))
+                local scan=assert(P.begin(raw,db,nil,function(a,b)
+                    return offers[a..b] or offers[b..a] or {}
+                end,function() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end,nil,filter))
+                return scan,g,raw
+            end
+            function run(s)
+                local n=0
+                while n<1000 do
+                    local done,result=P.step(s,100,0.10)
+                    assert(done~=nil,tostring(result))
+                    if done then return result end
+                    n=n+1
+                end
+                error('scan stalled')
+            end
+            function count(rs,field,value)
+                local n=0;for _,r in ipairs(rs) do if r[field]==value then n=n+1 end end;return n
+            end
+            function checkDiscoveries(scan,offers,pairCount,expected)
+                local rows=run(scan)
+                assert(#rows==pairCount,('expected %d pairs, got %d'):format(pairCount,#rows))
+                local used,found,n={},{},0
+                for _,row in ipairs(rows) do
+                    local a,b=row.a,row.b
+                    assert(a~=b and not used[a] and not used[b],'reused parent')
+                    used[a],used[b]=true,true
+                    local choices=offers[a..b] or offers[b..a]
+                    assert(choices and choices[1]==row.species,'invalid offspring for '..a..' + '..b)
+                    if not scan.raw.registered[row.species] and not found[row.species] then
+                        found[row.species]=true
+                        n=n+1
+                    end
+                end
+                for _,id in ipairs(expected) do assert(found[id],'missed discovery '..id) end
+                assert(n==#expected)
+                return rows
+            end
+            function checkPool(size,edges,expected,tail)
+                local monsters,offers={},{}
+                for i=1,size do monsters[i]=mon(('%03d'):format(i),'P'..i) end
+                for _,edge in ipairs(edges) do
+                    offers[('%03d%03d'):format(edge[1],edge[2])]={edge[3]}
+                end
+                for i=tail or size,size-1 do offers[('%03d%03d'):format(i,i+1)]={'Old'} end
+                local scan=source(monsters,{},offers,{},nil,{Old=true})
+                checkDiscoveries(scan,offers,size//2,expected)
+            end
+            function checkSpareParent(size)
+                -- 14 B, 28 D, 56 C, 79 A leave 3 free. A second B loses a discovery.
+                checkPool(size,{{1,4,'B'},{2,8,'D'},{2,9,'C'},{3,6,'B'},
+                    {4,6,'B'},{5,6,'C'},{5,7,'A'},{7,9,'A'}},{'A','B','C','D'},9)
+            end
+            function explanation(s,id,selected,rows)
+                local vm=require('wanted_view').model(s.raw,s.db,
+                    {wantedEnabled=true,wantedSpecies=selected and {id} or {}},s.wantedRoute,rows)
+                assert(vm.detail and vm.detailTitle)
+                for _,row in ipairs(vm.rows) do
+                    if row.id==id then
+                        local lines={}
+                        for _,section in ipairs(row.sections) do
+                            lines[#lines+1]=section.label
+                            lines[#lines+1]=section.text
+                        end
+                        return table.concat(lines,string.char(10))
+                    end
+                end
+                error('missing goal '..id)
+            end
+        """)
+
+    def test_equivalent_goal_parents_leave_room_for_an_extra_discovery(self):
+        self.vm.execute("""
+            local monsters={mon('1','P'),mon('2','Q'),mon('3','U'),mon('4','R'),mon('5','S'),mon('6','T')}
+            local rules={X={{'P','Q'},{'P','U'}},Y={{'S','T'}}}
+            -- Choosing 13 for X frees 24 for New without losing Y or a pair.
+            local offers={['12']={'X'},['13']={'X'},['24']={'New'},['34']={'Old'},['56']={'Y'}}
+            local scan=source(monsters,rules,offers,{'X','Y'},nil,{Old=true})
+            local rows=checkDiscoveries(scan,offers,3,{'X','Y','New'})
+            assert(count(rows,'wantedFinal',true)==2)
+            assert(count(rows,'wantedTarget','X')==1 and count(rows,'wantedTarget','Y')==1)
+            assert(scan.discovery.planned==3 and scan.discovery.offered==3 and scan.discovery.added==1)
+        """)
+
+    def test_discovery_cannot_bypass_route_holds_or_failed_native_preview(self):
+        self.vm.execute("""
+            local monsters={mon('1','P'),mon('2','Q'),mon('3','U'),mon('4','R')}
+            local offers={['12']={'Old'},['13']={'New'}}
+            local scan=source(monsters,{},offers,{},nil,{Old=true})
+            run(scan)
+            local exchange=require('pair_exchange')
+            local rows={{a='1',b='2',species='Old',rank=1,skills={'t'},skillPoints={0}}}
+            local function reject() error('protected parent reached review') end
+            for _,route in ipairs({{held={['3']=true}},{pedigreePins={['1']=true,['2']=true}},
+                    {rows={{a='3',b='4',species='X',wantedTarget='X'}}}}) do
+                scan.wantedRoute=route
+                assert(exchange.discover(scan,rows,reject)==rows)
+            end
+            scan.wantedRoute=nil
+            scan.input.priorities={'rank','discovery','talents','diversity','enhancement'}
+            assert(exchange.discover(scan,rows,reject)==rows)
+            scan.input.priorities=require('synthesis_priorities').normalize()
+            scan.input.pulse=function() end
+            local original=scan.inherited['1']
+            local result,d=exchange.discover(scan,rows,function(s,plan)
+                assert(plan[1].species=='New')
+                s.inherited['1']={corrupt=1}
+                return nil,'native preview failed'
+            end)
+            assert(result==rows and d.added==0 and d.reviews==1 and scan.inherited['1']==original)
+            local result,d=exchange.discover(scan,rows,function(s,plan)
+                plan[1].skills={'t'}
+                plan[1].skillPoints={-1}
+                return plan
+            end)
+            assert(result==rows and d.added==0 and d.reviews==1)
+        """)
+
+    def test_reassign_spare_parent_for_four_distinct_discoveries(self):
+        self.vm.execute("checkSpareParent(9)")
+
+    def test_reassign_spare_parent_in_large_connected_pool(self):
+        # Attach a chain of 64 more parents offering only registered offspring.
+        self.vm.execute("checkSpareParent(73)")
+
+    def test_reassign_full_matching_without_losing_a_pair(self):
+        self.vm.execute("""
+            -- 12 C, 3+10 Old, 48 E, 56 D, 79 A use all parents and discover four species.
+            checkPool(10,{{1,2,'C'},{1,6,'E'},{1,7,'D'},{2,9,'A'},{3,5,'D'},{3,10,'Old'},
+                {4,5,'C'},{4,8,'E'},{5,6,'D'},{6,8,'Old'},{7,9,'A'},{7,10,'E'}},{'A','C','D','E'})
+        """)
+
+    def test_requirements_follow_the_selected_branch_and_edited_preview(self):
+        self.vm.execute("""
+            local rules={X={{'A','C'},{'AB','CD'}}, AB={{'P','Q'}}, CD={{'L','D'}}}
+            local s=source({mon('1','P'),mon('2','Q'),mon('3','L')},rules,{['12']={'AB'}},{'X'})
+            local rows=run(s)
+            local plan=s.wantedRoute.goals.X
+            assert(plan.missing==1 and plan.needs.D==1 and plan.remaining==3)
+            local text=explanation(s,'X',true,rows)
+            assert(text:find('Eligible monsters missing: 1'..string.char(10)..'D',1,true),text)
+            assert(text:find('Estimated syntheses left: 3',1,true) and text:find('Breed this batch',1,true))
+            assert(not text:find('A  (Owned') and not text:find('Pairs ready'))
+            local excluded=explanation(s,'X',true,{})
+            assert(not excluded:find('Breed this batch') and excluded:find('No monster goal steps'))
+            s=source({mon('1','A'),mon('2','C')},rules,{['12']={'X'}},{'X'})
+            rows=run(s)
+            assert(explanation(s,'X',true,rows):find('Can unlock this batch'))
+            assert(not explanation(s,'X',true,{}):find('Can unlock this batch'))
+            assert(not explanation(s,'X',false,rows):find('Can unlock this batch'))
+        """)
+
+    def test_repeated_missing_ingredients_protection_training_and_rejected_offers(self):
+        self.vm.execute("""
+            local s=source({mon('1','A',20,true),mon('2','B')},{T={{'A','A'}}},{},{'T'})
+            run(s)
+            local p=s.wantedRoute.goals.T
+            assert(p.needs.A==2 and p.unavailable.A==1)
+            local text=explanation(s,'T',true)
+            assert(text:find('A  ×2',1,true) and text:find('Protected monsters',1,true),text)
+            s=source({mon('1','A',1),mon('2','B')},{T={{'A','B'}}},{},{'T'})
+            run(s)
+            text=explanation(s,'T',true)
+            assert(text:find('Train to level 10'..string.char(10)..'A',1,true),text)
+            assert(not text:find('Eligible monsters missing'))
+            s=source({mon('1','A'),mon('2','B')},{T={{'A','B'}}},{},{'T'})
+            run(s)
+            text=explanation(s,'T',true)
+            assert(text:find('No route under the current rules.',1,true),text)
+            assert(not text:find('Eligible monsters missing') and not s.wantedRoute.goals.T.needs.T)
+        """)
+
+    def test_each_real_goal_shows_its_recipe_even_without_an_active_search(self):
+        self.vm.execute("""
+            local db={species={}}
+            local data=require('species_recipes')
+            local names=require('local_names')
+            for _,v in pairs(data.species) do db.species[v[1]]={name=names.species[v[1]],rank=v[3]} end
+            local raw={registered={},monsters={mon('1','サージタウス')}}
+            local settings={wantedEnabled=true,wantedSpecies={'ゾーマ','ケイローン'}}
+            local view=require('wanted_view')
+            local model=view.model(raw,db,settings)
+            assert(#model.rows==48)
+            for _,row in ipairs(model.rows) do
+                assert(#row.sections==2 and not row.sections[2].text:find('%z'),row.label)
+                if row.id=='ゾーマ' then
+                    assert(row.sections[2].label=='Four-grandparent recipe')
+                    for _,i in ipairs({523,481,463,585}) do
+                        assert(row.sections[2].text:find(db.species[data.species[i][1]].name,1,true))
+                    end
+                elseif row.id=='ケイローン' then
+                    assert(row.sections[2].text:find('半人马机器  (Owned 1)',1,true))
+                end
+            end
+            settings.wantedEnabled=false
+            model=view.model(raw,db,settings)
+            assert(not model.rows and not model.detail and not model.detailTitle)
+        """)
+
+    def test_deep_catalog_search_cannot_hide_a_ready_grandparent_pair_or_name_the_target_as_missing(self):
+        self.vm.execute("""
+            local db={species={},skills={}}
+            local data=require('species_recipes')
+            local names=require('local_names')
+            local function kind(i) return data.species[i][1] end
+            for _,v in pairs(data.species) do db.species[v[1]]={name=names.species[v[1]],rank=v[3]} end
+            local raw={registered={},monsters={},pedigree={}}
+            for i,v in ipairs({523,481,463,217}) do
+                raw.monsters[i]=mon(tostring(i),kind(v))
+                raw.registered[kind(v)]=true
+            end
+            local wanted={kind(384),kind(576),kind(380)}
+            local scan={raw=raw,db=db,eligible=raw.monsters,input={parentContext=assert(P.prepare(raw,{maxPlus=100}))}}
+            local rows={{a='1',b='2',children={{species=kind(3),rank=1}}}}
+            local plan=R.select(scan,rows,wanted)
+            scan.wantedRoute=plan
+            local goal=plan.goals[kind(384)]
+            assert(goal.missing==1 and goal.needs[kind(585)]==1 and not goal.unresolved)
+            assert(plan.held['3'] and #plan.rows==1 and plan.rows[1].wantedTarget==kind(384))
+            assert(plan.goals[kind(380)].missing==4 and plan.goals[kind(576)].missing==1)
+            local text=explanation(scan,kind(384),true)
+            assert(text:find('Eligible monsters missing: 1'..string.char(10)..'僵尸巴拉莫斯',1,true),text)
+            assert(not text:find('Eligible monsters missing: 1'..string.char(10)..'索玛',1,true))
+        """)
+
+    def test_route_rechecks_competing_parents_beyond_the_cached_offer_prefix(self):
+        self.vm.execute("""
+            -- The first 70 offers for A all spend the only possible source
+            -- of B. A complete solution exists late in the native results.
+            local monsters,offers={},{}
+            for i=1,74 do monsters[i]=mon(('%02d'):format(i),'P'..i) end
+            for i=2,71 do offers[('01%02d'):format(i)]={'A'} end
+            offers['7273']={'A'}
+            offers['0174']={'B'}
+            local scan=source(monsters,{T={{'A','B'}}},offers,{'T'})
+            local rows=checkDiscoveries(scan,offers,2,{'A','B'})
+            local goal=scan.wantedRoute.goals.T
+            assert(goal.missing==0 and goal.remaining==3 and goal.ready==2)
+            assert(count(rows,'wantedTarget','T')==2)
+            assert(scan.wantedRoute.steps.A==1 and scan.wantedRoute.steps.B==1)
+            monsters[75]=mon('75','Later',1)
+            local nested=source(monsters,{T={{'Mid','B'}},Mid={{'A','Later'}}},offers,{'T'})
+            rows=checkDiscoveries(nested,offers,2,{'A','B'})
+            local p=nested.wantedRoute.goals.T
+            assert(p.missing==0 and p.remaining==4 and p.ready==2 and nested.wantedRoute.held['75'])
+            assert(#p.branches==2 and p.branches[1].out=='Mid' and p.branches[2].out=='T')
+        """)
+
+    def test_deep_siblings_swap_leaf_pairs_for_two_disjoint_native_offers(self):
+        self.vm.execute("""
+            -- 12 takes one parent from each possible c. Conversely 13
+            -- takes one from each a. Only 34 and 25 work together.
+            local monsters={mon('1','P'),mon('2','Q'),mon('3','R'),mon('4','S'),mon('5','U'),
+                mon('7','b',1),mon('8','d',1)}
+            local rules={T={{'A','B'}},A={{'a','b'}},B={{'c','d'}}}
+            local offers={['12']={'a'},['34']={'a'},['13']={'c'},['25']={'c'}}
+            local scan=source(monsters,rules,offers,{'T'})
+            local rows=checkDiscoveries(scan,offers,2,{'a','c'})
+            local goal=scan.wantedRoute.goals.T
+            assert(goal.missing==0 and goal.remaining==5 and goal.ready==2)
+            assert(count(rows,'wantedTarget','T')==2)
+            assert(scan.wantedRoute.held['7'] and scan.wantedRoute.held['8'])
+            assert(goal.training.b==1 and goal.training.d==1)
+        """)
+
+    def test_route_retries_when_the_selected_pair_cannot_return_a_reserved_tree(self):
+        self.vm.execute("""
+            local monsters={mon('1','P'),mon('2','Q'),mon('3','R'),mon('4','S')}
+            for i=2,4 do monsters[i].skills={{id='u',points=0},{id='v',points=0}} end
+            local rules={X={{'P','Q'},{'R','S'}}}
+            local offers={['12']={'X'},['34']={'X','A'}}
+            -- Pair 12 looks attractive until the native preview reports
+            -- that its child cannot inherit the only remaining t.
+            local fixture=source(monsters,rules,offers,{'X'},nil,nil,nil,{t=1})
+            local function preview()
+                return {slots=2,skills={{id='u',points=0},{id='v',points=0}}}
+            end
+            local scan=assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,preview,nil,fixture.input.parentContext))
+            local rows=run(scan)
+            assert(#rows==1 and rows[1].species=='X' and rows[1].wantedTarget=='X' and rows[1].wantedFinal)
+            local a,b=rows[1].a,rows[1].b
+            assert((a=='3' and b=='4') or (a=='4' and b=='3'))
+            assert(scan.wantedRoute.goals.X.ready==1 and scan.wantedRoute.steps.X==1)
+            assert(require('batch').prepare(rows,scan.raw,'room',scan.input.parentContext.policy))
+        """)
+
+    def test_nested_branches_can_both_reject_a_shortcut_to_avoid_reusing_one_parent(self):
+        self.vm.execute("""
+            -- Both shortcuts need X. Taking X+Y also cuts off K, and taking
+            -- X+Z cuts off F. Reversing the two branches alone cannot help.
+            local rules={T={{'AL','BR'}},AL={{'A','C'}},BR={{'B','D'}},
+                A={{'X','Y'},{'F','W'}},B={{'X','Z'},{'K','Q'}},F={{'Z','V'}},K={{'Y','U'}}}
+            local mons={mon('a','X'),mon('b','Y'),mon('c','Z'),mon('d','W'),mon('e','V'),
+                mon('f','U'),mon('g','Q'),mon('h','C'),mon('i','D'),mon('j','X',20,true)}
+            local offers={ab={'A'},ac={'B'},ce={'F'},bf={'K'},jb={'A'},jc={'B'},dh={'Other'}}
+            for _,order in ipairs({{'AL','BR'},{'BR','AL'}}) do
+                rules.T={order}
+                local s=source(mons,rules,offers,{'T'})
+                local rows=run(s)
+                local p=s.wantedRoute.goals.T
+                assert(p.missing==0 and p.remaining==7 and p.ready==2,
+                    ('missing %d, remaining %d, ready %d'):format(p.missing,p.remaining,p.ready))
+                assert(#rows==2 and count(rows,'wantedTarget','T')==2)
+                assert(s.wantedRoute.steps.F==1 and s.wantedRoute.steps.K==1)
+                local seen={}
+                for _,row in ipairs(rows) do
+                    local a,b=row.a,row.b
+                    assert(a~=b and not seen[a] and not seen[b] and a~='j' and b~='j')
+                    seen[a],seen[b]=true,true
+                    assert((offers[a..b] or offers[b..a])[1]==row.species)
+                end
+                for _,uid in ipairs({'d','g','h','i'}) do
+                    assert(s.wantedRoute.held[uid] and not seen[uid],uid)
+                end
+            end
+        """)
+
+    def test_chiron_route_advances_without_other_final_parent_and_uses_only_live_births(self):
+        self.vm.execute("""
+            -- Native offers are fixtures. All upstream paths use the full
+            -- shipped grammar, including the other four-grandparent branch.
+            local data=require('species_recipes')
+            local function kind(i) return data.species[i][1] end
+            local db={species={},skills={}}
+            for _,v in pairs(data.species) do db.species[v[1]]={name=v[1],rank=v[3]} end
+            local target=kind(576)
+            local function batch(roster,left,right,child)
+                local raw={monsters=roster,registered={},pedigree={}}
+                for _,m in ipairs(roster) do raw.registered[m.kind]=true end
+                local filter=assert(P.prepare(raw,{wantedSpecies={target},maxPlus=100}))
+                local s=assert(P.begin(raw,db,nil,function(a,b)
+                    if (a==left and b==right) or (a==right and b==left) then return {kind(child)} end
+                    return {}
+                end,function() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end,nil,filter))
+                local rows=run(s)
+                local route=s.wantedRoute
+                assert(#rows==#route.rows,'cleanup alone does not count as route progress')
+                if #rows>0 then
+                    assert(#rows==1 and rows[1].wantedTarget==target and rows[1].species==kind(child))
+                    assert((rows[1].a==left and rows[1].b==right) or (rows[1].a==right and rows[1].b==left))
+                end
+                return route,route.goals[target]
+            end
+            -- The other side of Chiron is missing. Make Killing Machine 2
+            -- now, reserving the live partner needed one generation later.
+            local a,b,c=mon('a',kind(29)),mon('b',kind(316)),mon('c',kind(307))
+            local plan,goal=batch({a,b,c},'a','b',317)
+            assert(plan.steps[kind(317)]==1 and goal.ready==1 and goal.missing>0 and plan.held.c)
+            -- The next roster also gained the other final parent. Do not
+            -- use a newborn as if it were already levelled or breed it again.
+            local d,e=mon('d',kind(317),1),mon('e',kind(217))
+            plan,goal=batch({c,d,e},'c','d',120)
+            assert(goal.missing==0 and goal.remaining==2 and goal.training[kind(317)]==1)
+            assert(#plan.rows==0 and plan.held.c and plan.held.d and plan.held.e)
+            d.level=20
+            plan,goal=batch({c,d,e},'c','d',120)
+            assert(goal.remaining==2 and plan.steps[kind(120)]==1 and plan.held.e)
+            plan,goal=batch({e,mon('f',kind(120))},'e','f',576)
+            assert(goal.remaining==1 and plan.rows[1].wantedFinal and plan.steps[target]==1)
+        """)
+
+    def _run_f_roster(self, stock, target, result, expected_births):
+        self.vm.globals().stock = self.vm.table_from(stock, recursive=True)
+        self.vm.globals().desired = target
+        self.vm.globals().milestone = result
+        self.vm.globals().expectedBirths = expected_births
+        self.vm.execute("""
+            -- Query every matching two-parent recipe, including both rank/family
+            -- orientations. No hand-picked successful edges or future offspring.
+            -- Neither tested milestone requires a four-grandparent birth.
+            local data=require('species_recipes')
+            local names=require('local_names').species
+            local db,byName,index={species={},skills={}},{},{}
+            for i,s in pairs(data.species) do
+                local k=s[1]
+                db.species[k]={name=names[k] or k,rank=s[3]}
+                index[k]=i
+                if s[3]=='F' and names[k] then byName[names[k]]=k end
+            end
+            local target,finish=data.species[desired][1],data.species[milestone][1]
+            local raw={monsters={},registered={},pedigree={}}
+            local serial=0
+            local graph=G.build(db)
+            local function add(k,plus)
+                serial=serial+1
+                -- Each new generation has been trained before the next F6.
+                raw.monsters[#raw.monsters+1]=mon(('%03d'):format(serial),k,50)
+                raw.monsters[#raw.monsters].plus=plus or 0
+                raw.registered[k]=true
+            end
+            for _,name in ipairs(stock) do add(assert(byName[name],name),0) end
+            assert(#raw.monsters==expectedBirths+1)
+            local function match(i,slot) return slot==i or slot==data.species[i][2] end
+            local function preview() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end
+            local births=0
+            for turn=1,expectedBirths+1 do
+                local filter=assert(P.prepare(raw,{minLevel=40,maxPlus=100,wantedSpecies={target}}))
+                local function children(u,v)
+                    local a,b=index[filter.byId[u].kind],index[filter.byId[v].kind]
+                    local out,seen={},{}
+                    local gain=math.max(filter.byId[u].plus,filter.byId[v].plus)+10
+                    local ra,rb=math.min(6,graph.rank[data.species[a][1]]),math.min(6,graph.rank[data.species[b][1]])
+                    local up=gain>=36 and 6 or gain>=21 and 5 or gain>=11 and 4 or 3
+                    local gated={[294]=2,[327]=5,[355]=3,[363]=5,[317]=20}
+                    for _,r in ipairs(data.recipes) do
+                        local id,rank,x,y=r[1],r[2],r[3],r[4]
+                        if not r[5] and not seen[id] and
+                            (not rank or G.grade(rank)==ra or G.grade(rank)==rb or
+                                (up>math.max(ra,rb) and G.grade(rank)==up)) and
+                            (a~=b or gain>=(gated[id] or 0)) and
+                            ((match(a,x) and match(b,y)) or (match(b,x) and match(a,y))) then
+                            out[#out+1]=data.species[id][1]
+                            seen[id]=true
+                        end
+                    end
+                    for _,i in ipairs({a,b}) do
+                        if not seen[i] then out[#out+1]=data.species[i][1];seen[i]=true end
+                    end
+                    return out
+                end
+                local s=assert(P.begin(raw,db,nil,children,preview,nil,filter))
+                local rows=run(s)
+                local route=s.wantedRoute
+                local goal=route.goals[target]
+                local info=('batch %d, roster %d, missing %d, ready %d, cleanup %d'):format(
+                    turn,#raw.monsters,goal.missing,goal.ready,#rows-#route.rows)
+                if target==finish then
+                    assert(goal.missing==0 and goal.remaining>=1 and goal.remaining<#raw.monsters,info)
+                else
+                    -- Chiron still lacks its other branch. Retain the
+                    -- intermediate after reaching this milestone.
+                    assert(goal.missing>0 and not raw.registered[target],info)
+                    if raw.registered[finish] then
+                        assert(#rows==0 and route.held[raw.monsters[1].id],info)
+                        break
+                    end
+                end
+                assert(#route.rows>0 and #route.rows==goal.ready,info)
+                if target~=finish then assert(#rows==#route.rows,info) end
+                local protected=0
+                for _ in pairs(route.held) do protected=protected+1 end
+                assert(protected+#route.rows*2>=goal.remaining+1-goal.missing,info)
+                local used,waiting={},{}
+                for _,row in ipairs(rows) do
+                    assert(not row.wantedTarget or row.wantedTarget==target,info)
+                    local legal=false
+                    for _,k in ipairs(children(row.a,row.b)) do if k==row.species then legal=true end end
+                    assert(legal,info)
+                    for _,uid in ipairs({row.a,row.b}) do
+                        assert(not used[uid] and not route.held[uid],info)
+                        used[uid]=true
+                    end
+                end
+                for _,m in ipairs(raw.monsters) do
+                    if not used[m.id] then
+                        if target~=finish then assert(route.held[m.id],info..' unreserved '..names[m.kind]) end
+                        waiting[#waiting+1]=m
+                    end
+                end
+                raw.monsters=waiting
+                for _,row in ipairs(rows) do
+                    local gain=math.max(filter.byId[row.a].plus,filter.byId[row.b].plus)+10
+                    add(row.species,math.min(gain,({3,5,10,20,35,50,70,85,100})[graph.rank[row.species]]))
+                end
+                births=births+#rows
+                if raw.registered[target] then break end
+            end
+            assert(births<=expectedBirths and #raw.monsters==#stock-births and raw.registered[finish])
+            if target~=finish then assert(births==expectedBirths and raw.monsters[1].kind==finish) end
+        """)
+
+    def test_25_f_parents_reach_baramos_zombie_without_cleanup_spending_future_materials(self):
+        roster = (
+            '黑夜妖蝠 纯水史莱姆 青蜂骑兵 山贼狼 狂暴狛犬 阴影 妖怪海星 甜点恶魔 点点龙 洋葱史莱姆 '
+            '泥手 黑夜妖蝠 黑夜妖蝠 热带史莱姆 恶魔罐 点点龙 热带史莱姆 恶魔罐 妖怪海星 钢铁甲龟 '
+            '甜点恶魔 点点龙 洋葱史莱姆 泥手 黑夜妖蝠'
+        ).split()
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                self._run_f_roster(roster[::-1] if reverse else roster, target=585, result=585, expected_births=24)
+
+    def test_19_f_parents_make_and_hold_chirons_reachable_branch(self):
+        roster = ['金属猎人']*3 + ['彷徨甲胄']*3 + ['空龙']*4 + ['飞猫']*3 + ['龙史莱姆']*3 + ['黑夜妖蝠']*3
+        self._run_f_roster(roster, target=576, result=120, expected_births=18)
+
+    def test_missing_branch_keeps_one_named_input_only_while_other_steps_advance(self):
+        self.vm.execute("""
+            local stock={mon('1','A'),mon('2','B'),mon('3','P'),mon('4','P'),
+                         mon('5','Q'),mon('6','D'),mon('7','Free')}
+            local rules={X={{'A','B'}},Y={{'C','D'}},C={{'P','Q'}}}
+            -- None of today's P x Q pairs can make C. Both P copies are
+            -- eligible for cleanup. Only one should wait for the next scan.
+            local offers={['12']={'X'},['37']={'Other'},['47']={'Other'}}
+            local s=source(stock,rules,offers,{'X','Y'})
+            local rows=run(s)
+            local p=s.wantedRoute
+            assert(p.goals.Y.needs.C==1 and p.held['6'])
+            assert(p.held['3'] and not p.held['4'] and p.held['5'] and not p.held['7'])
+            assert(#rows==2 and count(rows,'species','X')==1 and count(rows,'species','Other')==1)
+            local idle=source(stock,rules,offers,{'Y'})
+            local cleanup=run(idle)
+            assert(count(cleanup,'species','Other')==1 and not idle.wantedRoute.held['3']
+                   and not idle.wantedRoute.held['5'])
+            offers['35']={'C'}
+            local nextScan=source(stock,rules,offers,{'Y'})
+            assert(count(run(nextScan),'species','C')==1 and nextScan.wantedRoute.goals.Y.missing==0)
+        """)
+
+    def test_eight_routes_leave_scarce_pair_for_its_only_goal_and_hold_later_partners(self):
+        self.vm.execute("""
+            local stock,rules,offers,wants={},{},{},{}
+            for i=1,8 do
+                local a,b,c='a'..i,'b'..i,'c'..i
+                stock[#stock+1]=mon(a,'A'..i)
+                stock[#stock+1]=mon(b,'B'..i)
+                stock[#stock+1]=mon(c,'C'..i)
+                wants[i]='T'..i
+                rules[wants[i]]={{'Mid'..i,'C'..i}}
+                offers[a..b]={'Mid'..i}
+                if i%2==1 then offers[c..'c'..(i+1)]={'New'..i} end
+            end
+            -- Goal 1 can use pair 2 instead. Taking pair 1 for it strands
+            -- goal 2. The later partners also offer unrelated new entries.
+            offers.a1b1={'Mid1','Mid2'}
+            offers.a2b2={'Mid1','Other'}
+            for pass=1,2 do
+                local s=source(stock,rules,offers,wants)
+                local rows=run(s)
+                assert(#rows==8 and #s.wantedRoute.rows==8)
+                for i=1,8 do
+                    local goal=s.wantedRoute.goals['T'..i]
+                    assert(goal.missing==0 and goal.ready==1 and goal.remaining==2)
+                    assert(count(rows,'species','Mid'..i)==1 and s.wantedRoute.held['c'..i])
+                end
+                for i=1,4 do wants[i],wants[9-i]=wants[9-i],wants[i] end
+            end
+        """)
+
+    def test_eight_goals_complete_route_beats_competing_partial_routes_and_preserves_cleanup_order(self):
+        self.vm.execute("""
+            local wants={'T2','T3','T4','T5','T6','T7','T8','T1'}
+            local rules={T1={{'Mid1','End1'}}}
+            local stock={mon('c','End1'),mon('d','Spare'),mon('p','P'),mon('q','Q')}
+            local offers={cd={'Bonus','Mid2'},pq={'KnownHigh','NewLow'}}
+            for i=1,8 do
+                if i>1 then rules['T'..i]={{'Mid'..i,'Missing'..i}} end
+                stock[#stock+1]=mon('a'..i,'A'..i)
+                stock[#stock+1]=mon('b'..i,'B'..i)
+                offers['a'..i..'b'..i]={'Mid'..i,'Other'..i}
+            end
+            -- T2 can take T1's only pair or its later partner. It must
+            -- use its own alternative to keep T1 reachable.
+            offers.a1b1={'Mid2','Mid1','Other1'}
+            for _,byRank in ipairs({false,true}) do
+                local s=source(stock,rules,offers,wants,{KnownHigh='A'},{Mid1=true,Mid2=true,KnownHigh=true})
+                if byRank then s.input.priorities={'rank','discovery','talents','enhancement','diversity'} end
+                local rows=run(s)
+                local plan=s.wantedRoute
+                assert(plan.goals.T1.missing==0 and plan.goals.T1.remaining==2 and plan.held.c)
+                assert(#plan.rows==8 and #rows==9 and count(rows,'species','Bonus')==0)
+                local used={}
+                for _,row in ipairs(rows) do
+                    for _,id in ipairs({row.a,row.b}) do
+                        assert(not used[id] and not plan.held[id],id)
+                        used[id]=true
+                    end
+                end
+                for i=1,8 do
+                    local goal=plan.goals['T'..i]
+                    assert(goal.ready==1 and goal.missing==(i==1 and 0 or 1))
+                    assert(count(plan.rows,'wantedTarget','T'..i)==1 and count(rows,'species','Mid'..i)==1)
+                end
+                assert(count(rows,'species',byRank and 'KnownHigh' or 'NewLow')==1)
+            end
+        """)
+
+    def test_eight_goals_make_one_each_and_skip_already_registered_targets_next_batch(self):
+        self.vm.execute("""
+            local wants,rules,stock,offers={},{},{},{}
+            for i=1,8 do
+                wants[i]='T'..i
+                rules[wants[i]]={{'Mid'..i,'End'..i}}
+                stock[#stock+1]=mon('a'..i,'A'..i)
+                stock[#stock+1]=mon('b'..i,'B'..i)
+                stock[#stock+1]=mon('c'..i,'End'..i)
+                offers['a'..i..'b'..i]={'Mid'..i}
+            end
+            local db=source(stock,rules,{sample={'Fresh'}},wants).db
+            local registered={}
+            local function search(roster,choices,targets)
+                local raw={monsters=roster,registered=registered,pedigree={},saveKey='multi-goal-pool'}
+                for _,m in ipairs(roster) do registered[m.kind]=true end
+                local context=assert(P.prepare(raw,{wantedSpecies=targets or wants}))
+                local s=assert(P.begin(raw,db,nil,function(a,b)
+                    return choices[a..b] or choices[b..a] or {}
+                end,function() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end,nil,context))
+                local rows=run(s)
+                return s.wantedRoute,rows
+            end
+            local plan,rows=search(stock,offers)
+            assert(#rows==8 and #plan.rows==8)
+            local nextStock,nextOffers={},{}
+            for i=1,8 do
+                assert(plan.goals[wants[i]].missing==0 and count(rows,'species','Mid'..i)==1)
+                assert(plan.held['c'..i])
+                nextStock[#nextStock+1]=mon('m'..i,'Mid'..i,50)
+                nextStock[#nextStock+1]=mon('c'..i,'End'..i)
+                nextOffers['m'..i..'c'..i]={wants[i]}
+            end
+            plan,rows=search(nextStock,nextOffers)
+            assert(#rows==8 and count(rows,'wantedFinal',true)==8)
+            for _,id in ipairs(wants) do assert(count(rows,'species',id)==1) end
+            -- Submit just one pair. The next search can still make that
+            -- species from another pair, but it no longer needs a goal pin.
+            local done=plan.rows[1]
+            local first=done.species
+            local remaining={mon('new',first,1),mon('x','A1'),mon('y','B1')}
+            nextOffers.xy={first,'Fresh'}
+            for _,m in ipairs(nextStock) do
+                if m.id~=done.a and m.id~=done.b then remaining[#remaining+1]=m end
+            end
+            plan,rows=search(remaining,nextOffers)
+            assert(not plan.goals[first] and #plan.rows==7 and #rows==8)
+            assert(count(rows,'species',first)==0 and count(rows,'species','Fresh')==1)
+            for _,id in ipairs(wants) do
+                if id~=first then assert(count(plan.rows,'wantedTarget',id)==1) end
+            end
+            local second=plan.rows[1].wantedTarget
+            local single,again=search(remaining,nextOffers,{second})
+            assert(#single.rows==1 and single.rows[1].wantedTarget==second and #again==#rows)
+        """)
+
+    def test_sparse_cleanup_checks_all_route_offers_before_sampling_and_honors_reserves(self):
+        self.vm.execute("""
+            local monsters={}
+            for i=1,248 do monsters[i]=mon(('%03d'):format(i),i==5 and 'Later' or 'P') end
+            monsters[249]=mon('249','P',50,true)
+            local rare={['001']='Blocked',['003']='RouteTree',['006']='CleanupTree'}
+            for id,tree in pairs(rare) do monsters[tonumber(id)].skills[3]={id=tree,points=0} end
+            local rules={T={{'Mid','Later'}}}
+            local fixture=source(monsters,rules,{sample={'Mid','Old','New'}},{'T'},nil,{Old=true},
+                nil,{Blocked=1,RouteTree=1,CleanupTree=1})
+            local db=fixture.db
+            db.maxPoints,db.evolutions,db.recipeGroups={},{},{}
+            for _,id in ipairs({'t','u','Blocked','RouteTree','CleanupTree'}) do
+                db.skills[id]={name=id}
+                db.maxPoints[id]=100
+            end
+            for _,kind in pairs(db.species) do kind.innate='t' end
+            local queried,refused=0,0
+            local function choices(a,b)
+                assert(a~='249' and b~='249')
+                queried=queried+1
+                if (a=='001' and b=='002') or (a=='003' and b=='004') then return {'Mid'} end
+                if a=='006' and b=='007' then return {'New'} end
+                if a=='006' or b=='006' or a=='007' or b=='007' then return {} end
+                return {'Old'}
+            end
+            local function skills(a,b,child)
+                local options={{id='t',points=0},{id='u',points=0}}
+                for _,id in ipairs({a,b}) do
+                    if id=='001' then
+                        -- The first candidate only fails at native inheritance.
+                        if child=='Mid' then refused=refused+1 end
+                    elseif rare[id] then options[#options+1]={id=rare[id],points=0} end
+                end
+                return {slots=math.min(3,#options),skills=options}
+            end
+            local index=assert(require('upgrade_plan').new(db))
+            local scan=assert(P.begin(fixture.raw,db,index,choices,skills,nil,fixture.input.parentContext))
+            scan.filterCounts={}
+            local rows=run(scan)
+            local plan=scan.wantedRoute
+            assert(scan.input.sparseCleanup and queried==248*247//2)
+            assert(scan.nativeOffers>#scan.input.pairs and scan.filterCounts.pairStats.offers==scan.nativeOffers)
+            assert(refused>0 and plan.attempts>1 and plan.held['005'])
+            assert(plan.goals.T.missing==0 and plan.goals.T.ready==1 and plan.goals.T.remaining==2)
+            assert(#rows>100 and #plan.rows==1 and count(rows,'species','New')==1)
+            local used={}
+            for _,row in ipairs(rows) do
+                for _,id in ipairs({row.a,row.b}) do
+                    assert(not used[id] and not plan.held[id] and id~='001' and id~='249')
+                    used[id]=row
+                    if rare[id] then
+                        local kept=false
+                        for _,tree in ipairs(row.skills) do if tree==rare[id] then kept=true end end
+                        assert(kept,rare[id])
+                    end
+                end
+            end
+            assert(used['003']==used['004'] and used['003'].wantedTarget=='T' and used['003'].species=='Mid')
+            assert(used['006']==used['007'] and not used['006'].wantedTarget and used['006'].species=='New')
+            assert(require('batch').prepare(rows,scan.raw,'room',scan.input.parentContext.policy))
+        """)
+
+    def test_route_continuation_rebinds_births_and_rechecks_each_live_pair(self):
+        self.vm.execute("""
+            local rules={T={{'AB','CD'}},AB={{'A','B'}},CD={{'C','D'}}}
+            local first={mon('a','A'),mon('b','B'),mon('c','C'),mon('d','D',1),mon('p','P')}
+            local db=source(first,rules,{sample={'Other'}},{'T'}).db
+            local function scan(roster,offers)
+                -- Reuse the loaded catalogue and save, but replace every live
+                -- object and the entire list of native offers between searches.
+                local raw={monsters=roster,registered={},pedigree={},saveKey='same-slot'}
+                for _,m in ipairs(roster) do raw.registered[m.kind]=true end
+                local context=assert(P.prepare(raw,{wantedSpecies={'T'}}))
+                local function choices(a,b)
+                    assert(not context.byId[a].protected and not context.byId[b].protected)
+                    return offers[a..b] or offers[b..a] or {}
+                end
+                local function skills() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end
+                local s=assert(P.begin(raw,db,nil,choices,skills,nil,context))
+                local rows=run(s)
+                for _,r in ipairs(rows) do
+                    local allowed=false
+                    for _,k in ipairs(choices(r.a,r.b)) do if k==r.species then allowed=true end end
+                    assert(allowed and not s.wantedRoute.held[r.a] and not s.wantedRoute.held[r.b])
+                end
+                return s.wantedRoute,rows
+            end
+            local plan,rows=scan(first,{ab={'AB'},cp={'Other'}})
+            assert(#rows==1 and plan.steps.AB and plan.held.c and plan.held.d)
+            plan,rows=scan({mon('x','AB',1),mon('c','C'),mon('d','D'),mon('p','P')},{cd={'CD'}})
+            assert(#rows==1 and plan.steps.CD and plan.held.x and plan.goals.T.training.AB==1)
+            -- A stronger copy appears. Keep the newborn already assigned to
+            -- this route instead of sending it into an unrelated cleanup pair.
+            plan,rows=scan({mon('x','AB'),mon('z','AB',50),mon('y','CD',1),mon('p','P')},{xp={'Other'}})
+            assert(#rows==0 and plan.held.x and plan.held.y and plan.goals.T.training.CD==1)
+            for _,change in ipairs({'removed','protected','unavailable','reused-id'}) do
+                plan,rows=scan({mon('x','AB'),mon('y','CD')},{xy={'T'}})
+                assert(#rows==1 and rows[1].wantedFinal and plan.steps.T)
+                local current={mon('x','AB'),mon('y','CD')}
+                local offers={xy={'T'}}
+                if change=='removed' then table.remove(current,1)
+                elseif change=='protected' then current[1]=mon('x','AB',20,true)
+                elseif change=='unavailable' then offers.xy={'Other'}
+                else current[1]=mon('x','P');offers={} end
+                plan,rows=scan(current,offers)
+                assert(not plan.steps.T and plan.goals.T.ready==0 and plan.goals.T.missing>0,change)
+                assert(#plan.rows==0 and count(rows,'species','T')==0,change)
+                if change=='unavailable' then
+                    assert(plan.held.x and plan.held.y and #rows==0,change)
+                else assert(not plan.held.x and #rows==0,change) end
+            end
+        """)
+
+    def test_cached_missing_parents_are_rechecked_before_cleanup_across_goals(self):
+        self.vm.execute("""
+            local rules={T={{'AB','CD'}},AB={{'A','B'}},CD={{'C','D'}},U={{'J','K'}}}
+            local wants={'T','U'}
+            local stock={mon('a','A'),mon('c','C'),mon('p','P'),mon('q','Q')}
+            local first=source(stock,rules,{pq={'Other'}},wants)
+            run(first)
+            assert(first.wantedRoute.goals.T.needs.B==1 and first.wantedRoute.goals.T.needs.D==1)
+            local function revisit(extra)
+                local roster={table.unpack(stock)}
+                for _,m in ipairs(extra) do roster[#roster+1]=m end
+                local s=source(roster,rules,{ab={'AB'},bp={'Other'}},wants)
+                s.db=first.db -- same loaded catalogue and save, new native offers
+                local rows=run(s)
+                return s.wantedRoute,rows
+            end
+            local protected=mon('f','B',50,true)
+            local capped=mon('h','B',60); capped.plus=100
+            local plan,rows=revisit({protected,capped})
+            assert(plan.goals.T.needs.B==1 and not plan.held.f and not plan.held.h)
+            plan,rows=revisit({protected,capped,mon('b','B',1)})
+            assert(plan.goals.T.training.B==1 and not plan.goals.T.needs.B)
+            assert(plan.held.b and plan.held.a and plan.held.c and not plan.held.f and not plan.held.h)
+            plan,rows=revisit({protected,capped,mon('b','B')})
+            assert(#rows==1 and rows[1].species=='AB' and rows[1].wantedTarget=='T')
+            assert(plan.goals.T.missing==1 and plan.goals.T.needs.D==1 and plan.held.c)
+            assert(not plan.held.a and not plan.held.b and not plan.held.f and not plan.held.h)
+            -- A newly available recipe can also fill a gap before the
+            -- ingredient itself is owned. Start with a separate cache.
+            local prior=source(stock,rules,{pq={'Other'}},wants)
+            run(prior)
+            local bridge=source(stock,rules,{pq={'B'},ap={'Other'}},wants)
+            bridge.db=prior.db
+            local made=run(bridge)
+            assert(#made==1 and made[1].species=='B' and made[1].wantedTarget=='T')
+            assert(bridge.wantedRoute.goals.T.missing==1 and bridge.wantedRoute.held.a)
+        """)
+
+    def test_cached_training_route_yields_to_an_immediate_native_unlock(self):
+        self.vm.execute("""
+            local rules={T={{'A','B'},{'C','D'}}}
+            local stock={mon('a','A',1),mon('b','B'),mon('p','P'),mon('q','Q')}
+            local first=source(stock,rules,{pq={'Other','New','Shiny'}},{'T'})
+            run(first)
+            assert(first.wantedRoute.goals.T.training.A==1 and first.wantedRoute.held.b)
+            stock[#stock+1]=mon('c','C')
+            stock[#stock+1]=mon('d','D')
+            local nextScan=source(stock,rules,{cd={'T'},cp={'Shiny'},dq={'New'}},{'T'})
+            nextScan.db=first.db
+            local rows=run(nextScan)
+            local plan=nextScan.wantedRoute
+            assert(#rows==1 and rows[1].species=='T' and rows[1].wantedFinal)
+            assert(plan.goals.T.ready==1 and not next(plan.goals.T.training))
+            assert(not next(plan.held))
+        """)
+
+    def test_large_query_budget_responds_to_cost_and_tick_rate_with_a_hard_cap(self):
+        self.vm.execute("""
+            local s={total=499500,checked=5000,queryWork=0.05}
+            assert(P.queryBudget(s,0)==0.006 and P.queryBudget(s,1/30)==0.006)
+            s.queryWork=1
+            assert(P.queryBudget(s,2/30)==0.013)
+            for i=1,90 do P.queryBudget(s,2/30+i/60) end
+            local budget=P.queryBudget(s,15)
+            assert(budget>0.007 and budget<0.008)
+            s.checked=s.total
+            assert(P.queryBudget(s,16)==0.006)
+        """)
+
+    def test_sparse_cleanup_distributes_partners_when_every_species_is_registered(self):
+        self.vm.execute("""
+            local db={species={},skills={t={name='t'},u={name='u'}},maxPoints={t=100,u=100},
+                evolutions={},recipeGroups={}}
+            for _,k in ipairs({'Parent','Known'}) do db.species[k]={name=k,rank='G',innate='t'} end
+            local raw={monsters={},registered={Parent=true,Known=true}}
+            for i=1,256 do raw.monsters[i]=mon(('%03d'):format(i),'Parent') end
+            local function choices() return {'Known'} end
+            local function skills() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end
+            local s=assert(P.begin(raw,db,assert(require('upgrade_plan').new(db)),choices,skills))
+            local rows=run(s)
+            assert(s.input.sparseCleanup and s.nativeOffers==256*255//2 and #s.input.pairs<s.nativeOffers//2)
+            local degree,used={},{}
+            for _,e in ipairs(s.input.pairs) do
+                degree[e.a]=(degree[e.a] or 0)+1
+                degree[e.b]=(degree[e.b] or 0)+1
+            end
+            -- Starting every sample at the first partner creates hubs with
+            -- 255 neighbours and leaves most of the paddock unmatched.
+            for _,m in ipairs(raw.monsters) do
+                assert(degree[m.id] and degree[m.id]<64,m.id..' degree '..tostring(degree[m.id]))
+            end
+            assert(#rows>=120,'dense registered pool yielded '..#rows..' pairs')
+            for _,row in ipairs(rows) do
+                assert(row.species=='Known' and row.a~=row.b and not used[row.a] and not used[row.b])
+                used[row.a],used[row.b]=true,true
+            end
+        """)
+
+    def test_multiple_batches_one_sample_and_manually_changed_roster(self):
+        self.vm.execute("""
+            local rules={X={{'AB','CD'}}, AB={{'A','B'}}, CD={{'C','D'}}}
+            local first={mon('1','A'),mon('2','B'),mon('3','A'),mon('4','B'),mon('5','C')}
+            local s=source(first,rules,{['12']={'AB','Other'},['34']={'AB','Other'},['15']={'Rare'}},{'X'})
+            local rows=run(s)
+            assert(count(rows,'wantedTarget','X')==1 and s.wantedRoute.held['5'])
+            assert(s.wantedRoute.steps.AB==1 and s.wantedRoute.goals.X.missing==1)
+            -- The produced sample lives in the paddock; its level can be raised
+            -- later. The other branch is now ready.
+            local mid={mon('6','AB',1),mon('5','C'),mon('7','D'),mon('8','A'),mon('9','B')}
+            s=source(mid,rules,{['57']={'CD'},['89']={'AB','New'}},{'X'})
+            rows=run(s);assert(s.wantedRoute.held['6'] and s.wantedRoute.steps.CD==1 and not s.wantedRoute.steps.AB)
+            table.remove(mid,1)
+            s=source(mid,rules,{['57']={'CD'},['89']={'AB'}},{'X'})
+            rows=run(s);assert(s.wantedRoute.steps.CD==1 and s.wantedRoute.steps.AB==1)
+            s=source({mon('6','AB'),mon('a','CD')},rules,{['6a']={'Other','X'}},{'X'})
+            rows=run(s);assert(#rows==1 and rows[1].species=='X' and rows[1].wantedFinal)
+            local checked=assert(P.firstOnly(s,rows[1]));assert(checked.wantedFinal)
+            for floor=1,2 do
+                local pin=source({mon('6','AB'),mon('a','CD')},rules,{['6a']={'Other','X'}},{'X'},
+                    nil,nil,nil,{t=floor})
+                local picked=run(pin)
+                if floor==1 then
+                    assert(#picked==1 and picked[1].wantedFinal and picked[1].species=='X')
+                    assert(require('batch').prepare(picked,pin.raw,'room',pin.input.parentContext.policy))
+                else assert(#picked==0) end
+            end
+            s=source({mon('6','AB'),mon('a','CD')},rules,{['6a']={'Other','X'}},{'X'},nil,{X=true})
+            rows=run(s);assert(not s.wantedRoute)
+        """)
+
+    def test_alternative_inventory_and_hard_limits(self):
+        self.vm.execute("""
+            local rules={T={{'A','B'},{'C','D'}},A={{'p','q'}},C={{'r','s'}}}
+            local s=source({mon('1','p'),mon('2','q'),mon('3','r'),mon('4','s'),mon('5','D')},
+                rules,{['12']={'A'},['34']={'C'},['15']={'Shiny'}},{'T'})
+            local rows=run(s)
+            assert(s.wantedRoute.steps.C==1 and not s.wantedRoute.steps.A and s.wantedRoute.held['5'])
+            s=source({mon('3','r',20,true),mon('4','s'),mon('5','D')},rules,{['34']={'C'}},{'T'})
+            rows=run(s);assert(#rows==0 and not s.wantedRoute.steps.C)
+            s=source({mon('1','p'),mon('2','q')},rules,{['12']={'T','New'}},{'T'},{T='A'})
+            rows=run(s);assert(not s.wantedRoute)
+        """)
+
+    def test_conflicting_concrete_offers_and_seeded_discovery(self):
+        self.vm.execute("""
+            local m={mon('1','p'),mon('2','q'),mon('3','r'),mon('4','s'),mon('5','z')}
+            local s=source(m,{},{['12']={'X'},['34']={'X','New'}},{'X'})
+            local rows=run(s)
+            assert(count(rows,'species','X')==1 and count(rows,'species','New')==1)
+            for _,w in ipairs({{'T','U'},{'U','T'}}) do
+                s=source(m,{},{['12']={'T','U'},['34']={'T'}},w)
+                rows=run(s);assert(#rows==2 and count(rows,'species','T')==1 and count(rows,'species','U')==1)
+            end
+            s=source(m,{T={{'A','B'}}},{['12']={'A'},['34']={'A'},['13']={'B'},['25']={'B'}},{'T'})
+            rows=run(s)
+            assert(s.wantedRoute.goals.T.missing==0)
+            assert(count(rows,'species','A')==1 and count(rows,'species','B')==1)
+            -- T is requested in its own right and as an ingredient for U.
+            -- One birth registers T and supplies the next generation's parent.
+            s=source(m,{U={{'T','z'}}},{['12']={'T'},['34']={'T','New'}},{'U','T'})
+            rows=run(s)
+            assert(count(rows,'species','T')==1 and count(rows,'species','New')==1)
+            assert(s.wantedRoute.goals.U.missing==0 and s.wantedRoute.held['5'])
+        """)
+
+    def test_four_grandparents_and_competing_final_goals(self):
+        self.vm.execute("""
+            local ac=G.carrier('A','C');local bd=G.carrier('B','D')
+            local rules={T={{ac,bd}},[ac]={{'A','C'}},[bd]={{'B','D'}}}
+            local first={mon('1','A'),mon('2','B'),mon('3','C'),mon('4','D')}
+            local s,g=source(first,rules,{['13']={'foo'},['24']={'bar'}},{'T'})
+            g.carriers[ac]={'A','C'};g.carriers[bd]={'B','D'};g.rank[ac],g.rank[bd]=nil,nil
+            local rows=run(s);assert(count(rows,'wantedTarget','T')==2 and s.wantedRoute.steps.foo==1 and s.wantedRoute.steps.bar==1)
+            s,g=source({mon('5','foo',2),mon('2','B'),mon('4','D')},rules,{['24']={'bar'}},{'T'},nil,nil,{['5']={'A','C'}})
+            g.carriers[ac]={'A','C'};g.carriers[bd]={'B','D'};g.rank[ac],g.rank[bd]=nil,nil
+            rows=run(s);assert(#rows==1 and s.wantedRoute.steps.bar and s.wantedRoute.held['5'])
+            local text=explanation(s,'T',true,rows)
+            assert(text:find('A  +  C  →  foo',1,true) and text:find('Train to level 10',1,true),text)
+            assert(not text:find('%z'))
+            s=source({mon('1','A'),mon('2','B'),mon('3','C'),mon('4','D')},{T={{'K','Q'}},U={{'K','R'}}},
+                {['12']={'K'},['34']={'K'}},{'T','U'})
+            rows=run(s);assert(#rows==2 and s.wantedRoute.steps.K==2)
+        """)
+
+    def test_verified_genealogy_survives_restart_and_rejects_other_roster(self):
+        with TemporaryDirectory() as folder:
+            self.vm.globals().journal = (Path(folder)/'ancestry').as_posix()
+            self.vm.execute("""
+                local p=require('species_pedigree')
+                local raw={monsters={mon('1','Dragon'),mon('2','Slime'),mon('3','Witness')}}
+                assert(p.remember(raw,'4','Odd','1','2',journal))
+                local nextRoster={monsters={mon('3','Witness'),mon('4','Odd')}}
+                assert(p.known(nextRoster,journal)['4'][1]=='Dragon')
+                nextRoster.monsters[1].kind='Foreign'
+                assert(not p.known(nextRoster,journal)['4'])
+                local before={monsters={mon('a','A'),mon('b','B'),mon('c','C'),mon('d','D')}}
+                local mid={monsters={mon('c','C'),mon('d','D'),mon('e','E')}}
+                local last={monsters={mon('e','E'),mon('f','F')}}
+                assert(not p.remember(before,'e','E','a','b',journal,last))
+                assert(p.remember(before,'e','E','a','b',journal,mid))
+                assert(p.remember(mid,'f','F','c','d',journal,last))
+                package.loaded.species_pedigree=nil
+                local saved=require('species_pedigree').known(last,journal)
+                assert(saved.e[1]=='A' and saved.e[2]=='B' and saved.f[1]=='C' and saved.f[2]=='D')
+            """)
+
+    def test_special_only_species_are_not_promoted_to_routes_even_by_stale_preferences(self):
+        self.vm.execute("""
+            local db={species={gift={rank='X',name='Gift'},['ケイローン']={rank='X',name='Result'},
+                a={rank='G',name='A'},b={rank='G',name='B'}},skills={}}
+            local monsters={mon('a','a'),mon('b','b')}
+            local raw={monsters=monsters,registered={},pedigree={}}
+            local filtered=assert(P.prepare(raw,{wantedSpecies={'gift','ケイローン'}}))
+            local scan=assert(P.begin(raw,db,nil,function() return {} end,nil,nil,filtered))
+            assert(#scan.wanted==1 and scan.wanted[1]=='ケイローン')
+            local route=R.select(scan,{},filtered.policy.wantedSpecies)
+            assert(not route.goals.gift and route.goals['ケイローン'].missing>0)
+            assert(not next(route.held) and #route.rows==0)
+        """)
+
+    def test_first_birth_rules_cover_fixed_family_and_four_grandparent_inputs(self):
+        self.vm.execute("""
+            local data={species={
+                {'gift','alone','X'}, {'needsSelf','one','S'}, {'familySelf','two','S'},
+                {'quadSelf','three','X'}, {'a','base','G'}, {'b','base','G'},
+                {'family','four','S'}, {'quad','five','X'}, {'special','six','S'},
+                {'lower','two','G'}},
+                recipes={{2,false,2,5},{3,'S','two','base'},{4,false,5,6,4,6},
+                    {7,'G','base','base'},{8,false,5,6,5,6},{9,false,9,6},{9,false,5,6}}}
+            package.loaded.species_recipes=data
+            package.loaded.species_route_graph=nil
+            local graph=require('species_route_graph')
+            local db={species={}}
+            for _,s in ipairs(data.species) do db.species[s[1]]={name=s[1],rank=s[3]} end
+            local g=graph.build(db)
+            for _,id in ipairs({'gift','needsSelf','familySelf','quadSelf'}) do
+                assert(not graph.canPlan(db,id) and not g.rules[id],id)
+            end
+            for _,id in ipairs({'family','quad','special'}) do
+                assert(graph.canPlan(db,id) and g.rules[id],id)
+            end
+            assert(#g.rules.special==1 and #g.rules.quad==3)
+        """)
+
+    def test_real_recipe_catalog_and_top_rank_chain(self):
+        self.vm.execute("""
+            local fact=require('species_recipes')
+            local db={species={}};local speciesCount=0
+            for _,s in pairs(fact.species) do speciesCount=speciesCount+1;db.species[s[1]]={catalogId=s[1],rank=s[3]} end
+            assert(speciesCount==580 and #fact.recipes==850)
+            local g=G.build(db);local total=0
+            for _ in pairs(g.carriers) do total=total+1 end
+            assert(total>60)
+            assert(g.rules['竜王'] and g.rank['竜王']==8)
+            local r=fact.species
+            local expected=false
+            for _,recipe in ipairs(g.rules[r[533][1]]) do
+                if recipe[1]==r[423][1] and recipe[2]==r[425][1]
+                    or recipe[1]==r[425][1] and recipe[2]==r[423][1] then expected=true end
+            end
+            assert(expected)
+        """)
+
+    def test_real_catalog_eight_goals_with_dense_and_unreachable_offers(self):
+        self.vm.execute("""
+            local data=require('species_recipes')
+            local db={species={}};local monsters,eligible,wants,children={},{},{},{}
+            for i=1,1000 do
+                local s=data.species[i]
+                if s then
+                    db.species[s[1]]={catalogId=s[1],rank=s[3]}
+                    if #monsters<110 then monsters[#monsters+1]=mon(tostring(i),s[1]) end
+                    if i>125 and i<200 then children[#children+1]=s[1] end
+                    if i>500 and (s[3]=='X' or s[3]=='S') and #wants<8 then wants[#wants+1]=s[1] end
+                end
+            end
+            local raw={monsters=monsters,registered={},pedigree={}}
+            for _,m in ipairs(monsters) do raw.registered[m.kind]=true end
+            local scan={raw=raw,db=db,eligible=monsters,input={parentContext=assert(P.prepare(raw,{}))}}
+            local offers={}
+            for i,a in ipairs(monsters) do
+                for j=i+1,#monsters do
+                    local b=monsters[j]
+                    local x=children[1+(i*j)%#children]; local y=children[1+(i+j)%#children]
+                    offers[#offers+1]={a=a.id,b=b.id,children={{species=x,rank=2},{species=y,rank=2}}}
+                end
+            end
+            local function inspect(input)
+                local slices,largest,total,deadline=0,0,0,0
+                scan.input.pulse=function() if os.clock()>=deadline then coroutine.yield() end end
+                local th=coroutine.create(function() return R.select(scan,input,wants) end)
+                local out
+                repeat
+                    local start=os.clock();deadline=start+0.002
+                    local ok,value=coroutine.resume(th);assert(ok,value);out=value
+                    local elapsed=os.clock()-start
+                    slices=slices+1;largest=math.max(largest,elapsed);total=total+elapsed
+                until coroutine.status(th)=='dead'
+                local seen,n={},0
+                for _,w in ipairs(wants) do assert(out.goals[w]) end
+                for _,row in ipairs(out.rows) do
+                    assert(not seen[row.a] and not seen[row.b]);seen[row.a],seen[row.b]=true,true;n=n+1
+                end
+                return {pairs=#input,births=n,slices=slices,largest=largest,total=total}
+            end
+            assert(#wants==8 and #offers==5995)
+            perfDense=inspect(offers);perfUnreachable=inspect({})
+        """)
+
+    def test_discovery_leaves_both_parents_of_a_reserve_withheld_goal_untouched(self):
+        self.vm.execute("""
+            local monsters={mon('1','P'),mon('2','Q'),mon('3','R'),mon('4','S'),mon('5','K'),mon('6','L')}
+            for i=5,6 do monsters[i].skills={{id='u',points=0},{id='v',points=0}} end
+            local rules={X={{'P','Q'}},Y={{'R','S'}}}
+            local offers={['12']={'X'},['34']={'Y'},['35']={'New'},['56']={'Old'}}
+            -- Each goal costs one of four copies of t. Only one can run.
+            -- 35 could return t and unlock New, but 3 is reserved for Y.
+            local fixture=source(monsters,rules,offers,{'X','Y'},nil,{Old=true},nil,{t=3})
+            local function preview(a,b,child)
+                local trees={X={'t','u'},Y={'t','u'},New={'t','u','v'},Old={'u','v'}}
+                local skills={}
+                for i,id in ipairs(trees[child]) do skills[i]={id=id,points=0} end
+                return {slots=#skills,skills=skills}
+            end
+            local scan=assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,preview,nil,fixture.input.parentContext))
+            local rows=checkDiscoveries(scan,offers,2,{'X'})
+            assert(count(rows,'wantedTarget','X')==1 and count(rows,'species','Old')==1)
+            assert(scan.wantedRoute.goals.Y.ready==0)
+            local initial=R.select(scan,scan.input.pairs,scan.wanted)
+            assert(initial.steps.X==1 and initial.steps.Y==1)
+        """)
