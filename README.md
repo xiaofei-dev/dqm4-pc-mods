@@ -62,6 +62,8 @@ An unofficial fan project. Game names and trademarks belong to their respective 
 
 ## Sharing and credit
 
-You can freely repost these mods unchanged or share your own modifications. Credit **Tashi** visibly on the download page and include the [license](LICENSE) with the copy. If you made changes, label your version and credit your own work separately. Selling copies, charging for downloads or including a mod in a paid bundle requires Tashi’s written permission.
+Tashi’s original work is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You can modify it and share original or modified copies for noncommercial purposes. When sharing, include the license or its URL and pass along the following credit.
+
+Required Notice: Copyright 2026 Tashi
 
 Official Nexus pages: [Smart Batch Auto Synthesis](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/23), [Minimap and Treasure Markers](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/24), and [Faster Travel and Scouting](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/25). Third-party components retain their [own notices](THIRD_PARTY.md).
