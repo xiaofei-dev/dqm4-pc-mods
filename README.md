@@ -60,9 +60,9 @@ Build **000** is the only stable rollback baseline. Its ZIP filenames match the 
 
 An unofficial fan project. Game names and trademarks belong to their respective owners.
 
-## Sharing and credit
+## License
 
-Tashi’s original work is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You can modify it and share original or modified copies for noncommercial purposes. When sharing, include the license or its URL and pass along the following credit.
+Tashi’s original work is licensed for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 
 Required Notice: Copyright 2026 Tashi
 
