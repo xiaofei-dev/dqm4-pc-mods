@@ -19,10 +19,15 @@ local pins = require("map_pins")
 local icons = require("map_icons")
 local fullView = require("fullmap_view")
 local fullChests = require("fullmap_chests")
+local checks = require("medal_checks")
+local medalSummary
 local mimics = require("mimic_visibility")
 local fullPins = pins.new()
 local filterView = require("map_filter_view")
 local miniMask,areaMask,mode={},{},"configured"
+local function openingMode()
+    return areaMask.focus and "medals" or "configured"
+end
 local containers={bottle=true,bag=true,pot=true,dresser=true,barrel=true,book=true}
 local function mask(values,area)
     local function option(id,legacy)
@@ -33,8 +38,11 @@ local function mask(values,area)
     end
     local boxes=option("chests")
     local gather=option("gather")
+    local medals=option("medals",area and boxes)
     return {chests=boxes,wood=option("wood",boxes),gather=gather,
-        containers=option("containers",gather),medals=option("medals",area and boxes),
+        containers=option("containers",gather),medals=medals,
+        highlight=medals and values.medalDisplay~="manual",
+        focus=area and medals and values.medalDisplay=="focus",
         legacyMedals=not area and values.medals==nil}
 end
 
@@ -48,6 +56,9 @@ local function visibleRows(rows,m,filter)
         -- A partial 005 minimap payload has no medal switch. In that case
         -- only a visible source category can contribute a medal marker.
         if medal and not m.legacyMedals then key="medals" end
+        if (filter=="medals" or (filter=="configured" and m.highlight))
+                and (row.pendingMedal or row.medalEncounter) then key="medals"
+        elseif row.medalOnly and not medal then key=nil end
         -- Streaming can register two actors for one placement. Wait until
         -- floor filtering is complete so an off-floor copy cannot win.
         if not seen[row.placementId] and m[key] and (filter=="configured" or filter==key or (filter=="chests" and key=="wood")) then
@@ -66,6 +77,11 @@ local function registerMenu()
     local mini,area=t("小地图", "Minimap"),t("大地图", "Area map")
     local quick=t("大地图打开时，按 F7 在已开启的类别间切换。", "With the area map open, press F7 to cycle through enabled categories.")
     local options = {
+        { id="medalDisplay", tab=t("通用","General"), kind="list",
+          label=t("徽章特殊显示","Medal highlights"),
+          values={"manual","always","focus"},default="always",
+          names={manual=t("仅 F7","F7 only"),always=t("常开","Always on"),focus=t("大地图只看徽章","Medals only on area map")},
+          help=t("常开时，两张地图保留普通标记。金色是确定有徽章，蓝色问号是奖励待确认，红色叹号是拟态箱。仅 F7 时，平时只高亮确定的徽章。","Always on keeps other markers on both maps. Gold marks a medal, blue ? an unknown reward and red ! a disguised chest. F7 only keeps just gold highlighted in normal play.") },
         { id = "zoom", tab = mini, label = t("地图范围", "Minimap range"), kind = "range",
           min = 1, max = 2, step = 0.1, default = 2, fmt = { "mult" },
           help = t("1× 为游戏原始范围。2× 时横向和纵向各显示两倍距离。", "1× shows the original area. At 2× you can see twice as far in each direction.") },
@@ -93,7 +109,7 @@ local function registerMenu()
         help = t("调整大地图上所有标记的大小。1× 为原始大小。", "Adjusts all area map markers. 1× is the original size.") }
     addMarkers(area)
     hub.register(locale.withLanguage({
-        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.3",
+        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.5",
         description = t("分别设置两张地图上的标记。", "Choose markers separately for each map.").." "..quick,
         noPresets = true, tabs = {mini,area}, options = options,
     }))
@@ -181,6 +197,13 @@ end
 
 local function preparePickupState(context)
     context.chestSuppressed=nil
+    context.medalChecks=nil
+    -- A temporary area filter must never change the circular minimap.
+    if context.isFullMap then
+        context.medalFilter=areaMask.medals and (mode=="medals" or (mode=="configured" and areaMask.highlight))
+    else
+        context.medalFilter=miniMask.highlight
+    end
     context.isOpened = isChestOpened
     context.mimicTargetUnique = fullChests.mimicTargetUnique
     context.forgetMimic = mimics.forget
@@ -199,7 +222,7 @@ local function clearFullPins()
     traces["map-zoom"] = nil
     fullWorldId, fullMapId, fullSheet, fullRows = nil, nil, nil, {}
     nextFullSnapshot = 0
-    fullStatus = nil
+    fullStatus,medalSummary = nil,nil
 end
 
 local function clearPins()
@@ -234,6 +257,7 @@ local function mergeChests(live, design, includeGather, context, offFloor)
     -- also lets us honor the saved flag during that handover.
     for i = #live, 1, -1 do
         local row = live[i]
+        row.medalCheckKey,row.pendingMedal,row.medalEncounter=nil,nil,nil
         -- A live row from the HUD may predate the area-map actor scan.
         if removed[row.placementId or row.id] then
             table.remove(live,i)
@@ -242,21 +266,21 @@ local function mergeChests(live, design, includeGather, context, offFloor)
             if info then
                 local key = row.placementId
                 local opened, reward, choice = isChestOpened(info.dynamic and "random" or "fixed", key)
+                local disguised
                 local hidden = opened == true
                 if not hidden and info.mimicIndices and choice ~= nil and fullChests.isMimic(key,context,choice) then
-                    hidden = context.mimicVisible(key,fullChests.mimicTarget(key,choice)) == false
+                    disguised=context.mimicVisible(key,fullChests.mimicTarget(key,choice))
+                    hidden=disguised==false
                 end
                 if hidden then
                     removed[key] = opened==true and "save" or "mimic"
+                    checks.record(context,key,info,opened,reward,choice,removed[key])
                     table.remove(live, i)
                 else
                     -- A live pot or bag may be the only source of coordinates.
                     -- Only the verified item roll can override its normal icon.
-                    if info.dynamic then
-                        row.medal = not not (info.medalIndices and reward ~= nil and info.medalIndices[reward])
-                    else
-                        row.medal = info.medal
-                    end
+                    local confirmed=checks.record(context,key,info,opened,reward,choice,nil,disguised)
+                    row.medal = confirmed or false
                 end
             end
         end
@@ -273,7 +297,7 @@ local function mergeChests(live, design, includeGather, context, offFloor)
         if not index and box.kind == "chest" then
             for _, i in ipairs(liveBoxes) do
                 local row = live[i]
-                if not row.placementId and row.x and box.x and
+                if not row.placementId and not row.medalCheckKey and row.x and box.x and
                     (row.x-box.x)^2 + (row.y-box.y)^2 <= 50^2 and
                     (not row.z or not box.z or math.abs(row.z-box.z) <= 150) then
                     index = i
@@ -288,6 +312,9 @@ local function mergeChests(live, design, includeGather, context, offFloor)
             -- pickup which the current floor's volumes explicitly excluded.
         elseif index then
             local row = live[index]
+            -- The proximity match is valid for this draw only. Never promote
+            -- it to a saved placement ID or re-use it for a second box.
+            if not row.placementId then row.medalCheckKey=box.id end
             if box.wood then row.wood = true end
             if box.medal and row.medal ~= false then row.medal = true end
             if box.placementAnchor and row.placementId == box.id then
@@ -401,6 +428,19 @@ local function traceChests(context,rows)
     observe("chest-pins",tostring(context.mapId).." "..table.concat(keys,","))
 end
 
+-- Learn the position, never the reward. A pot with an ordinary item now
+-- can contain a medal on the next visit, even if its actor has unloaded.
+local function rememberPickups(context,rows)
+    if not context.sheetKey or not context.medalChecks then return end
+    for _,row in ipairs(rows) do
+        local check=context.medalChecks[row.placementId]
+        if check and check.opened==false and check.state~="mimic" and check.state~="encounter" and row.x and row.y and row.z
+                and not (context.isFullMap and row.kind=="chest") then
+            fullChests.observeLivePickup(context,row)
+        end
+    end
+end
+
 local function fieldBoxes(context, key)
     local src = fieldSnapshot
     local world = context.fieldWorld or context.world
@@ -410,10 +450,9 @@ local function fieldBoxes(context, key)
     end
     local boxes = {}
     for _, row in ipairs(src.rows) do
-        fullChests.observeLivePickup(context,row)
-        local medal = row.placementId and fullChests.isMedal(row.placementId,context)
+        if row.kind=="chest" then fullChests.observeLivePickup(context,row) end
         if row.kind == "chest" or row.kind=="gather" then
-            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medal=medal,sprite=row.sprite,
+            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medalOnly=row.medalOnly,sprite=row.sprite,
                 x=row.x, y=row.y, z=row.z, sheetKey=key}
             boxes[#boxes+1] = box
         end
@@ -426,7 +465,8 @@ filterView.bind(function()
     local live=fullView.refresh(fullChests.sheetForMap)
     if not live or live.mapId~=fullMapId or live.world:GetAddress()~=fullWorldId then return end
     local modes={"configured"}
-    if areaMask.medals then modes[#modes+1]="medals" end
+    if areaMask.focus then table.insert(modes,1,"medals")
+    elseif areaMask.medals then modes[#modes+1]="medals" end
     if areaMask.chests or areaMask.wood then modes[#modes+1]="chests" end
     if areaMask.gather then modes[#modes+1]="gather" end
     if areaMask.containers then modes[#modes+1]="containers" end
@@ -447,7 +487,7 @@ local function updateFullMap()
     local context = fullView.refresh(fullChests.sheetForMap)
     if fullView.stage then observe("map-view", fullView.stage) end
     if not context or not context.world or not context.world:IsValid() then
-        if fullView.stage=="no-menu" or not fullView.stage then mode="configured" end
+        if fullView.stage=="no-menu" or not fullView.stage then mode=openingMode() end
         if fullWorldId then
             observe("map", "closed")
             clearFullPins()
@@ -467,20 +507,28 @@ local function updateFullMap()
         fullWorldId, fullMapId, fullSheet = worldId, context.mapId, sheet
     end
     if tickNumber >= nextFullSnapshot then
-        context.isFullMap = true
+        context.isFullMap,context.isMinimap = true,false
         preparePickupState(context)
         fullRows = readSource(t("大地图宝箱点位", "Area map chest locations"), fullChests.snapshot, context)
         local key = physicalSheet(context)
+        local live,offFloor
         if key then
-            local live,offFloor=fieldBoxes(context,key)
+            live,offFloor=fieldBoxes(context,key)
             fullRows=mergeChests(live,fullRows,true,context,offFloor)
+            rememberPickups(context,fullRows)
         end
+        medalSummary=checks.finish(context,fullRows,offFloor)
         traceChests(context,fullRows)
         fullRows=visibleRows(fullRows,areaMask,mode)
         nextFullSnapshot = tickNumber + 10
     end
     context.iconSize = fullIconSize
-    filterView.draw(context,mode)
+    local captionMode=mode
+    if mode=="configured" and areaMask.highlight and medalSummary and
+            medalSummary.confirmed+medalSummary.pending+medalSummary.other+medalSummary.taken+medalSummary.encounters>0 then
+        captionMode="highlight"
+    end
+    filterView.draw(context,captionMode,medalSummary)
     local shown, other, _, medals = fullPins.draw(context, fullRows, fullView.project)
     local total = (shown or 0) + (other or 0)
     fullStatus = string.format(t("大地图 · 已标记 %d 处，含小徽章 %d 处", "Area map · %d markers, including %d mini medals"), total, medals or 0)
@@ -517,7 +565,7 @@ hub.onApply(function(values, active)
     miniMask,areaMask=mask(values,false),mask(values,true)
     chests=miniMask.chests or miniMask.wood or miniMask.medals
     gather=miniMask.gather or miniMask.containers or miniMask.medals
-    mode,nextFullSnapshot="configured",0
+    mode,nextFullSnapshot=openingMode(),0
     dirty, nextSnapshot, untilRetry = true, 0, 0
     local showOnMap = active and (areaMask.chests or areaMask.wood or areaMask.gather or areaMask.containers or areaMask.medals)
     if not active or (not chests and not showOnMap) then mimics.resetScout() end
@@ -529,10 +577,11 @@ hub.onApply(function(values, active)
 end)
 
 RegisterLoadMapPreHook(function()
-    mode="configured"
+    mode=openingMode()
     fieldLocation=nil
     motionContext = nil
     icons.onTravel()
+    checks.reset()
     mimics.resetScout()
     mapChanged, fullReset, untilRetry, fullRetry = true, true, 0, 0
     lastSourceError = {}
@@ -599,7 +648,7 @@ local function update()
     end
     if tickNumber >= nextSnapshot then
         observeGeometry(context)
-        context.isMinimap = true
+        context.isMinimap,context.isFullMap = true,false
         records = readSource(t("场景物件", "Field objects"), items.snapshot, context.world, chests, gather, context)
         if chests and gather then
             fieldSnapshot=fieldFloor(records,context.onMinimapFloor)
@@ -614,6 +663,8 @@ local function update()
             records = mergeChests(records, design, gather, context)
         end
         filteredByFloor = filterMinimapFloor(records, context)
+        rememberPickups(context,records)
+        checks.finish(context,records)
         records=visibleRows(records,miniMask,"configured")
         lastMiniSheet, lastMiniRow, lastMiniId = context.sheetKey, context.sheetRow, context.mapId
         lastFloorZ = context.onMinimapFloor and context.playerZ or nil
@@ -716,4 +767,4 @@ LoopInGameThreadWithDelay(50, function()
     end
     return false
 end)
-print("[MinimapExplorer] 1.0.3 build 016 loaded.\n")
+print("[MinimapExplorer] 1.0.5 build 018 loaded.\n")

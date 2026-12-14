@@ -289,9 +289,11 @@ local function buildGraph(pairsIn, ids, index, known, lazy,pulse,countFirst,prio
         end
     end
     local degrees, verified = {}, {}
+    local keyFor=preferences.edgeSortKey(priorities,known)
     for edgeIndex,edge in ipairs(edges) do
         if pulse and edgeIndex%128==0 then pulse() end
         if not edge.conflicting then
+            edge.sortKey=keyFor(edge)
             verified[#verified+1] = edge
             degrees[edge.a] = (degrees[edge.a] or 0) + 1
             degrees[edge.b] = (degrees[edge.b] or 0) + 1
@@ -301,9 +303,12 @@ local function buildGraph(pairsIn, ids, index, known, lazy,pulse,countFirst,prio
     end
     edges = verified
     edges=sortEdges(edges,function(x,y)
-        local p, q = x.children[1], y.children[1]
-        if preferences.precedes(p,q,empty,known,empty,x,priorities,y) then return true end
-        if preferences.precedes(q,p,empty,known,empty,y,priorities,x) then return false end
+        local p,q=x.sortKey,y.sortKey
+        for i=1,#p do
+            if p[i]~=q[i] then return p[i]>q[i] end
+        end
+        local a,b=x.children[1].species,y.children[1].species
+        if a~=b then return before(a,b) end
         local xd, yd = degrees[x.a]+degrees[x.b], degrees[y.a]+degrees[y.b]
         if xd ~= yd then return xd < yd end
         if x.a ~= y.a then return x.a < y.a end
@@ -311,6 +316,7 @@ local function buildGraph(pairsIn, ids, index, known, lazy,pulse,countFirst,prio
     end,pulse)
     for edgeIndex,edge in ipairs(edges) do
         if pulse and edgeIndex%128==0 then pulse() end
+        edge.sortKey=nil
         graph[edge.a][#graph[edge.a]+1], graph[edge.b][#graph[edge.b]+1] = edge.b, edge.a
     end
     return edges, graph, lookup
@@ -323,7 +329,7 @@ end
 -- The cardinality matcher already solves a component when every pair has
 -- the same value. Otherwise compare the whole component, including cycles
 -- where obtaining the better set of partners takes more than a two-pair swap.
-local function optimizePairs(graph,lookup,mate,known,pulse,countFirst,hints,priorities,sparse)
+local function optimizePairs(graph,lookup,mate,known,pulse,countFirst,hints,priorities,sparse,matchIndex)
     local visited={}
     for start=1,#graph do
         if not visited[start] and #graph[start]>0 then
@@ -349,7 +355,7 @@ local function optimizePairs(graph,lookup,mate,known,pulse,countFirst,hints,prio
                 end
             end
             if (varied or hints) and (not sparse or #vertices<=64) then
-                local ok,err=weightedPairs.solve(vertices,graph,lookup,known,mate,pulse,countFirst,hints,priorities)
+                local ok,err=weightedPairs.solve(vertices,graph,lookup,known,mate,pulse,countFirst,hints,priorities,matchIndex)
                 if not ok then return nil,err or tr("无法完成整批配对优化", "Could not optimize the batch pairings.") end
             end
         end
@@ -652,8 +658,9 @@ end
 -- Reserve real inheritance slots across the chosen pairs. One child can
 -- carry several distinct trees but at most one copy of any given tree.
 -- Reassign a flexible slot if another required tree has only one carrier.
-local function reserveSlots(rows,context)
-    if not context or not next(context.policy.thresholds) then return end
+local function reserveSlots(rows,context,pinned)
+    -- A confirmed F5 carry still needs native slots when quotas are paused.
+    if not context or (not pinned and not next(context.policy.thresholds)) then return end
     local quota=safety.budget(context.stock,context.policy)
     local needs,offers,allocated,room,ids={},{},{},{},{}
     for i,row in ipairs(rows) do
@@ -722,6 +729,7 @@ end
 
 local function selectSkills(snapshot,rows,used)
     local retained=survivingSkills(snapshot.roster,used)
+    local pinned
     local offers,order={},{}
     for id,value in pairs(retained) do offers[id]=value end
     for i,row in ipairs(rows) do
@@ -751,10 +759,11 @@ local function selectSkills(snapshot,rows,used)
         row.goalSkill=row.goalSkill or child.goalSkill
         if snapshot.smart then
             if not child.profile then return nil,tr("技能进阶预演缺失", "Missing talent evolution preview.") end
+            pinned=pinned or child.profile.required
             for _,id in ipairs(child.profile.targets) do offers[id]=true end
         end
     end
-    reserveSlots(rows,snapshot.parentContext)
+    reserveSlots(rows,snapshot.parentContext,pinned)
     for i=#rows,1,-1 do
         if rows[i].noRoom then table.remove(rows,i) end
     end
@@ -765,8 +774,11 @@ end
 
 -- Maintain a living source after each individual birth. If a later pair makes
 -- the backup, run it first. A dependency cycle cannot safely be executed.
-local function protectFinals(roster,rows,terminal,registered)
+local function protectFinals(snapshot,rows,registered)
+    local roster,terminal=snapshot.roster,snapshot.terminal
     if not terminal then return 0 end
+    local ctx=snapshot.smart and snapshot.parentContext
+    local floors=ctx and ctx.policy.thresholds
     local counts,byId,known={},{},{}
     for id,v in pairs(registered or {}) do if v then known[id]=true end end
     for _,m in ipairs(roster) do
@@ -789,16 +801,27 @@ local function protectFinals(roster,rows,terminal,registered)
         end
         local net=0
         for _,n in pairs(delta) do net=net+n end
-        -- A full native preview can change the inheritance slots scored during
-        -- matching. Keep the original parents if cleanup would now lose copies.
-        -- A requested new skill can spend spare copies, subject to last-copy safety.
-        remaining[#remaining+1]={row=row,delta=delta,net=net}
+        -- The native preview can change the inheritance slots scored during matching.
+        -- selectSkills already debited this whole subset against the
+        -- original quota budget. For an enhancement, only graduate trees
+        -- with a positive, satisfied reserve may lose surplus copies.
+        local spare=false
+        if net<0 and floors and not row.wantedTarget and not row.materialParent and
+            snapshot.spareEnhancement and snapshot.spareEnhancement(row) then
+            local a,b=byId[row.a],byId[row.b]
+            local _,_,plus=preferences.enhancement(a,b,row.rank)
+            spare=plus and plus>=math.max(a.plus,b.plus) and plus>math.min(a.plus,b.plus)
+            for id,n in pairs(delta) do
+                if n<0 and (not floors[id] or (ctx.stock[id] or 0)+n<floors[id]) then spare=false; break end
+            end
+        end
+        remaining[#remaining+1]={row=row,delta=delta,net=net,spare=spare}
     end
     local written=0
     while #remaining>0 do
         local nextIndex
         for i,item in ipairs(remaining) do
-            local safe=item.net>=0 or item.row.goalSkill or not known[item.row.species]
+            local safe=item.net>=0 or item.spare or item.row.goalSkill or not known[item.row.species]
             for id,n in pairs(item.delta) do
                 if n<0 and counts[id]+n<1 then safe=false; break end
             end
@@ -834,6 +857,28 @@ local function respectReserves(edges,mates,ids,context,pulse)
         if mates[edge.a]==edge.b and not accept(edge) then removed=removed+1 end
     end
     if removed==0 then return 0 end
+    -- A contested spare must not strand a parent with just one possible
+    -- partner when the other pair can be rematched. Rebudget forced
+    -- partners first, then keep the original order among flexible pairs.
+    local degree,forced={},{}
+    for i,e in ipairs(edges) do
+        if pulse and i%256==0 then pulse() end
+        degree[e.a],degree[e.b]=(degree[e.a] or 0)+1,(degree[e.b] or 0)+1
+    end
+    for i,e in ipairs(edges) do
+        if pulse and i%256==0 then pulse() end
+        if mates[e.a]==e.b and (degree[e.a]==1 or degree[e.b]==1) then forced[#forced+1]=e end
+    end
+    if #forced>0 then
+        local old,lost,budget=kept,removed,quota
+        quota,kept,removed=safety.budget(context.stock,context.policy),{},0
+        for _,e in ipairs(forced) do if not accept(e) then removed=removed+1 end end
+        for i,e in ipairs(edges) do
+            if pulse and i%256==0 then pulse() end
+            if mates[e.a]==e.b and degree[e.a]>1 and degree[e.b]>1 and not accept(e) then removed=removed+1 end
+        end
+        if removed>lost then kept,removed,quota=old,lost,budget end
+    end
     for edgeIndex,edge in ipairs(edges) do
         if pulse and edgeIndex%128==0 then pulse() end
         if accept(edge) then
@@ -870,7 +915,7 @@ local function planOne(snapshot,edges,ids,known,stock)
         local row={a=a,b=b,child=candidate.child,skills={}}
         local selected,why=selectSkills(snapshot,{row},{[a]=true,[b]=true})
         if not selected then return nil,why end
-        if #selected==1 and protectFinals(snapshot.roster,selected,snapshot.terminal,known)==0 then return selected end
+        if #selected==1 and protectFinals(snapshot,selected,known)==0 then return selected end
     end
     return {}
 end
@@ -924,7 +969,7 @@ local function capGoalRows(snapshot,rows,edges,ids,index,lookup,known,stock,layo
     if preferences.compare(score,baselineScore,layout)>0 then
         local checked,why=selectSkills(snapshot,proposed,used)
         if not checked then return nil,why end
-        if #checked==cap and protectFinals(snapshot.roster,checked,snapshot.terminal,known)==0 then return checked,used,true end
+        if #checked==cap and protectFinals(snapshot,checked,known)==0 then return checked,used,true end
     end
     return baseline,baselineUsed
 end
@@ -1041,7 +1086,7 @@ function M.plan(snapshot)
     if not rows then
         local function evaluate(hints)
             local mates=matchParents(edges,graph,snapshot.pulse,sparse,hints)
-            local ok,reason=optimizePairs(graph,lookup,mates,known,snapshot.pulse,countFirst,hints,snapshot.priorities,sparse)
+            local ok,reason=optimizePairs(graph,lookup,mates,known,snapshot.pulse,countFirst,hints,snapshot.priorities,sparse,snapshot.matchIndex)
             if not ok then return nil,reason end
             local withheld=respectReserves(edges,mates,ids,snapshot.parentContext,snapshot.pulse)
             local proposed,taken,score=chooseChildren(edges,mates,ids,known,lookup,snapshot,nil,sparse)
@@ -1089,7 +1134,7 @@ function M.plan(snapshot)
         next(snapshot.parentContext.policy.thresholds) and #edges>planned and {table.unpack(rows)}
     local selected,err=selectSkills(snapshot,rows,used)
     if not selected then return nil,err end
-    snapshot.withheld=held+(planned-#selected)+protectFinals(snapshot.roster,selected,snapshot.terminal,known)
+    snapshot.withheld=held+(planned-#selected)+protectFinals(snapshot,selected,known)
     if retry and planned>#selected then
         return rematch(snapshot,retry,selected,index,lookup,known,stock,layout)
     end
@@ -1109,12 +1154,14 @@ function M.subset(snapshot,requested)
             if source.a==source.b or used[source.a] or used[source.b] then return nil,tr("勾选的配对含有重复亲本", "The selected pairs reuse a parent.") end
             used[source.a],used[source.b]=true,true
             rows[#rows+1]={a=source.a,b=source.b,goalSkill=source.goalSkill,skills={},
+                routeSwap=source.routeSwap,routeCarry=source.routeCarry,
+                materialParent=source.materialParent,materialSpare=source.materialSpare,materialMate=source.materialMate,
                 wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,alsoTargets=source.alsoTargets,
                 child={species=source.species,name=source.name,rank=source.rank}}
         end
         local result,err=selectSkills(snapshot,rows,used)
         if not result then return nil,err end
-        if protectFinals(snapshot.roster,result,snapshot.terminal,snapshot.ownedSpecies)==0 then return result,count-#result end
+        if protectFinals(snapshot,result,snapshot.ownedSpecies)==0 then return result,count-#result end
         requested=result
     end
     return {},count

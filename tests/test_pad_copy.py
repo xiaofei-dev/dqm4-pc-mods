@@ -45,7 +45,8 @@ class PadCopyTests(TestCase):
                         self.assertEqual({other, code}, {"zh-Hans", "zh-Hant"})
                     seen[mode][text] = code
                     if mode == "description":
-                        self.assertIn("L3+R3", text)
+                        self.assertIn("L3", text)
+                        self.assertNotIn("R3", text)
                     elif mode in expected:
                         # Treat wide CJK glyphs as two columns. Engine clipping
                         # and actual font metrics still need an in-game check.

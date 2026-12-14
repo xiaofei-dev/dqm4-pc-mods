@@ -233,6 +233,8 @@ class RecruitmentTests(unittest.TestCase):
             assert(not p.held.u2 and not s.wantedRoute.held.u2)
             rows,sections=views(s)
             assert(#rows==1 and rows[1].id=='u1')
+            assert(sections[1].nextStep and sections[1].text:find('No known recipe chain',1,true))
+            for _,part in ipairs(sections) do assert(not part.scoutGuide) end
             assert(sections[2].text:find('Current stock counted',1,true))
             assert(not sections[2].text:find('Reserved for this recipe',1,true))
             local locale=require('synth_locale')
@@ -258,8 +260,9 @@ class RecruitmentTests(unittest.TestCase):
             assert(m.id=='G' and m.count==2 and verifyOption(m,'G=2') and verifyOption(m,'A=2 B=2'))
             assert(not next(p.needs) and not next(s.wantedRoute.held))
             local rows,sections=views(s)
-            assert(#rows==0 and sections[1].text:find('No known recipe chain',1,true))
-            assert(sections[2].text:find('G × 2',1,true))
+            assert(#rows==0 and sections[1].nextStep and sections[1].text:find('No known recipe chain',1,true))
+            for _,part in ipairs(sections) do assert(not part.scoutGuide) end
+            assert(sections[2].text:find('G × 2',1,true) and sections[2].text:find('A × 2 + B × 2',1,true))
         """)
 
     def test_quad_existing_carriers_still_follow_pair_limits(self):

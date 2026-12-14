@@ -10,7 +10,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifndef ROSTER_TEST_ONLY
 #include <LuaMadeSimple/LuaMadeSimple.hpp>
+#endif
 
 namespace {
 using Ptr = uintptr_t;
@@ -109,7 +111,13 @@ bool pairBatch(std::string_view input, Query query, std::string& out, const char
     return true;
 }
 
-struct Team { U64 slots[2][4]; };
+struct Team {
+    U64 slots[2][4];
+    bool contains(int side,U64 uid) const {
+        for (U64 id : slots[side]) if (id==uid) return true;
+        return false;
+    }
+};
 
 struct ReadIssue {
     U64 member=0;
@@ -150,8 +158,7 @@ bool member(std::string& out, Ptr addr, U64 key, const Team& team, TextFor kind,
     if (level<1 || level>100) {
         return readFailed(issue,"roster.member.level(actual/cache/xp/species)",level,field<int>(row,0x64),exp,species);
     }
-    bool party = false, reserve = false;
-    for (int i=0;i<4;++i) { party |= team.slots[0][i]==key; reserve |= team.slots[1][i]==key; }
+    const bool party=team.contains(0,key), reserve=team.contains(1,key);
     out += "M\t"; num(out,key,16); out+='\t';
     if (!appendName(out,kind,species)) return readFailed(issue,"roster.member.species_key",species);
     out+='\t'; num(out,exp); out+='\t'; num(out,plus); out+='\t'; num(out,unspent);
@@ -205,17 +212,18 @@ void appendProof(std::string& wire,RosterProof& current,RosterProof& previous,U6
     previous=std::move(current);
 }
 
-bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,ReadIssue* issue=nullptr,RosterProof* proof=nullptr) {
+// Both views traverse the same live tree. Field samples never read talents
+// or pedigrees. Only explicitly tracked trainees need XP-based levels.
+template<class Visitor>
+bool walkRoster(Ptr save, ReadIssue* issue, RosterProof* proof, Visitor visit) {
     Ptr sentinel=0, root=0;
     size_t count=0;
     unsigned char nil=0;
-    Team team{};
     if (issue) { issue->member=0; issue->slot=0; }
     if (!read(save,sentinel) || !read(save+8,count)) return readFailed(issue,"roster.tree.header");
     if (count==0 || count>maxRows) return readFailed(issue,"roster.tree.count",count);
     if (!read(sentinel+0x19,nil) || nil!=1) return readFailed(issue,"roster.tree.sentinel",int(nil));
     if (!read(sentinel+8,root)) return readFailed(issue,"roster.tree.root");
-    if (!read(save+0x10,team)) return readFailed(issue,"roster.party_slots");
     if (proof) { proof->save=save; proof->sentinel=sentinel; }
     std::vector<Ptr> pending{root};
     std::unordered_set<Ptr> seen;
@@ -229,6 +237,16 @@ bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,
         if (node[0x19]!=0) return readFailed(issue,"roster.tree.node_flag",int(node[0x19]));
         const Ptr object=field<Ptr>(node,0x28);
         const U64 uid=field<U64>(node,0x20);
+        if (!visit(object,uid)) return false;
+        pending.push_back(field<Ptr>(node,0)); pending.push_back(field<Ptr>(node,0x10));
+    }
+    return seen.size()==count || readFailed(issue,"roster.tree.incomplete",seen.size(),count);
+}
+
+bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,ReadIssue* issue=nullptr,RosterProof* proof=nullptr) {
+    Team team{};
+    if (!read(save+0x10,team)) return readFailed(issue,"roster.party_slots");
+    return walkRoster(save,issue,proof,[&](Ptr object,U64 uid) {
         if (!member(out,object,uid,team,kind,skill,base,getLevel,issue)) return false;
         if (proof) {
             ParentProof parent;
@@ -239,12 +257,12 @@ bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,
                 proof->parents.emplace(uid,parent);
             }
         }
-        pending.push_back(field<Ptr>(node,0)); pending.push_back(field<Ptr>(node,0x10));
-    }
-    return seen.size()==count || readFailed(issue,"roster.tree.incomplete",seen.size(),count);
+        return true;
+    });
 }
 
-bool bestiary(std::string& out, Ptr save, TextFor kind,ReadIssue* issue=nullptr) {
+template<class Visitor>
+bool walkBestiary(Ptr save, ReadIssue* issue, Visitor visit) {
     // std::unordered_map traversal used by the game's bestiary serializer.
     // Its state names are 知らない, 見た事がある, 仲間にした事がある.
     Ptr sentinel=0,p=0;
@@ -258,14 +276,108 @@ bool bestiary(std::string& out, Ptr save, TextFor kind,ReadIssue* issue=nullptr)
         if (!copy(p,row,sizeof(row))) return readFailed(issue,"bestiary.row_read",i);
         int state=field<int>(row,0x14);
         if (state<0 || state>2) return readFailed(issue,"bestiary.registration_state",state);
-        if (state==2) {
-            out+="K\t";
-            if (!appendName(out,kind,field<int>(row,0x10))) return readFailed(issue,"bestiary.species_key",field<int>(row,0x10));
-            out+='\n';
-        }
+        if (state==2 && !visit(field<int>(row,0x10))) return readFailed(issue,"bestiary.species_key",field<int>(row,0x10));
         p=field<Ptr>(row,0);
     }
     return p==sentinel || readFailed(issue,"bestiary.extra_nodes",count);
+}
+
+bool bestiary(std::string& out, Ptr save, TextFor kind,ReadIssue* issue=nullptr) {
+    return walkBestiary(save,issue,[&](int species) {
+        out+="K\t";
+        if (!appendName(out,kind,species)) return false;
+        out+='\n';
+        return true;
+    });
+}
+
+// Process-local enum names are immutable. Keep copied strings only. Never
+// retain pointers to game-owned strings, a save or individual objects here.
+struct ScoutNames {
+    std::array<std::string,0x26b> names;
+    bool append(std::string& out,TextFor kind,int species) {
+        if (species<0 || static_cast<size_t>(species)>=names.size()) return false;
+        auto& cached=names[species];
+        if (cached.empty()) {
+            std::string key;
+            if (!appendName(key,kind,species)) return false;
+            cached=std::move(key);
+        }
+        out+=cached;
+        return true;
+    }
+};
+
+using Trainees=std::unordered_set<U64>;
+bool scoutTrainees(std::string_view ids,Trainees& tracked) {
+    if (ids.empty() || ids.size()>maxRows*17 || ids.back()==',') return false;
+    while (!ids.empty()) {
+        auto end=ids.find(',');
+        U64 uid=0;
+        if (tracked.size()>=maxRows || !parseId(ids.substr(0,end),uid) || !tracked.insert(uid).second) return false;
+        if (end==ids.npos) break;
+        ids.remove_prefix(end+1);
+    }
+    return true;
+}
+
+// Use the same guarded, non-caching XP lookup as the breeding screen.
+// A stale level cache (object+64h) cannot prove a trainee is ready.
+int scoutLevel(Ptr base,Ptr object,U64 uid,LevelFor getLevel) {
+    int xp[2]{},after[2]{};
+    U64 actual=0;
+    if (!getLevel || !read(object+0x38,xp)) return 0;
+    const int experience=xp[0]^xp[1];
+    if (experience<0) return 0;
+    const int level=getLevel(base,object,experience);
+    return level>=1 && level<=100 && read(object+0x70,actual) && actual==uid
+        && read(object+0x38,after) && (after[0]^after[1])==experience ? level : 0;
+}
+
+bool scoutRoster(std::string& out,Ptr save,TextFor kind,ScoutNames& names,RosterProof& current,
+                 const Trainees& tracked,Ptr base,LevelFor getLevel) {
+    Team team{};
+    if (!read(save+0x10,team)) return false;
+    out="SCOUT3\n";
+    if (!walkRoster(save,nullptr,&current,[&](Ptr object,U64 uid) {
+        U64 actual=0;
+        int encoded[2]{};
+        unsigned char favorite=0;
+        if (!uid || !read(object+0x70,actual) || actual!=uid || !read(object+0x50,encoded) ||
+            !read(object+0xc8,favorite) || favorite>1) return false;
+        const bool party=team.contains(0,uid), reserve=team.contains(1,uid);
+        if (party && reserve) return false;
+        out+="M\t"; num(out,uid,16); out+='\t';
+        if (!names.append(out,kind,encoded[0]^encoded[1])) return false;
+        const int level=tracked.contains(uid) ? scoutLevel(base,object,uid,getLevel) : 0;
+        out+='\t';
+        if (level) num(out,level); else out+='-';
+        out+=favorite ? "\t1" : "\t0";
+        out+=party ? "\t1" : "\t0";
+        out+=reserve ? "\t1\n" : "\t0\n";
+        return true;
+    })) return false;
+    if (!walkBestiary(save,nullptr,[&](int species) {
+        out+="K\t";
+        if (!names.append(out,kind,species)) return false;
+        out+='\n';
+        return true;
+    })) return false;
+    Ptr sentinel=0;
+    // Discard a sample straddling a team edit without changing save identity.
+    Team after{};
+    return read(save,sentinel) && sentinel==current.sentinel &&
+        read(save+0x10,after) && std::memcmp(&team,&after,sizeof(team))==0;
+}
+
+// Preserve the full scan's parent proof on a field sample of the same save.
+// A different active save/tree starts a fresh session for BOTH entry points.
+void appendScoutSession(std::string& wire,RosterProof& current,RosterProof& previous,U64& next) {
+    if (!previous.generation || current.save!=previous.save || current.sentinel!=previous.sentinel) {
+        current.generation=++next;
+        previous=std::move(current);
+    }
+    wire+="S\t"; num(wire,previous.generation,16); wire+='\n';
 }
 }
 
@@ -294,6 +406,36 @@ static Ptr activeSave(Ptr base,const char*& error) {
     return save;
 }
 
+// These exports are synchronous on the game thread only.
+static RosterProof lastRoster;
+static U64 nextGeneration=0;
+
+extern "C" __declspec(dllexport) int roster_scout_snapshot(lua_State* state) {
+    RC::LuaMadeSimple::Lua lua(state);
+    if (!RC::Unreal::IsInGameThread()) { lua.set_nil(); return 1; }
+    static const auto base=image();
+    static ScoutNames names;
+    Trainees tracked;
+    if (lua.is_string(1) && !scoutTrainees(lua.get_string(1),tracked)) tracked.clear();
+    const char* error=nullptr;
+    const Ptr save=activeSave(base,error);
+    RosterProof current;
+    std::string wire;
+    const bool complete=!error &&
+        scoutRoster(wire,save,reinterpret_cast<TextFor>(base+0x4644d90),names,current,tracked,base,pairLevel);
+    if (error || activeSave(base,error)!=save) {
+        // A gap in save ownership must not let a recycled address inherit
+        // the previous generation, even if the tree addresses match later.
+        lastRoster={};
+        lua.set_nil();
+        return 1;
+    }
+    if (!complete) { lua.set_nil(); return 1; }
+    appendScoutSession(wire,current,lastRoster,nextGeneration);
+    lua.set_string(std::string_view(wire));
+    return 1;
+}
+
 extern "C" __declspec(dllexport) int roster_snapshot(lua_State* state) {
     RC::LuaMadeSimple::Lua lua(state);
     static const auto base=image();
@@ -301,8 +443,6 @@ extern "C" __declspec(dllexport) int roster_snapshot(lua_State* state) {
     Ptr save=activeSave(base,error);
     std::string wire="ROSTER2\n";
     ReadIssue issue;
-    static RosterProof previous;
-    static U64 next=0;
     RosterProof current;
     if (!error) {
         auto kind=reinterpret_cast<TextFor>(base+0x4644d90);
@@ -310,8 +450,8 @@ extern "C" __declspec(dllexport) int roster_snapshot(lua_State* state) {
         if (!monsters(wire,save,kind,skill,base,pairLevel,&issue,&current) ||
             !bestiary(wire,save,kind,&issue)) error=issue.message.c_str();
     }
-    if (error) { previous={}; lua.set_nil(); lua.set_string(std::string_view(error)); return 2; }
-    appendProof(wire,current,previous,next);
+    if (error) { lastRoster={}; lua.set_nil(); lua.set_string(std::string_view(error)); return 2; }
+    appendProof(wire,current,lastRoster,nextGeneration);
     lua.set_string(std::string_view(wire));
     return 1;
 }

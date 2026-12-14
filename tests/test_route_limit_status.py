@@ -28,6 +28,54 @@ class RouteLimitStatusTests(unittest.TestCase):
             search={db=db,raw=raw,wanted=opts.wantedSpecies,wantedRoute=route}
         """)
 
+    def test_scout_card_suppresses_only_duplicate_shortages(self):
+        self.vm.execute("""
+            locale.set('zh-Hans')
+            db.species.alpha.name='喀戎'
+            db.species.part.name='半人马机器'
+            db.species.beta.name='彩虹孔雀'
+            db.species.bird,db.species.phoenix={name='大鹏鸟'},{name='凤凰'}
+            local a={manual=true,blockers={missing=true},needs={part=1},missing=1,
+                     blockedStep={a='part',b='bird',out='alpha'}}
+            local b={manual=true,blockers={reserve=true},blockedStep={a='bird',b='phoenix',out='phoenix'}}
+            route.goals={alpha=a,beta=b}
+            assert(status.brief(a,db)=='缺 半人马机器 × 1')
+            assert(status.message(db,a,opts,true)=='缺 半人马机器 × 1')
+            assert(status.message(db,a,opts,true,true)=='')
+            local entries={}
+            local line=status.summary(search,nil,entries,{alpha=true,beta=true})
+            assert(#entries==1 and entries[1].portraitKind=='beta' and entries[1].label=='彩虹孔雀')
+            assert(line=='彩虹孔雀 · 大鹏鸟 / 凤凰 · 这对可能保不住预留技能。换亲本，或到「技能 / 技能预留」核对份数。',line)
+            assert(not line:find('→') and not line:find('喀戎'))
+            a.limited,a.limitScope=true,'scan'
+            entries={}
+            line=status.summary(search,nil,entries,{alpha=true})
+            assert(#entries==2 and entries[1].text==status.limitMessage(db,a))
+            assert(not line:find('半人马机器'))
+        """)
+
+    def test_only_named_unfilled_slots_are_counted_as_shortages(self):
+        self.vm.execute("""
+            local p={manual=true,needs={part=3,['internal.slot']=10},unavailable={part=2},
+                     blockers={protected=true},missing=13}
+            local text=status.message(db,p,opts,true)
+            assert(status.brief(p,db)=='This route needs Ingredient C × 1')
+            assert(text:find('This route needs Ingredient C × 1',1,true))
+            assert(text:find('Owned but unavailable Ingredient C × 2',1,true))
+            assert(not text:find('internal.slot',1,true) and not text:find('× 3',1,true))
+            local retained=status.message(db,p,opts,true,true)
+            assert(retained:find('Protected monsters',1,true) and not retained:find('This route needs',1,true))
+            p.unavailable.part=3
+            assert(status.brief(p,db)=='Owned but unavailable Ingredient C × 3')
+            assert(not status.message(db,p,opts,true):find('This route needs',1,true))
+            alpha.recruit={materials={{id='alpha',count=1}}}
+            assert(status.brief(alpha,db)=='Search incomplete')
+            assert(status.message(db,alpha,opts)==status.limitMessage(db,alpha))
+            alpha.feasibility={impossible=true,shortageKind='part',shortageNeed=4,shortageHave=1}
+            assert(status.brief(alpha,db)=='This route needs Ingredient C × 3')
+            assert(status.summary(search,nil,{}, {alpha=true})=='')
+        """)
+
     def test_localized_branch_scan_and_unknown_prerequisite(self):
         self.vm.execute("""
             local seen={branch={},scan={},unnamed={}}
@@ -76,7 +124,13 @@ class RouteLimitStatusTests(unittest.TestCase):
             raw.registered.alpha=true
             assert(status.summary(search)=='')
             for _,row in ipairs(wanted.model(raw,db,opts,route).rows) do
-                if row.id=='alpha' then assert(row.facets.collected and not row.sections and #row.actions==0) end
+                if row.id=='alpha' then
+                    assert(row.facets.collected and #row.actions==0 and not row.routePicture)
+                    assert(row.sections[1].scoutGuide and row.sections[1].text:find('DLC',1,true))
+                    for _,item in ipairs(row.sections) do
+                        assert(not item.text:find('Ingredient C',1,true) and item.text~=warning)
+                    end
+                end
             end
         """)
 
@@ -155,7 +209,7 @@ class RouteLimitStatusTests(unittest.TestCase):
                 end
             end
             local parts=detail()
-            assert(parts[1].text:find('Max SP difference',1,true) and parts[1].text:find('Alpha × Ingredient C → Beta',1,true))
+            assert(parts[1].text:find('Max SP difference',1,true) and parts[1].text:find('Alpha / Ingredient C',1,true))
             assert(parts[2].label=='Enhancement forecast' and parts[2].text==forecast)
             local final=detail({{species='beta'}})
             assert(final[1].text=='Can unlock this batch')

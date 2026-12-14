@@ -147,6 +147,21 @@ class ResumeJournalTests(unittest.TestCase):
             assert(J.open(file):inspect(raw,after).foreign)
         """)
 
+    def test_next_pair_waits_for_two_ready_polls_of_the_same_rebuilt_room(self):
+        self.vm.execute("""
+        local run=assert(start({row(a,b),row(c,d)}))
+        run.nextScreen='final_confirm'
+        assert(D.tick(run,api,1,'room','final_confirm',1)=='submitted')
+        local child=mon('9','birth'); child.plus=1
+        raw.monsters={c,d,e,child}
+        assert(D.tick(run,api,nil,nil,'outside',2)=='born')
+        assert(D.tick(run,api,2,'first','parents_and_child',3)=='waiting')
+        assert(D.tick(run,api,3,'second','parents_and_child',4)=='waiting')
+        assert(run.afterBirth and run.job.room=='room')
+        assert(D.tick(run,api,3,'second','parents_and_child',5)=='child_submitted')
+        assert(not run.afterBirth and run.job.room=='second' and run.job.index==2)
+        """)
+
     def test_resume_stock_counts_only_surviving_original_carriers(self):
         self.vm.execute("""
         local run=assert(start({row(a,b),row(c,d)}))

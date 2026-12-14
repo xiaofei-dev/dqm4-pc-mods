@@ -8,12 +8,13 @@ local buttons={
     [0x1000]="accept",[0x2000]="back",[0x4000]="toggle",[0x8000]="hint",
     [0x10]="review",[0x20]="guide",[0x100]="prevTab",[0x200]="nextTab",
 }
-local L3,R3,both=0x40,0x80,0xc0
+local L3=0x40
 local stickPress,stickRelease=16000,9500
 local triggerPress,triggerRelease=110,45
 local firstRepeat,repeatDelay=340,95
-local maxGap,chordWindow,bounce=420,240,70
+local maxGap,bounce=420,70
 local maxOpenHold=1200
+local fieldToggleHold,maxFieldHold=800,3000
 
 local function loadAdapter()
     local file=package.searchpath("pad_input",package.path)
@@ -46,7 +47,7 @@ end
 function Pad:reset()
     self.mode,self.slot,self.last=nil,nil,nil
     self.armed,self.pending,self.repeatAt=nil,nil,nil
-    self.thumb,self.thumbStart,self.chord,self.origin=nil,nil,nil,nil
+    self.thumbStart,self.fieldStart,self.origin=nil,nil,nil
     self.previous,self.releasedAt=nil,nil
     self.keyboardReady=nil
 end
@@ -89,21 +90,6 @@ function Pad:showKeyboard()
     return ok and shown==true
 end
 
--- Both clicks must overlap. They can land or lift one frame apart. A
--- third button (including Mod Hub's RB + L3) invalidates the entire gesture.
-local function thumbClick(self,mask,ms)
-    if mask~=L3 and mask~=R3 and mask~=both then return self:reset() end
-    if not self.thumb then
-        self.thumbStart=ms
-    elseif self.chord then
-        if self.thumb~=both and mask~=self.thumb then return self:reset() end
-    elseif ms-self.thumbStart>chordWindow or (mask~=self.thumb and mask~=both) then
-        return self:reset()
-    end
-    self.thumb=mask
-    if mask==both then self.chord=true end
-end
-
 local function stickDirection(s,held)
     local threshold=held and stickRelease or stickPress
     if math.abs(s.ry)>=threshold then return s.ry>0 and "scrollUp" or "scrollDown" end
@@ -132,12 +118,14 @@ function Pad:step(s,mode)
     end
     -- A held shortcut cannot survive a long transition even when samples
     -- keep arriving. Check the release frame as well as the held frames.
-    if self.thumbStart and ms-self.thumbStart>maxOpenHold then return self:reset() end
+    if self.thumbStart and ms-self.thumbStart>(self.fieldStart and maxFieldHold or maxOpenHold) then
+        return self:reset()
+    end
     if neutral then
-        local event=self.chord and "open" or (not self.repeatAt and self.pending)
+        local event=self.thumbStart and "open" or (not self.repeatAt and self.pending)
         local origin=self.origin
         self.origin=nil
-        self.thumb,self.thumbStart,self.chord=nil,nil,nil
+        self.thumbStart=nil
         self.pending,self.repeatAt=nil,nil
         if event then
             self.previous,self.releasedAt=event,ms
@@ -151,7 +139,13 @@ function Pad:step(s,mode)
     -- press of the remaining button. Require a full return to neutral.
     if (mask~=0 and (left or right or lt or rt)) or (left and right) or
         ((left or right) and (lt or rt)) or (lt and rt) then return self:reset() end
-    if mode=="closed" then return thumbClick(self,mask,ms) end
+    if mode=="closed" then
+        -- Only commit a solo L3 on release. A camera click (R3), Mod Hub
+        -- shortcut (RB + L3) or other input cancels the entire press.
+        if mask~=L3 then return self:reset() end
+        self.thumbStart=self.thumbStart or ms
+        return
+    end
 
     local action,repeatable
     if mask~=0 then
@@ -188,7 +182,29 @@ end
 -- Release actions need ownership checks throughout the press. Leave idle
 -- samples and held direction repeats out of viewport discovery.
 function Pad:trackingRelease()
-    return self.thumb~=nil or (self.pending~=nil and not self.repeatAt)
+    return self.thumbStart~=nil or (self.pending~=nil and not self.repeatAt)
+end
+
+-- Call after step on each held and release sample in a verified field.
+-- Only a plain owner/world key survives between frames. Measure from the
+-- first verified L3 sample to release so a hold cannot also refresh.
+function Pad:field(s,identity,event,origin)
+    local start=origin or self.origin
+    if self.mode~="closed" or type(identity)~="string" or identity==""
+        or self.slot~=s.slot or self.last~=s.ms or (start and start~=identity) then
+        return self:reset()
+    end
+    if event then
+        local down=self.fieldStart
+        self:reset()
+        if event=="open" and origin==identity and down then
+            return s.ms-down>=fieldToggleHold and "toggle" or "refresh"
+        end
+        return
+    end
+    if not self.thumbStart or (not self.fieldStart and self.thumbStart~=s.ms) then return self:reset() end
+    self.origin=identity
+    self.fieldStart=self.thumbStart
 end
 
 return M

@@ -20,7 +20,7 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             for _,section in ipairs(view.rows[1].sections) do parts[#parts+1]=section.label..' '..section.text end
             local detail=table.concat(parts,' ')
             for _,entry in ipairs({'Max SP difference (100)','Max plus value (50)',
-                'First parent × Second parent → Target','Route paused','Eligible monsters missing: 2',
+                'First parent / Second parent','This route needs Second parent × 1','Eligible monsters missing: 2',
                 'Second parent  ×2','Owned but unavailable Second parent  (Protected monsters)',
                 'Train to level 30 Young parent'}) do
                 assert(detail:find(entry,1,true),entry..' / '..detail)
@@ -403,6 +403,51 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             assert(s.wantedIgnoreLimits)
             s=assert(store:setWantedIgnoreLimits(false,s.generation))
             assert(not prefs.policy(store:read(),db,{},raw.registered).wantedIgnoreLimits)
+        """)
+
+    def test_native_block_on_one_pair_cannot_hide_the_next_action(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute("""
+            local status=require("rare_route_status")
+            local db={species={A={name='Alpha'},B={name='Beta'}}}
+            local plan={manual=true,minLevel=10,blockers={native=true,training=true},
+                blockedStep={a='A',b='B'},needs={A=1},training={B=1}}
+            require('synth_locale').set('en')
+            local text=status.message(db,plan,{},true)
+            assert(text:find('Train to level 10',1,true))
+            assert(not text:find('failed') and not text:find('Try different parents'))
+            plan.blockers={native=true}
+            plan.training,plan.needs={},{}
+            assert(status.message(db,plan,{},true,true)=='')
+            assert(status.message(db,plan,{},true,false):find('in-game check',1,true))
+            plan.blockers.reserve=true
+            assert(not status.message(db,plan,{},true,false):find('in-game check',1,true))
+        """)
+
+    def test_tree_lock_requires_current_goal_and_generation_and_clears_with_it(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute("""
+            local prefs=require('synthesis_settings')
+            local store=prefs.open()
+            local db={species={T={rank='X',name='Goal',catalogId='ケイローン'},A={},B={}},
+                wantedGraph={rules={T={{'A','B'}}},carriers={}},skills={}}
+            local s=assert(store:enableWanted(true,0))
+            assert(not store:setTreeLock('T',true,s.generation,db,{}))
+            s=assert(store:setWanted('T','add',s.generation,db,{}))
+            assert(not store:setTreeLock('T',true,s.generation-1,db,{}))
+            s=assert(store:setTreeLock('T',true,s.generation,db,{}))
+            local read=assert(prefs.open():read())
+            assert(read.treeLocks.T and not next(read.overrides))
+            assert(require('parent_policy').copy(prefs.policy(read,db,{},{})).treeLocks.T)
+            assert(not prefs.policy(read,db,{},{T=true}).treeLocks.T)
+            assert(not store:setTreeLock('T',false,s.generation,db,{T=true}))
+            assert(not store:quota('@settings.treeLock.T',1))
+            s=assert(store:setWanted('T','remove',s.generation,db,{}))
+            s=assert(store:setWanted('T','add',s.generation,db,{}))
+            assert(not s.treeLocks.T)
+            s=assert(store:setTreeLock('T',true,s.generation,db,{}))
+            s=assert(store:enableWanted(false,s.generation))
+            assert(not next(store:read().treeLocks))
         """)
 
     def test_bestiary_history_frees_a_slot_even_after_the_monster_was_consumed(self):

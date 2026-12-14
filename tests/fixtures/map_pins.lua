@@ -307,6 +307,21 @@ local fullBank=fullCanvas.children[2].children
 assert(#fullBank==3 and fullBank[1].RenderScale.X==3)
 assert(fullBank[2].RenderScale.X>fullBank[1].RenderScale.X and fullBank[2].slot.ZOrder>fullBank[1].slot.ZOrder)
 assert(fullBank[2].children[1].RenderTransformAngle==45 and #fullBank[2].children==3)
+local pending=item("pending","gather",10,12)
+pending.pendingMedal=true
+local _,waiting,_,confirmed=full.draw(fullCtx,{pending},fullProject)
+assert(waiting==1 and confirmed==0 and #fullBank==4)
+assert(fullBank[4].slot.ZOrder>fullBank[1].slot.ZOrder and fullBank[4].slot.ZOrder<fullBank[2].slot.ZOrder)
+assert(#fullBank[4].children==6 and fullBank[4].Visibility==3 and fullBank[2].Visibility==1)
+pending.pendingMedal,pending.medal=nil,true
+_,waiting,_,confirmed=full.draw(fullCtx,{pending},fullProject)
+assert(waiting==1 and confirmed==1 and #fullBank==4)
+assert(fullBank[4].Visibility==1 and fullBank[2].Visibility==3)
+local encounter=item("enemy","chest",11,12)
+encounter.medalEncounter=true
+local traps,_,_,rewards=full.draw(fullCtx,{encounter},fullProject)
+assert(fullBank[5].slot.ZOrder>fullBank[1].slot.ZOrder and fullBank[5].slot.ZOrder<fullBank[2].slot.ZOrder)
+assert(traps==1 and rewards==0 and #fullBank==5 and #fullBank[5].children==4)
 assertPassive(fullCanvas.children[2])
 assertPassive(ic.pinCanvas.children[1])
 

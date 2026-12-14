@@ -13,7 +13,7 @@ class NativeMatingOptions(unittest.TestCase):
     def test_shipped_reader_preserves_roster_exports(self):
         dll = SYNTH_SCRIPTS / "synthesis_roster.dll"
         image = dll.read_bytes()
-        for name in (b"roster_snapshot", b"roster_pairs", b"roster_skills",
+        for name in (b"roster_snapshot", b"roster_scout_snapshot", b"roster_pairs", b"roster_skills",
                      b"roster_skill_caps", b"synthesis_mating_options"):
             self.assertIn(name + b"\0", image)
         self.assertIn(b"?IsInGameThread@Unreal@", image)

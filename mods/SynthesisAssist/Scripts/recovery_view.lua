@@ -116,7 +116,7 @@ function M.build(report,raw,db,held)
     group(skip,skipped,"warn",blocked)
     group(can,ready,"ok")
     if report.mixed and #ready>0 then
-        local note=tr("清理牧场","Paddock cleanup")..tr("。包含不同目标，续做时按原亲本对以清牧场模式重算。",". Multiple targets were found. On resume, the original pairs will be recalculated in paddock cleanup mode.")
+        local note=tr("清理＋满足预留","Cleanup + reserves")..tr("。包含不同目标，续做时按原亲本对以清牧场模式重算。",". Multiple targets were found. On resume, the original pairs will be recalculated in paddock cleanup mode.")
         model.description=model.description.."\n"..note
         summary[#summary+1]=note
     end

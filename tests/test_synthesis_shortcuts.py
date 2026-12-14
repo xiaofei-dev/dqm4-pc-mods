@@ -112,13 +112,13 @@ class ShortcutTests(unittest.TestCase):
             selected='b'
             tick()
             local n=snapshots
-            assert(not ui and text:find('F6 / L3+R3',1,true),text)
+            assert(not ui and text:find('F6 / L3',1,true) and not text:find('R3',1,true),text)
             hub=true
             configure('Num 2','F1',true,'en',false)
             local function wait() for _=1,10 do tick() end end
             wait()
             assert(not ui and snapshots==n and text:find('Num 2',1,true),text)
-            assert(not text:find('L3+R3',1,true) and not text:find('F6',1,true))
+            assert(not text:find('L3',1,true) and not text:find('F6',1,true))
             selected=false
             local prev=draws
             wait()

@@ -45,9 +45,14 @@ local parentPolicy=require("parent_policy")
 local wantedView=require("wanted_view")
 local settings,policy,rawRoster,pageName,editingTree,textPriorities
 local dispatch,problem,dismiss,loadRules
+local moleDlc,scoutOverlay,displayedMoleDlc=true,false
+local scoutPosition="right"
+local tracker=require("scout_tracker")
+local birthPace=require("birth_pace")
+local batchClock=require("batch_clock")
 local target,choosing,recovery,lastRecovery,routeOpen,lockMenu,discardPrompt
 local pending,run,shownStatus,resumeSearch,readySearch
-local enabled, pc, scene, scan, db, skillIndex, lastScreen, lastReport, sample
+local enabled, pc, scene, scan, db, skillIndex, lastReport, sample
 local noticeUntil,hubCovered,hadFocusLoss,hubProbe
 local function log(s) print("[SynthesisAssist] " .. s .. "\n") end
 local function valid(o)
@@ -61,7 +66,18 @@ local function finishBackup(status,detail)
     run.backup=nil
     if not ok then log("batch history: "..tostring(err)); return err end
 end
+local function releaseClock(reason)
+    if run then run.clockTried=true end
+    local active=batchClock.active()
+    local restored=batchClock.reset(pc)
+    if active then
+        log("batch clock="..(restored and "released" or "restoring").." reason="..reason)
+        shownStatus=nil
+    end
+end
 local function close(keepView,immediate)
+    releaseClock("close")
+    birthPace.reset()
     noticeUntil,hubCovered,hadFocusLoss,hubProbe=nil,nil,nil,nil
     padInput:reset()
     padOwner,padSlot=nil,nil
@@ -72,7 +88,7 @@ local function close(keepView,immediate)
     choosing,recovery,lastRecovery,routeOpen=nil,nil,nil,nil
     lockMenu,discardPrompt=nil,nil
     pageName,editingTree,rawRoster,textPriorities=nil,nil,nil,nil
-    pc,scene,scan,lastScreen,lastReport,sample = nil,nil,nil,nil,nil,nil
+    pc,scene,scan,lastReport,sample = nil,nil,nil,nil,nil
     if keepView~=true then
         room.reset()
         view.close(immediate)
@@ -117,24 +133,43 @@ do
     end
 end
 local autoBackup=true
+local fastBatch=true
+local batchFiveX=true
 local function registerHub()
     local language = (follow.game or "").."/"..locale.current()..(shortcuts.loaded and shortcuts.search.."/"..shortcuts.history or "")
     if language == registeredLanguage then return end
     registeredLanguage = language
     local tab = tr("设置", "Settings")
-    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="1.2.4",noPresets=true,
-        description=tr("空白选亲页按 F6 搜索，完成后自动显示预览。F8 取消搜索，F5 查看上次批次。","Press F6 with both parent slots empty. The preview opens when ready. F8 cancels the search. F5 shows the last batch."),
-        tabs={tab},options={locale.option(tab,follow.game,follow.firstDefault),
-            keyOption(tab,"searchKey",tr("搜索配对快捷键","Find pairs key"),
-                tr("在普通配种的空白选亲页开始后台搜索。预览会自动打开，确认前不会合成。","Start a background search with both parent slots empty. The preview opens automatically. Synthesis needs confirmation."),"F6",shortcuts.history),
+    local batchTab=tr("批量合成","Batch synthesis")
+    local scoutTab=tr("抓怪指引","Scouting guide")
+    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="2.0.4",noPresets=true,
+        description=tr("在野外按 F6 刷新抓怪任务，在空白选亲页按 F6 搜索配对。F8 取消，F5 查看上次批次。","Press F6 in the field to refresh scouting tasks or with both parent slots empty to find pairs. F8 cancels. F5 shows the last batch."),
+        tabs={tab,batchTab,scoutTab},options={locale.option(tab,follow.game,follow.firstDefault),
+            keyOption(tab,"searchKey",tr("搜索配对 / 刷新任务","Find pairs / Refresh tasks"),
+                tr("在野外按此键，按当前牧场和图鉴目标刷新抓怪、练级任务。空白选亲页仍用于搜索配对。","In the field, refresh scouting and training tasks from your paddock and Monsterpedia goals. At parent selection, search for pairs with both slots empty."),"F6",shortcuts.history),
             keyOption(tab,"historyKey",tr("上次批次快捷键","Last batch key"),
                 tr("在选亲页查看已完成、跳过和待核实的配对。查看记录不会继续合成。","At parent selection, check completed, skipped and unverified pairs. Opening the record never resumes synthesis."),"F5",shortcuts.search),
             {id="hoverHints",label=hoverActions.setting(),help=hoverActions.description(),tab=tab,kind="bool",default=true,
              onText=tr("开启","On"),offText=tr("关闭","Off")},
             {id="gamepad",label=padCopy.setting(),help=padCopy.description(),tab=tab,kind="bool",default=true,
              onText=tr("开启","On"),offText=tr("关闭","Off")},
-            {id="autoBackup",label=ui.backupLabel(),help=ui.backupHelp(),tab=tab,kind="bool",default=true,
-             onText=tr("开启","On"),offText=tr("关闭","Off")}}})
+            {id="autoBackup",label=ui.backupLabel(),help=ui.backupHelp(),tab=batchTab,kind="bool",default=true,
+             onText=tr("开启","On"),offText=tr("关闭","Off")},
+            {id="fastBatch",label=tr("加速批量合成","Faster batch synthesis"),tab=batchTab,kind="bool",default=true,
+             help=tr("更快操作配种菜单，仍逐对核验。关闭后，下次确认批次时使用原速。","Respond faster to menus. Each pair is still verified. Turn off to use normal speed from the next batch."),
+             onText=tr("开启","On"),offText=tr("关闭","Off")},
+            {id="batchFiveX",label=tr("批量合成全程 5 倍速","5× game speed during batches"),tab=batchTab,kind="bool",default=true,
+             help=tr("需开启加速批量合成。确认后临时将单机游戏调至 5 倍速。结束或按 F8 即恢复。关闭此项只加快菜单和过场。","Requires faster batch synthesis. Runs the offline game at 5× during a confirmed batch. Restores speed at the end or on F8. Turn this off for menu and fade acceleration only."),
+             onText=tr("开启","On"),offText=tr("关闭","Off")},
+            {id="moleDlc",label=tr("有鼹鼠迷宫 DLC","I have the Mega Mole Hole DLC"),tab=scoutTab,kind="bool",default=true,
+             help=tr("抓怪指引可推荐去鼹鼠迷宫再抓已获得的怪物。关闭后只查野外地点和可捕获的下级材料。","The scouting guide can suggest the Mega Mole Hole for monsters you have obtained. Turn this off to see only wild locations and lower-tier materials you can scout."),
+             onText=tr("开启","On"),offText=tr("关闭","Off")},
+            {id="scoutOverlay",label=tr("常驻抓怪指引","Keep scouting guide visible"),tab=scoutTab,kind="bool",default=false,
+             help=tr("野外按 F6 刷新，F2 显示或隐藏，PgUp / PgDn 翻页。手柄短按 L3 刷新，长按 0.8 秒后松开切换显示。","In the field, F6 refreshes, F2 shows or hides, PgUp / PgDn turn pages. Tap L3 to refresh or hold for 0.8 s and release to show or hide."),
+             onText=tr("开启","On"),offText=tr("关闭","Off")},
+            {id="scoutPosition",label=tr("抓怪指引位置","Scouting guide position"),tab=scoutTab,kind="list",default="right",
+             help=tr("选择屏幕左侧或右侧，避开底部道具栏。","Choose a side for the guide above the item bar."),
+             values={"right","left"},names={right=tr("右上","Upper right"),left=tr("左上","Upper left")}}}})
 end
 local function flushBeforeHandoff()
     if pageName=="settings" and view.flushRules then
@@ -171,6 +206,12 @@ end
 registerHub()
 hub.onApply(function(values, active, changed, first)
     autoBackup=values.autoBackup~=false
+    fastBatch=values.fastBatch~=false
+    batchFiveX=values.batchFiveX~=false
+    if run and (not active or not fastBatch or not batchFiveX) then releaseClock("settings") end
+    if scoutOverlay~=(values.scoutOverlay==true) or not active then tracker.useDefault() end
+    moleDlc,scoutOverlay=values.moleDlc~=false,values.scoutOverlay==true
+    scoutPosition=values.scoutPosition=="left" and "left" or "right"
     if padEnabled~=(values.gamepad~=false) then
         padEnabled,padSleep=values.gamepad~=false,0
         padOwner,padSlot=nil,nil
@@ -201,7 +242,7 @@ hub.onApply(function(values, active, changed, first)
     end
     registerHub()
     enabled = active==true
-    if not enabled then searchCache={}; flushBeforeHandoff(); close(false,true) end
+    if not enabled then searchCache={}; tracker.reset(); flushBeforeHandoff(); close(false,true) end
 end)
 
 local function showText(owner,content,firstPage,passThrough,requireModal)
@@ -217,6 +258,7 @@ end
 -- A verified newborn can reach the paddock before the native exit fade finishes.
 -- Reports never acquire focus or stop the actor that completes that transition.
 local function finishWithNotice(s,status)
+    releaseClock(status or "notice")
     local owner=pc
     local historyError=finishBackup(status or "stopped",s)
     if historyError then s=s.."\n"..historyError end
@@ -244,6 +286,7 @@ local function display(model)
     if ok and shown then
         if pageName~=model.screen then log("panel "..model.screen) end
         pageName=model.screen
+        displayedMoleDlc=moleDlc
         return true
     end
     log("mouse panel: "..tostring(err or shown))
@@ -284,13 +327,14 @@ local function showPreview()
     end
     local report=p.report
     if view.panel then
-        local model=ui.preview(p,Key.TAB and "Tab")
+        local model=ui.preview(p,Key.TAB and "Tab",moleDlc)
+        tracker.remember(p,model,moleDlc)
         p.hasRouteReserves=(model.routeReserveCount or 0)>0
         if display(model) then return end
     end
     local content=pages.make(p.search,p.rows,p.actionable,p.scope,report)
     for i,line in ipairs(content) do
-        content[i]=line..(report and tr("\nF2 查看培养步骤", "\nF2  Breeding steps") or tr("\nF2 查看已锁材料", "\nF2  Locked parents"))..
+        content[i]=line..(report and tr("\nF2 查看培养步骤", "\nF2  Breeding steps") or tr("\nF2 查看已锁亲本", "\nF2  Locked parents"))..
             (lastRecovery and lastRecovery.enabled and tr("\nF5 查看上次合成进度", "\nF5  Last batch progress") or "")..
             (p.resume and tr("\n续做范围：上次确认的剩余配对", "\nResume includes only the pairs remaining from the last confirmation.") or "")
     end
@@ -350,6 +394,7 @@ problem=function(err)
     finishWithNotice(tostring(err) .. (sample and #sample>0 and tr("\n已读到的亲本\n", "\nParents found\n") .. table.concat(sample,"\n") or ""))
 end
 dismiss=function()
+    if run then releaseClock("cancel") end
     if discardPrompt then return dispatch("recovery") end
     if pageName=="settings" then return dispatch("back") end
     if pageName=="wanted" or pageName=="routeReserves" then return dispatch("back") end
@@ -366,6 +411,7 @@ dismiss=function()
     end
     if run and run.job.state=="waiting" then
         run.stopAfter=true
+        birthPace.reset()
         message(tr("这对已经提交，正在核对出生结果。后续配对已取消。", "This pair has been submitted. Verifying the offspring. The remaining pairs have been cancelled."))
         return
     end
@@ -375,31 +421,6 @@ dismiss=function()
     local historyError=finishBackup("cancelled")
     if historyError then return finishWithNotice(historyError,"cancelled") end
     close()
-end
-local function observe()
-    if not scene then return end
-    local o = room.observe(scene)
-    local lines = {o.stage}
-    for _,row in ipairs((o.details.skills or {}).rows or {}) do
-        lines[#lines+1] = tostring(row.text) .. (row.checkVisible and "[+]" or "[-]")
-    end
-    for _,row in ipairs((o.details.final_confirm or {}).parents or {}) do
-        lines[#lines+1] = tostring(row.name) .. " Lv." .. tostring(row.level)
-    end
-    local key = table.concat(lines," ")
-    if key ~= lastScreen then
-        log("screen " .. key)
-        lastScreen=key
-        local root=scene._monster_mating
-        if valid(root) and (o.stage=="parents_and_child" or o.stage=="skills" or o.stage=="final_confirm") then
-            local state,err=controller.current(root)
-            if state then
-                log(("native screen=%s ready=%s parents=%s/%s child=%s skills=%s"):format(
-                    state.screen,tostring(state.ready),state.parentA or "-",state.parentB or "-",
-                    state.child or "-",table.concat(state.selectedSkills or {},",")))
-            else log("native screen read: " .. tostring(err)) end
-        end
-    end
 end
 loadRules=function()
     if not db then
@@ -445,8 +466,12 @@ end
 local function parentRoom(forPad,attached)
     local okOwner,owner=pcall(helpers.GetPlayerController)
     if not okOwner or not valid(owner) then return end
-    local ok,detected,page=pcall(room.resolveOpen,owner,forPad,true,attached)
-    if not ok or not detected or (attached and not rawequal(attached,detected)) then return end
+    local ok,detected,page,transition=pcall(room.resolveOpen,owner,forPad,true,attached)
+    if not ok or (attached and not rawequal(attached,detected)) then return end
+    if not detected then
+        if not transition and not attached then return nil,nil,nil,owner end
+        return
+    end
     if not page then
         local observed
         observed,page=pcall(room.observe,detected)
@@ -493,7 +518,7 @@ local function reportScan()
         heading=("%d / 3    %s"):format(stage,title),
         clock=("%s  %02d:%02d"):format(tr("已用时间","Elapsed"),elapsed//60,elapsed%60),
         summary=tr("合格亲本 %d 只　已查 %d / %d 种配对", "Eligible parents: %d   Pairs checked: %d / %d"):format(#scan.eligible,scan.checked,scan.total),
-        cancel=(padEnabled and "F8 / L3+R3    " or "F8    ")..tr("取消搜索","Cancel search"),
+        cancel=(padEnabled and "F8 / L3    " or "F8    ")..tr("取消搜索","Cancel search"),
         count=total>0 and ("%d / %d"):format(done,total) or "",
         -- Each meter describes only its named step, never a time estimate.
         fraction=total>0 and math.min(1,done/total) or 0
@@ -629,6 +654,7 @@ local function search(resuming,owner,detected,fromPad)
     end
     scan.filterCounts=filterCounts
     scan.fromPad=fromPad==true
+    scan.moleDlc=moleDlc
     scan.prefsGeneration=settings.generation
     scan.priorities=priorities.normalize(settings.priorities)
     scan.policy,scan.originalStock=filtered.policy,filtered.stock
@@ -738,7 +764,7 @@ local function updateReady()
     if not p or (p.hintKey==shortcuts.search and p.hintPad==padEnabled) then return end
     p.hintKey,p.hintPad=shortcuts.search,padEnabled
     local hint=tr("配对完成，返回空白选亲页查看预览","Search complete. Return to empty parent slots to view pairs.")
-    background(hint.."\n"..p.hintKey..(padEnabled and " / L3+R3    " or "    ")..tr("查看配对","View pairs"))
+    background(hint.."\n"..p.hintKey..(padEnabled and " / L3    " or "    ")..tr("查看配对","View pairs"))
 end
 local function step()
     if not searchVisible(scan or readySearch.search) then return end
@@ -748,8 +774,10 @@ local function step()
     local done,result = pairSearch.step(scan,large and 512 or 256,budget)
     if done == nil then return problem(result) end
     if done then
-        log(("pairs checked=%d planned=%d recipeQueryCalls=%d seconds=%.3f"):format(
-            scan.checked,#result,scan.queryCalls,os.clock()-scan.started))
+        log(("pairs checked=%d planned=%d recipeQueryCalls=%d seconds=%.3f reuse=%s cachedPairs=%d nativePairs=%d matchingHits=%d"):format(
+            scan.checked,#result,scan.queryCalls,os.clock()-scan.started,
+            scan.reused and "preview" or scan.routeReused and "route" or "none",
+            scan.pairCacheHits or 0,scan.nativePairReads or 0,scan.matchCacheHits or 0))
         if scan.exchange then
             local x=scan.exchange
             log(("safe rematch before=%d after=%d paths=%d reviews=%d"):format(x.before,#result,x.paths,x.reviews))
@@ -758,6 +786,9 @@ local function step()
             local d=scan.discovery
             log(("Monsterpedia candidates=%d planned=%d recovered=%d reviews=%d"):format(
                 d.offered,d.planned,d.added,d.reviews))
+        end
+        if scan.refill then
+            log(("unused parent recheck added=%d reviews=%d"):format(scan.refill.added,scan.refill.reviews))
         end
         if scan.nativeOffers then
             log(("large paddock offers=%d scored=%d querySeconds=%.3f"):format(
@@ -768,8 +799,11 @@ local function step()
             for _,id in ipairs(scan.wanted or {}) do
                 local goal=scan.wantedRoute.goals[id]
                 if goal then
-                    log(("monster route goal=%s ready=%d remaining=%d missing=%d rejected=%s attempts=%d"):format(
-                        id,goal.ready,goal.remaining,goal.missing,tostring(goal.rejected),scan.wantedRoute.attempts or 1))
+                    local held=0
+                    for _ in pairs(goal.held) do held=held+1 end
+                    log(("monster route goal=%s ready=%d remaining=%d missing=%d rejected=%s attempts=%d held=%d mode=%s"):format(
+                        id,goal.ready,goal.remaining,goal.missing,tostring(goal.rejected),scan.wantedRoute.attempts or 1,
+                        held,goal.singleReserve and "single" or "recipe"))
                 end
             end
         end
@@ -862,8 +896,10 @@ local function beginBatch(reviewRows)
         target=config and config.target,copies=config and config.copies,
     })
     if not run then return problem(err) end
-    searchCache.last=nil
+    require("scan_reuse").clear(searchCache)
     run.backup=backup
+    run.fastBatch=fastBatch
+    run.wantClock=fastBatch and batchFiveX
     run.verifyOptions=verifyMatingOptions
     run.startSnapshot=raw
     if current.wantedEnabled then
@@ -883,9 +919,11 @@ local function beginBatch(reviewRows)
     pending,shownStatus=nil,nil
     run.world=pc:GetWorld():GetAddress()
     log(("confirmed %d pairs"):format(#rows))
+    log("batch pace="..(run.wantClock and "request-5x" or run.fastBatch and "fast" or "normal"))
     message((tr("已确认 %d 对　F8 停止后续配对", "Confirmed %d pairs. F8  Stop remaining pairs")):format(#rows))
     -- History and any requested backup are ready before native execution.
     run.activity=os.clock()
+    run.batchStarted=run.activity
 end
 local function stoppedNotice(why)
     local report=tr("已合成 %d / %d 对，后续已停止\n%s", "Completed %d / %d pairs. Remaining pairs stopped.\n%s")
@@ -904,29 +942,79 @@ local function execution()
         return stoppedNotice(why)
     end
     if view.inputRestored and not view.inputRestored() then
+        if batchClock.active() then releaseClock("input") end
         run.inputDeadline=run.inputDeadline or now+5
         return
     end
     run.inputDeadline=nil
-    local post=run.job.state=="waiting" or run.afterBirth
-    local stage=scene and room.observe(scene).stage or "outside"
-    if post and (stage=="outside" or stage=="no_screen" or stage=="unconfirmed") and
-        (not run.lastLookup or os.clock()-run.lastLookup>0.5) then
-        run.lastLookup=os.clock()
-        scene=room.resolve(pc)
-        stage=scene and room.observe(scene).stage or "outside"
+    -- Confirm can unload LevelMonsterMating before the next tick. Birth
+    -- verification uses only the receipt and roster, never the old menu.
+    local root,roomId
+    local stage="outside"
+    if run.job.state~="waiting" then
+        -- Avoid extra global lookups early in the transition. Probe more
+        -- closely around menu return, then back off if the room is slow.
+        local attempts=run.lookupCount or 0
+        local retry=run.fastBatch and (attempts>=2 or batchClock.active()) and attempts<8 and 0.12 or 0.5
+        if run.afterBirth and not scene and (not run.lastLookup or now-run.lastLookup>=retry) then
+            run.lookupCount=attempts+1
+            run.lastLookup=now
+            scene=room.resolve(pc,true,true)
+        end
+        if scene then
+            stage=room.observe(scene,true).stage
+            if stage~="outside" and (not run.afterBirth or stage=="parents_and_child") then
+                root=scene._monster_mating
+                if valid(root) then roomId=room.identity(scene) else root=nil end
+            end
+            if run.afterBirth and not roomId then
+                scene=nil
+                room.reset()
+            end
+        end
+        if not root and not run.afterBirth then return problem(tr("配种页面已关闭", "The synthesis screen has closed.")) end
     end
-    local root=scene and scene._monster_mating or nil
-    if not valid(root) then root=nil end
-    if not root and not post then return problem(tr("配种页面已关闭", "The synthesis screen has closed.")) end
+    -- Only a verified, handed-off first menu can take the local clock.
+    -- Never re-arm after a stop, a manual prompt or a change of owner.
+    if run.wantClock and not run.clockTried and root and roomId==run.job.room and stage=="parents_and_child" then
+        run.clockTried=true
+        local changed,reason=batchClock.begin(pc,run.world)
+        log("batch clock="..(changed and "5x" or "unchanged "..tostring(reason)))
+        if changed then run.clockIndex,run.clockSince=run.job.index,now end
+    end
     local before=run.job.index
-    local status,why=driver.tick(run,controller,root,room.identity(scene),stage,os.clock())
+    local status,why=driver.tick(run,controller,root,roomId,stage,now)
+    if status=="need_player" or status=="stopped" or status=="done" then releaseClock(status) end
+    if batchClock.active() and run.clockIndex~=run.job.index then
+        run.clockIndex,run.clockSince=run.job.index,now
+    end
+    if run.fastBatch then
+        if status=="submitted" then
+            run.birthPeriod=batchClock.active() and 2 or 4
+        elseif status=="cinematic_skipped" and not run.stopAfter then
+            run.birthPeriod=batchClock.active() and 3 or 6
+            if not run.wantClock then
+                local changed=birthPace.begin(pc,run.world,now)
+                log("batch fade="..(changed and "3x" or "normal"))
+            end
+        elseif status=="choice_sent" or (type(status)=="string" and status:sub(1,6)=="named_") then
+            run.birthPeriod=batchClock.active() and 2 or 3
+            birthPace.reset()
+        elseif run.job.state~="waiting" or status=="need_player" then
+            birthPace.reset()
+        end
+    end
+    if status=="submitted" then
+        scene,run.lastLookup,run.lookupCount=nil,nil,nil
+        room.reset()
+    end
     local count=#run.job.rows
     local finished=run.job.index-1
     if run.job.index>before then
         local row=run.job.rows[before]
         local species=db.species[row.species]
         if run.job.lastBornId then
+            tracker.born()
             if run.trackPedigree then
                 local ok,saved,why=pcall(require("species_routes").remember,run.startSnapshot,run.job.lastBornId,row.species,row.a,row.b,nil,run.verifiedRoster)
                 if not ok or (not saved and why) then log("pedigree: "..tostring(why or saved)) end
@@ -954,12 +1042,18 @@ local function execution()
         log("batch " .. key .. " " .. tostring(why or ""))
         shownStatus=key
         local title=(tr("已合成 %d / %d 对　F8 停止后续配对", "Completed %d / %d pairs. F8  Stop remaining pairs")):format(finished,count)
+        if batchClock.active() then title="5×  ·  "..title end
         if status=="need_player" then title=title .. tr("\n请处理当前游戏提示，随后会继续核对这只子代。", "\nRespond to the current game prompt to continue verifying this offspring.") end
         if status=="wait_final" then title=title .. tr("\n正在等游戏的「配种」按钮就绪…", "\nWaiting for the game's synthesis button.") end
         if status=="cinematic_skipped" then title=title .. tr("\n已跳过本对的合成演出。", "\nSkipped the synthesis animation for this pair.") end
         if status~="done" and status~="stopped" then message(title) end
     end
     if status=="done" then
+        if count>0 and run.batchStarted then
+            local elapsed=now-run.batchStarted
+            log(("batch timing pace=%s pairs=%d seconds=%.2f mean=%.2f"):format(
+                run.clockSince and "5x-used" or run.fastBatch and "fast" or "normal",count,elapsed,elapsed/count))
+        end
         local report=(tr("已完成 %d 对合成，共投入 %d 点，子代继承了 %d 条进化树", "Completed %d pairs, spent %d points and passed down %d evolved talents.")):format(count,run.totalSpent or 0,run.totalUpgrades or 0)
         log(report)
         finishWithNotice(report,"done")
@@ -967,7 +1061,26 @@ local function execution()
         stoppedNotice(why)
     end
 end
-local function bind(key,fn,allowTextReview,backFromModal,choice)
+-- The fourth parentRoom result is a possible field player, never a
+-- permission to open a workshop. Resolve the world again on key release.
+function shortcuts.field(owner,action,s,event,origin)
+    if pc or scene or scan or run or pending or readySearch or pageName or noticeUntil or hubCovered
+        or not valid(owner) or (view.hasModal and view.hasModal())
+        or not gameLanguage.inField or not gameLanguage.inField(helpers,owner)
+        or hubOwnsInput(true,owner) then
+        if s then padInput:reset() end
+        return
+    end
+    if s then
+        local world=owner:GetWorld()
+        if not valid(world) then return padInput:reset() end
+        local identity="field:"..owner:GetAddress()..":"..world:GetAddress()
+        action=padInput:field(s,identity,event,origin)
+    end
+    if action then tracker.command(action,scoutOverlay,prefs,reserve,journal,db,moleDlc,log) end
+end
+
+local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
     if not key then return end
     RegisterKeyBind(key,function() ExecuteInGameThread(function()
         if not enabled then return end
@@ -990,17 +1103,30 @@ local function bind(key,fn,allowTextReview,backFromModal,choice)
             return
         end
         if readySearch and choice~=shortcuts.search then return end
-        if not choice and not pc then return end
+        if not choice and not pc and key~=Key.F2 then
+            if fieldPage and tracker.enabled(scoutOverlay) and not (scene or noticeUntil) then tracker.page(fieldPage) end
+            return
+        end
+        -- Without a preview, F2 belongs only to field movement. Avoid
+        -- probing the workshop or its widgets at the title or parent menu.
+        if not pc and key==Key.F2 then
+            local ok,actor=pcall(helpers.GetPlayerController)
+            if not ok or not valid(actor) or not gameLanguage.inField or not gameLanguage.inField(helpers,actor) then return end
+        end
         if pc and (not valid(pc) or not scene) then
             if backFromModal then close(false,true) end
             return
         end
-        local owner,detected,page=parentRoom(false,scene)
+        local owner,detected,page,field=parentRoom(false,scene)
         if not detected then
+            if field and (key==Key.F2 or choice==shortcuts.search) then
+                local ok,err=pcall(shortcuts.field,field,key==Key.F2 and "toggle" or "refresh")
+                if not ok then log("field shortcut: "..tostring(err)) end
+            end
             if backFromModal and pc then close(false,true) end
             return
         end
-        if hubOwnsInput(true,owner) then return end
+        if (not pc and key==Key.F2) or hubOwnsInput(true,owner) then return end
         if discardPrompt and not backFromModal and key~=Key.END then return end
         if view.guideKey and view.guideKey(key,backFromModal) then return end
         if view.confirming and view.confirming() then
@@ -1193,7 +1319,25 @@ local function listQuotas()
     editingTree,choosing,recovery,routeOpen,lockMenu=nil,nil,nil,nil,nil
     display(ui.quotas(goals.targets(skillIndex,db),raw,policy,skillIndex))
 end
-local function showWanted(screen)
+local function drawWanted(screen,focusGoal)
+    settings.moleDlc=moleDlc
+    local current=pending and pending.search.wantedRoute
+    local rows=pending and pending.rows
+    local pedigree=pending and pending.search.raw and pending.search.raw.pedigree
+    if screen=="routeReserves" then
+        local m=wantedView.reserves(rawRoster,db,settings,current,rows,pedigree)
+        m.fields=wantedView.controls(settings).fields
+        if m.fields[2] then
+            m.actions={{id="search",label=tr("扫描牧场","Scan paddock")}}
+            m.reserveHint=m.description or m.emptyText or m.title
+        end
+        return display(m)
+    end
+    local model=wantedView.model(rawRoster,db,settings,current,rows,pedigree)
+    model.focusGoal=focusGoal
+    return display(model)
+end
+local function showWanted(screen,focusGoal)
     local err
     settings,err=prefs:read()
     if not settings then return problem(err) end
@@ -1205,16 +1349,14 @@ local function showWanted(screen)
         if pending and not sameRoster(pending.raw,rawRoster) then pending=nil end
     end
     if pending and settings.generation~=pending.search.prefsGeneration then pending=nil end
-    local current=pending and pending.search.wantedRoute
-    if screen=="routeReserves" then return display(wantedView.reserves(rawRoster,db,settings,current)) end
-    return display(wantedView.model(rawRoster,db,settings,current,pending and pending.rows,
-        pending and pending.search.raw and pending.search.raw.pedigree))
+    return drawWanted(screen,focusGoal)
 end
 saveRules=function(values)
     if values.maxPointGap==-1 then values.maxPointGap=nil end
     local saved,err=prefs:filters(values)
     if not saved then return nil,err end
     settings,pending=saved,nil
+    tracker.reset()
     policy=prefModule.policy(saved,db,skillIndex)
     log(("filters saved minLevel=%d maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s onlyTwoSkills=%s priorities=%s"):format(saved.minLevel,saved.maxPlus,tostring(saved.maxPointGap),
         tostring(saved.protectTeam),tostring(saved.protectFavorite),tostring(saved.protectMaxPlus),tostring(saved.onlyTwoSkills),table.concat(saved.priorities,">")))
@@ -1250,25 +1392,39 @@ dispatch=function(action,id,values,reviewRows)
     if action=="search" then return search(resumeSearch==true) end
     if action=="monsters" or action=="wanted" or action=="routeReserves" then
         return showWanted(action)
-    elseif (action=="enableWanted" or action=="disableWanted") and pageName=="wanted" then
+    elseif action=="viewReserveGoal" and pageName=="routeReserves" then
+        return showWanted("wanted",id)
+    elseif (action=="enableWanted" or action=="disableWanted") and (pageName=="wanted" or pageName=="routeReserves") then
         local saved,err=prefs:enableWanted(action=="enableWanted",settings.generation)
         if not saved then return problem(err) end
-        pending,searchCache.last=nil,nil
+        pending=nil
+        tracker.reset()
         if not saved.wantedEnabled then require("species_routes").forgetRoutes(db) end
         return showWanted()
-    elseif action=="toggleWantedLimits" and pageName=="wanted" and settings.wantedEnabled then
+    elseif action=="toggleWantedLimits" and (pageName=="wanted" or pageName=="routeReserves") and settings.wantedEnabled then
         local saved,err=prefs:setWantedIgnoreLimits(not settings.wantedIgnoreLimits,settings.generation)
         if not saved then return problem(err) end
-        pending,searchCache.last=nil,nil
+        pending=nil
+        tracker.reset()
         require("species_routes").forgetRoutes(db)
-        return showWanted()
+        return showWanted(pageName)
+    elseif action=="treeLock" and pageName=="wanted" and settings.wantedEnabled then
+        local snapshot,err=roster.snapshot()
+        if not snapshot then return problem(err) end
+        if not sameRoster(rawRoster,snapshot) then return showWanted("wanted",id) end
+        local saved,why=prefs:setTreeLock(id,not (settings.treeLocks or {})[id],settings.generation,db,snapshot.registered)
+        if not saved then return problem(why) end
+        pending=nil
+        tracker.reset()
+        return showWanted("wanted",id)
     elseif (action=="addWanted" or action=="removeWanted") and pageName=="wanted" and settings.wantedEnabled then
         local snapshot,err=roster.snapshot()
         if not snapshot then return problem(err) end
         if not wantedView.allowed(snapshot,db,id) then return showWanted() end
         local saved,err=prefs:setWanted(id,action=="addWanted" and "add" or "remove",settings.generation,db,snapshot.registered)
         if not saved then return problem(err) end
-        pending,searchCache.last=nil,nil
+        pending=nil
+        tracker.reset()
         return showWanted()
     elseif action=="settings" then
         if not refreshPrefs() then return end
@@ -1393,9 +1549,11 @@ bind(Key.F2,function() if not choosing and not recovery and not run and (not pag
 bind(Key.HOME,function() if pageName=="settings" then editPriorities("reset") else chooseGoal() end end)
 bind(Key.END,function() nav("filter") end)
 bind(Key.INS or Key.INSERT,function() nav("toggle") end)
-bind(Key.PAGE_UP or Key.PRIOR,function() nav("up") end)
-bind(Key.PAGE_DOWN or Key.NEXT,function() nav("down") end)
+bind(Key.PAGE_UP or Key.PRIOR,function() nav("up") end,nil,nil,nil,-1)
+bind(Key.PAGE_DOWN or Key.NEXT,function() nav("down") end,nil,nil,nil,1)
 RegisterLoadMapPreHook(function()
+    releaseClock("load-map")
+    tracker.hide()
     searchCache={}
     close(false,true)
     require("panel_skin").reset()
@@ -1427,7 +1585,10 @@ local function padFrame()
     if not event and not held then return end
     local player,detected
     if mode=="closed" then
-        player,detected=searchRoom(true)
+        local actor,roomScene,page,field=parentRoom(true)
+        if field then return shortcuts.field(field,nil,s,event,origin) end
+        if not roomScene then return padInput:reset() end
+        player,detected=searchRoom(true,actor,roomScene,page)
         if not detected then return padInput:reset() end
     end
     -- The Hub can close on the same B release, before this VM gets a tick.
@@ -1498,10 +1659,20 @@ local function checkHub()
     padSlot,padOwner=nil,nil
     return true
 end
-LoopInGameThreadWithDelay(16,function()
+local function updateFrame()
+    local active=batchClock.active()
+    if active and run and os.clock()-run.clockSince>=8 then
+        releaseClock("pair timeout")
+    elseif not batchClock.tick(pc,run and run.world) and active then
+        shownStatus=nil
+        log("batch clock=withdrawn (world or speed changed)")
+    end
+    if run and run.fastBatch then birthPace.tick(pc,run.world,os.clock()) end
     follow.poll()
     hub.tick()
     if requestedLanguage then applyLanguage() end
+    tracker.tick(enabled and tracker.enabled(scoutOverlay) and not (pc or scene or run or scan or readySearch or noticeUntil),
+        moleDlc,hubOwnsInput,log,scoutPosition,prefs,reserve,journal)
     if noticeUntil and os.time()>=noticeUntil then
         noticeUntil=nil
         if not (pc or scene or pending or scan or run or pageName) then view.close() end
@@ -1515,6 +1686,15 @@ LoopInGameThreadWithDelay(16,function()
         -- F4 can cover a review. Rebuild it only after the Hub releases input.
         pending.textReview=nil
         showPreview()
+        return false
+    end
+    -- This Hub choice affects only scouting suggestions. Reuse the exact
+    -- scan and checked rows, and never interrupt a confirmation or a batch.
+    if displayedMoleDlc~=moleDlc and pc and not run and not scan and
+        (pageName=="wanted" or pageName=="routeReserves" or (pageName=="preview" and pending)) and
+        not (view.confirming and view.confirming()) then
+        local ok,err=pcall(pageName=="preview" and showPreview or drawWanted,pageName)
+        if not ok then close(false,true);log("scouting guide: "..tostring(err)) end
         return false
     end
     if view.tick and (pageName or (view.hasModal and view.hasModal())) then
@@ -1534,19 +1714,37 @@ LoopInGameThreadWithDelay(16,function()
         if not ok then pcall(problem,feedback.report(err,"native")) end
     end
     frame=frame+1
-    -- In the parent/skill menus react every four ticks. Awaiting a newborn
-    -- still samples the roster at the lower rate used by the stable release.
-    if run and frame%(run.job.state=="waiting" and 12 or 4)==0 then
+    -- At most one action per callback. Count from the last action so a
+    -- change of phase cannot cause two consecutive submissions.
+    local due=false
+    if run and run.fastBatch then
+        run.paceTicks=(run.paceTicks or 0)+1
+        local period=run.job.state=="waiting" and (run.birthPeriod or 4) or 2
+        due=run.paceTicks>=period
+        if due then run.paceTicks=0 end
+    elseif run then
+        due=frame%(run.job.state=="waiting" and 12 or 4)==0
+    end
+    if due then
         local ok,err=pcall(execution)
-        if not ok then pcall(problem,feedback.report(err,"native")) end
+        if not ok then
+            releaseClock("execution error")
+            pcall(problem,feedback.report(err,"native"))
+        end
     end
     if pending and pending.actionable and frame%4==0 and not atParentSelection() then
         finishWithNotice(tr("已离开选亲页，回到普通配种后可按 F6 重新搜索", "You left parent selection. Return to standard synthesis and press F6 to search again."))
     end
-    if scene and not pending and not scan and not readySearch and frame%16==0 then
-        local ok,err=pcall(observe)
-        if not ok then log("screen read: " .. tostring(err)); scene=nil end
+    return false
+end
+LoopInGameThreadWithDelay(16,function()
+    local ok,result=pcall(updateFrame)
+    if not ok then
+        -- Also cover errors in the hub or overlay outside the driver.
+        releaseClock("frame error")
+        pcall(close,false,true)
+        log("frame error: "..tostring(result))
     end
     return false
 end)
-log("1.2.4 build 047 synthesis search loaded")
+log("2.0.4 build 066 synthesis search loaded")

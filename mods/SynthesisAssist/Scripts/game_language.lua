@@ -52,6 +52,11 @@ local function fieldPlayerReady(helpers,viewport)
     return valid(movement) and valid(pawn:GetComponentByClass(movement))
 end
 
+function M.inField(helpers,owner)
+    local ok,ready=pcall(fieldPlayerReady,helpers,owner)
+    return ok and ready==true
+end
+
 local function painted(widget,slate)
     if not valid(widget) or widget:HasAnyFlags(0x30) or not widget:IsVisible()
         or widget:GetRenderOpacity()<=0.01 then return false end

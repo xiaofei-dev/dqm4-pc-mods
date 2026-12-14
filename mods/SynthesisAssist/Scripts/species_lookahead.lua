@@ -151,7 +151,8 @@ function M.choose(c,goals,owned,best,schedule,bind,predict,breed,reallocate)
     local function compare(order)
         local candidate=schedule(order)
         local score=M.frontier(c,goals,owned,candidate,predict,breed)
-        if improves(score,rank) then best,rank=candidate,score end
+        local preference=c.preference and c.preference(candidate,best) or 0
+        if preference>0 or (preference==0 and improves(score,rank)) then best,rank=candidate,score end
     end
     local function try(ids,skip)
         local left=stop-c.visits

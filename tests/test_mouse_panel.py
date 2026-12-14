@@ -14,6 +14,70 @@ class MousePanelTests(unittest.TestCase):
         self.vm.globals().scripts = SYNTH_SCRIPTS.as_posix()
         self.vm.execute("package.path=scripts..'/?.lua;'..package.path; require('synth_locale').set('zh-Hans'); P=require('mouse_panel')")
 
+    def test_goal_lists_remember_selection_after_add_remove_and_visit_to_reserves(self):
+        self.vm.execute("""
+            local function goals(added)
+                local m={screen='wanted',key='enabled',queryable=true,rows={},defaultFacet='unselected',
+                    facets={{id='selected'},{id='unselected'},{id='collected'}},subtabs={},
+                    fields={{id='wantedEnabled',onToggle={}},{id='wantedIgnoreLimits',onToggle={}}}}
+                for i=1,22 do
+                    local selected=i==1 or i==added
+                    m.rows[i]={id=i,label='Monster '..i,grade=8,
+                        facets={selected=selected,unselected=not selected and i~=22,collected=i==22}}
+                end
+                return m
+            end
+            local noop=function() end
+            for _,layout in ipairs({{760,440},{920,560},{1050,680}}) do
+                local s=P.bind(nil,goals(),noop)
+                local width,height=table.unpack(layout)
+                P.fitRows(s,height,width)
+                local capacity=s.pageCapacity
+                assert(capacity>=2)
+                s.rank=8
+                P.filter(s,'Monster')
+                P.turnPage(s,1)
+                local chosen=P.page(s)[2]
+                P.select(s,chosen)
+                s=P.bind(s,goals(chosen.id),noop)
+                P.fitRows(s,height,width)
+                assert(s.page==2 and s.facet=='unselected' and s.selected==chosen.id+1)
+                P.facet(s,'collected')
+                assert(s.selected==22 and s.query=='' and s.rank=='all')
+                P.facet(s,'selected')
+                assert(s.selected==1 and #P.page(s)==2)
+                P.select(s,P.page(s)[2])
+                s=P.bind(s,goals(),noop)
+                assert(s.facet=='selected' and s.selected==1)
+                P.facet(s,'unselected')
+                local keep=s.selected
+                assert(s.rank==8 and s.query=='Monster' and keep==chosen.id+1)
+                s=P.bind(s,{screen='routeReserves'},noop)
+                s=P.bind(s,goals(),noop)
+                assert(s.rank==8 and s.query=='Monster' and s.selected==keep and s.pageCapacity==capacity)
+                local reserves={screen='routeReserves',rows={{id='x',label='held 1'},{id='y',label='held 2'}},
+                    reserveCards=true,queryable=true,fields=goals().fields,subtabs={}}
+                s=P.bind(s,reserves,noop)
+                P.filter(s,'held')
+                P.select(s,reserves.rows[2])
+                local target=goals()
+                target.focusGoal=1
+                s=P.bind(s,target,noop)
+                assert(s.facet=='selected' and s.selected==1 and s.query=='' and s.rank=='all')
+                s=P.bind(s,reserves,noop)
+                assert(s.query=='held' and s.selected=='y')
+                s=P.bind(s,goals(),noop)
+                P.facet(s,'unselected')
+                assert(s.selected==keep and s.rank==8 and s.query=='Monster')
+                P.filter(s,'nonexistent')
+                assert(#P.page(s)==0 and not s.selected)
+                P.facet(s,'selected')
+                assert(s.selected==1 and s.query=='')
+                s=P.bind(s,{screen='wanted',key='disabled'},noop)
+                assert(not s.goalMarks and not s.goalReturn)
+            end
+        """)
+
     def test_reserve_card_resize_and_filter_keep_the_individual(self):
         self.vm.execute("""
             local m={screen="routeReserves",queryable=true,reserveCards=true,rows={},pageSize=8,
@@ -450,7 +514,9 @@ class MousePanelTests(unittest.TestCase):
             function props:SetBrush(value) self.Background=value end
             function props:GetScrollOffset() return self.scrollOffset or 0 end
             function props:SetScrollOffset(value) self.scrollOffset=value end
-            function props:ScrollWidgetIntoView(widget) self.lastFocus=widget end
+            function props:ScrollWidgetIntoView(widget,animate,destination)
+                self.lastFocus,self.destination=widget,destination
+            end
             function props:SetToolTip(value) self.tooltip=value end
             function props:SetStyle(value) self.WidgetStyle=value end
             function props:SetColorAndOpacity(value) self.fg=value.SpecifiedColor end
@@ -905,10 +971,45 @@ class MousePanelTests(unittest.TestCase):
                     props.GetCachedGeometry,props.GetLocalSize=nil,nil
                     vw,vh,dpi=oldW,oldH,oldDpi
                 end
+                do
+                    -- A real filter switch went from 319 talents to 237. Check
+                    -- the first frame too, before the delayed measurement tick.
+                    local page={screen='goals',key='stable-talents',rows={},queryable=true,skillCostFilter=true,
+                        facets={{id='all',label='全部'},{id='owned',label='已持有'},{id='none',label='空列表'}}}
+                    for i=1,319 do
+                        page.rows[i]={id='skill'..i,label='技能 '..i,cap=i%2==0 and 200 or 100,
+                            facets={owned=i<=237}}
+                    end
+                    local measured=0
+                    function props:GetCachedGeometry() return {Y=474} end
+                    function props:GetLocalSize(geo) measured=measured+1; return geo end
+                    assert(V.panel(pc,page,function() error('filter dispatched a command') end))
+                    for i=1,8 do V.tick() end
+                    local function stable(n,pages)
+                        local ui=assert(V.padOwner())
+                        local _,total,count=P.page(ui.state)
+                        assert(count==n and total==pages and ui.hasPager)
+                        assert(ui.state.pageCapacity==11,'talent filter briefly changed row count')
+                        for i=1,6 do V.tick() end
+                        assert(V.padOwner()==ui and measured==1,'filter triggered a late list rebuild')
+                    end
+                    stable(319,29)
+                    local style=pick('Button','已持有').WidgetStyle
+                    for _,side in ipairs({'Left','Right','Top','Bottom'}) do
+                        assert(style.NormalPadding[side]==style.PressedPadding[side],'pressed caption moved')
+                    end
+                    tap('已持有'); stable(237,22)
+                    tap('200 SP 起'); stable(118,11)
+                    tap('空列表'); stable(0,1)
+                    tap('全部'); stable(159,15)
+                    pick('EditableTextBox',''):SetText('技能 318'); tap('搜索'); stable(1,1)
+                    tap('清空'); stable(319,29)
+                    props.GetCachedGeometry,props.GetLocalSize=nil,nil
+                end
                 local function showScan(stage,n)
                     local ok,err=V.background(pc,"",{
                         heading=stage,clock="00:12",count=n.." / 73",fraction=n/73,
-                        summary="12246 / 12246",cancel="F8 / L3+R3"})
+                        summary="12246 / 12246",cancel="F8 / L3"})
                     assert(ok,err)
                 end
                 showScan("匹配亲本",11)
@@ -928,14 +1029,14 @@ class MousePanelTests(unittest.TestCase):
                 assert(current==strip and pick('TextBlock').text:find('36 / 73',1,true))
                 assert(pick('TextBlock').text:find('核对技能继承',1,true))
                 assert(V.background(pc,"",{heading="规划怪物路线",clock="00:36",
-                    count="第 2 轮 · 累计检查 1580000 次",indeterminate=true,cancel="F8 / L3+R3"}))
+                    count="第 2 轮 · 累计检查 1580000 次",indeterminate=true,cancel="F8 / L3"}))
                 assert(current==strip and pick('TextBlock').text:find('1580000',1,true))
                 assert(not pick('TextBlock').text:find('36 / 73',1,true))
                 showScan("核对技能点",1)
                 assert(current==strip and pick('TextBlock').text:find('1 / 73',1,true))
-                assert(V.background(pc,"F6 / L3+R3"))
+                assert(V.background(pc,"F6 / L3"))
                 V.tick()
-                assert(current==strip and pick('TextBlock','F6 / L3+R3') and #events==7)
+                assert(current==strip and pick('TextBlock','F6 / L3') and #events==7)
                 assertBackgroundRestored()
                 V.close()
                 -- The real renderer retains a previous ResourceObject even
@@ -1085,7 +1186,10 @@ class MousePanelTests(unittest.TestCase):
                         parents='双亲'..i,child='子代'..i,reason='变动原因'..i,inherited='继承方案'..i}
                 end
                 batch.reviewRows=checked
-                batch.skillChanges.decreases={changed,{id='low',name='低消耗',count=1,cap=99}}
+                local guard={id='guard64',name='MP吸收防护',cap=150,count=1,added=0,removed=1,
+                    stockBefore=21,stockAfter=20,contributions={changed.contributions[5]}}
+                model.hintData={db={skills={guard64={catalogId='MP吸収ガード'}},maxPoints={guard64=150}}}
+                batch.skillChanges.decreases={changed,guard,{id='low',name='低消耗',count=1,cap=99}}
                 batch.skillChanges.increases={{id='edge',name='中消耗',count=1,cap=100},
                     {id='high',name='高消耗',count=1,cap=200},
                     {id='almost',name='未满两百',count=1,cap=199},
@@ -1099,8 +1203,25 @@ class MousePanelTests(unittest.TestCase):
                 assert(not pick('Button','智力提升3') and not pick('Button','消耗未知'))
                 click('150 SP 起')
                 assert(not pick('Button','中消耗'))
+                click('MP吸收防护')
+                local detail=assert(scrollParent(assert(pick('TextBlock','减少的配对'))))
+                assert(pick('TextBlock','持有 21 → 20 份') and pick('Button','排除此对'))
+                assert(not scrollParent(assert(pick('Button','技能预览'))))
+                local report=require('talent_report').get(model.hintData.db,guard.id)
+                assert(#report.sections==8)
+                for _,node in ipairs(report.sections) do
+                    assert(find(detail,'TextBlock',node.label) and find(detail,'TextBlock',node.text))
+                end
+                assert(find(detail,'TextBlock','60 SP   MP吸收防护大') and find(detail,'TextBlock','MP吸收 抗性 +25'))
+                assert(find(detail,'TextBlock','150 SP   MP自动恢复') and find(detail,'TextBlock','行动后少量回复 MP'))
+                click('技能预览')
+                assert(detail.destination==1 and find(detail.lastFocus,'TextBlock','技能预览'))
+                assert(V.confirming() and not pick('Button','确定并开始合成') and #events==before+1)
+                assert(V.backFromConfirmation() and pick('Button','MP吸收防护') and not pick('Button','中消耗'))
                 scrollParent(assert(pick('Button','智力提升3'))):SetScrollOffset(120)
                 click('智力提升3')
+                assert(pick('TextBlock','暂无该技能的学习明细。'))
+                click('技能预览')
                 assert(pick('TextBlock','增加 4 份') and pick('TextBlock','减少 5 份') and pick('TextBlock','净减 1 份'))
                 assert(pick('TextBlock','持有 7 → 6 份') and pick('TextBlock','满树 150 SP'))
                 for i=1,9 do
@@ -1112,9 +1233,10 @@ class MousePanelTests(unittest.TestCase):
                 assert(scrollParent(assert(pick('Button','智力提升3'))):GetScrollOffset()==120)
                 click('全部'); assert(pick('Button','低消耗') and pick('Button','消耗未知'))
                 assert(scrollParent(assert(pick('Button','智力提升3'))):GetScrollOffset()==0)
-                click('智力提升3'); click('排除此对')
+                click('智力提升3'); click('技能预览'); click('排除此对')
                 assert(events[#events][1]=='excludeReviewPair' and events[#events][2]=='a5' and events[#events][4]==checked)
                 assert(not V.confirming() and not pick('Button','确定并开始合成') and #events==before+2)
+                model.hintData=nil
                 model.actions[2]=nil
             end
             unflushed.favorite=true
@@ -1342,7 +1464,7 @@ class MousePanelTests(unittest.TestCase):
             assert(V.adjustGoalCopies(1) and pick('EditableTextBox','4'))
             assert(V.acceptTarget() and events[#events][1]=='target' and events[#events][2]=='w3' and events[#events][3].copies==4)
             click('按此目标预览'); assert(events[#events][1]=='target' and not V.confirming())
-            click('查看清理牧场')
+            click('查看清理方案')
             assert(V.selectedId()=='@cleanup' and events[#events][1]=='select' and not pick('EditableTextBox','4'))
             assert(pick('Button','预览清理方案') and V.acceptTarget() and events[#events][1]=='cleanup')
             assert(applied.target=='w4' and applied.copies==3)
@@ -1375,6 +1497,33 @@ class MousePanelTests(unittest.TestCase):
                     click('200 SP 起'); assert(pageRow('冰霜 200') and not pick('Button','火焰 150'))
                     V.close()
                 end
+                -- Short windows must keep the action and quantity in the
+                -- same scrollable card, with or without a matching talent.
+                local window,detailWidth=P.window
+                P.window=function(state,preferred,...) return window(state,{width=760,height=440},...) end
+                for _,model in ipairs({goals,quotas}) do
+                    assert(V.panel(pc,model,goalEvent))
+                    pick('EditableTextBox',''):SetText('火焰 099'); click('搜索')
+                    local ui=assert(V.padOwner())
+                    assert(ui.height==440 and ui.detailBox and ui.detailScroll and V.selectedId()=='a')
+                    detailWidth=detailWidth or ui.detailBase
+                    assert(ui.detailBase==detailWidth)
+                    local function inDetails(key)
+                        local button=assert(ui.nav.keys[key][1])
+                        assert(button.padScroll==ui.detailScroll)
+                        local node=button.w
+                        while node and node~=ui.detailScroll do node=node.parent end
+                        assert(node,key..' escaped the talent scroll box')
+                    end
+                    inDetails('details')
+                    if model==goals then inDetails('field:copies'); assert(V.adjustGoalCopies(1)) end
+                    pick('EditableTextBox','火焰 099'):SetText('无匹配'); click('搜索')
+                    ui=assert(V.padOwner())
+                    assert(not V.selectedId() and ui.detailBox and ui.detailScroll and ui.detailBase==detailWidth)
+                    assert(not ui.nav.keys['field:copies'] and #(ui.nav.keys.details or {})==0)
+                    V.close()
+                end
+                P.window=window
             end
 
             do
@@ -1396,16 +1545,59 @@ class MousePanelTests(unittest.TestCase):
                 end
                 assert(V.panel(pc,model(),dispatch))
                 assert(pageRow('晨星 X') and pageRow('晨星 01') and not pick('Button','已完成的目标'))
-                click('未选取'); pick('EditableTextBox',''):SetText('晨星'); click('搜索'); click('S')
+                local function verifyGoalPane(name)
+                    assert(pick('Button','筛选名称') and pick('Button','重置筛选'))
+                    assert(pick('Button','上一页') and pick('Button','下一页'))
+                    local node=assert(pick('TextBlock',name))
+                    -- Find the fixed-width detail container in the same deck.
+                    while node and (node.kind~='SizeBox' or (node.width or 0)<300) do node=node.parent end
+                    return assert(node and node.width)
+                end
+                local initial=verifyGoalPane('下一步')
+                assert(pick('Button','扫描牧场') and pick('TextBlock','待扫描'))
+                click('未选取'); pick('EditableTextBox',''):SetText('晨星'); click('筛选名称'); click('S')
                 assert(not pick('Button','晨星 01') and pageRow('晨星 02') and not pick('Button','晨星 X') and not pick('Button','AAA'))
                 click('下一页'); assert(not pick('Button','晨星 02'))
-                click('清空'); assert(pageRow('AAA') and not pick('Button','晨星 X') and not pick('Button','已完成的目标'))
+                local last=V.selectedId()
+                assert(verifyGoalPane('下一步')==initial)
+                click('已选取'); assert(pick('EditableTextBox','') and pageRow('晨星 X'))
+                click('未选取'); assert(pick('EditableTextBox','晨星') and V.selectedId()==last)
+                click('重置筛选'); assert(pageRow('AAA') and not pick('Button','晨星 X') and not pick('Button','已完成的目标'))
                 click('已获得'); assert(pageRow('已完成的目标') and not pick('Button','晨星 01'))
                 click('已完成的目标')
                 assert(not pick('Button','移除目标') and not pick('Button','加入目标') and pick('TextBlock','已登记图鉴。'))
-                click('清空'); assert(pageRow('已完成的目标') and not pick('Button','晨星 X'))
+                assert(verifyGoalPane('已登记图鉴。')==initial)
+                click('重置筛选'); assert(pageRow('已完成的目标') and not pick('Button','晨星 X'))
                 click('已选取'); click('X'); assert(pageRow('晨星 X') and not pick('Button','晨星 01'))
                 click('S'); assert(pageRow('晨星 01') and not pick('Button','晨星 X'))
+                V.close()
+                local toggled={}
+                local function modify(id,row)
+                    if id=='select' then return end
+                    assert(row~='completed' and (id=='addWanted' or id=='removeWanted'))
+                    toggled[#toggled+1]={id,row}
+                    if id=='addWanted' then table.insert(settings.wantedSpecies,row)
+                    else
+                        for i,v in ipairs(settings.wantedSpecies) do
+                            if v==row then table.remove(settings.wantedSpecies,i); break end
+                        end
+                    end
+                    assert(V.panel(pc,model(),modify))
+                end
+                V.startPad()
+                assert(V.panel(pc,model(),modify))
+                assert(V.padOwner().nav.focus.listItem)
+                assert(V.handlePad('toggle') and #toggled==1 and toggled[1][1]=='removeWanted' and toggled[1][2]=='x')
+                assert(V.handlePad('toggle') and #toggled==2 and toggled[2][2]=='s1')
+                assert(not V.selectedId() and V.padOwner().nav.focus.padRow.key=='facets')
+                assert(V.handlePad('toggle') and #toggled==2)
+                assert(V.handlePad('right') and V.handlePad('accept') and V.selectedId()=='x')
+                assert(V.handlePad('toggle') and #toggled==3 and toggled[3][1]=='addWanted')
+                V.resetPad()
+                click('加入目标'); click('加入目标'); click('加入目标')
+                assert(#toggled==6 and pick('Button','目标已满'))
+                click('目标已满'); assert(#toggled==6)
+                click('已获得'); assert(V.handlePad('toggle') and V.handlePad('toggle') and #toggled==6)
                 V.close()
             end
 
@@ -1514,7 +1706,7 @@ class MousePanelTests(unittest.TestCase):
                     for _,code in ipairs(locale.option('').values) do
                         locale.set(code)
                         local tr=locale.t
-                        local heading=tr('上次搜索的路线','Route at last search')
+                        local heading=tr('当前进度','Current progress')
                         local text=tr('还缺 %d 只可用怪物','Eligible monsters missing: %d'):format(2)
                         local warning=require('rare_route_status').limitMessage(db,route.goals.target)
                         assert(V.panel(pc,view.model(raw,db,settings,route),cb))
@@ -1524,11 +1716,11 @@ class MousePanelTests(unittest.TestCase):
                         checkSize()
                         click(tr('未选取','Unselected')); click('Beta'); assert(not pick('TextBlock',text) and not pick('TextBlock',heading),code)
                         assert(not pick('TextBlock',warning) and V.selectedId()=='other',code)
-                        assert(pick('TextBlock',tr('加入目标后重新搜索，可查看还缺哪些材料。','Add this goal and search again to see missing ingredients.')),code)
+                        assert(pick('TextBlock',tr('先加入目标，再按 F6 扫描牧场。','Add the goal, then press F6 to scan your paddock.')),code)
                         checkSize()
                         assert(V.panel(pc,view.model(raw,db,settings,nil),cb))
                         click(tr('已选取','Selected')); click('Alpha'); assert(not pick('TextBlock',heading),code)
-                        assert(pick('TextBlock',tr('重新搜索，按当前牧场核对材料。','Search again to check your current roster.')),code)
+                        assert(pick('TextBlock',tr('按 F6 扫描牧场，查看缺料和捕获建议。','Press F6 to scan your paddock for missing ingredients and scouting tips.')),code)
                     end
                     locale.set(original)
                 end
@@ -1642,7 +1834,7 @@ class MousePanelTests(unittest.TestCase):
                     end
                     assert(V.panel(pc,monsterModel(),dispatchMonster))
                     local function checkGroup()
-                        assert(pick('Button',tr('开放稀有图鉴','Unlock Rare Entries')),code)
+                        assert(pick('Button',tr('图鉴目标','Rare goals')),code)
                         assert(not pick('Button',tr('永久保留','Keep species')),code)
                         assert(not pick('Button','Gem') and not pick('Button','Known A'),code)
                     end
@@ -1650,7 +1842,7 @@ class MousePanelTests(unittest.TestCase):
                     click(tr('进化线预留','Route reserves'))
                     assert(not pick('TextBlock','Unseen X') and not prefs.wantedEnabled,code)
                     assert(V.navigate('page'),code)
-                    click(tr('开放稀有图鉴','Unlock Rare Entries'))
+                    click(tr('图鉴目标','Rare goals'))
                     checkGroup()
                     assert(not pick('TextBlock','Unseen X'),code)
                     assert(not pick('TextBlock',tr('显示未获得的怪物？','Reveal uncollected monsters?')),code)
@@ -1673,12 +1865,21 @@ class MousePanelTests(unittest.TestCase):
                     local close=tr('关闭','Close')
                     local closer=pick('Button',close)
                     assert(closer.parent.width>=32,code..' close hit target')
-                    assert(pick('Button',model.lastBatch.label))
                     local locale=require('synth_locale')
+                    local function checkHistory(key)
+                        local name=tr('上次批次','Last batch')
+                        local history=pick('Button',name)
+                        if history then
+                            assert(find(history,'TextBlock',key),code..' missing history key')
+                        else
+                            assert(pick('Button',key..'  '..name),code..' missing history label')
+                        end
+                    end
+                    checkHistory('F5')
                     assert(V.coverForHub(true))
                     locale.setKeys('F1','Num 2')
                     assert(V.coverForHub(false))
-                    assert(pick('Button','Num 2  '..tr('上次批次','Last batch')),code)
+                    checkHistory('Num 2')
                     assert(V.coverForHub(true))
                     locale.setKeys('F6','F5')
                     assert(V.coverForHub(false))
@@ -2034,6 +2235,7 @@ class MousePanelTests(unittest.TestCase):
                 assert(V.panel(pc,m,record))
                 assert(pick('BackgroundBlur').blur==7 and pick('TextBlock','12 SP'))
                 local function hasArt(node,pattern)
+                    if node.visibility==1 then return false end -- exclude the collapsed texture cache
                     local t=node.image or (node.Background and node.Background.ResourceObject)
                     if t and t.kind:find(pattern,1,true) then return true end
                     for _,child in ipairs(node.children) do if hasArt(child,pattern) then return true end end
@@ -2050,6 +2252,25 @@ class MousePanelTests(unittest.TestCase):
                 click('✓'); assert(#hits==2 and hits[2][1]=='toggle' and hits[2][2]==1)
                 click('全部'); click('–'); assert(#hits==3 and hits[3][1]=='toggle' and hits[3][2]==2)
                 V.close()
+                do
+                    local view=require("wanted_view")
+                    local db={species={T={name="目标甲",rank="X",catalogId="ケイローン"},
+                        A={name="甲一",rank="G"},B={name="甲二",rank="G"},C={name="乙一",rank="G"}},
+                        wantedGraph={rules={T={{"A","B"}},A={{"B","C"}}},carriers={},rank={T=9,A=1,B=1,C=1}}}
+                    local settings={wantedEnabled=true,wantedSpecies={"T"}}
+                    local raw={registered={},monsters={}}
+                    local route={goals={T={manual=true,missing=2,needs={B=2},held={},branches={
+                        {a="B",b="C",out="A"},{a="A",b="B",out="T",leftStep=1}}}},held={},rows={}}
+                    local m=require("workshop_ui").workspace(view.model(raw,db,settings,route))
+                    local changes={}
+                    assert(V.panel(pc,m,function(a,id) changes[#changes+1]={a,id} end))
+                    click("方案树")
+                    assert(pick("Button","锁定整棵树") and V.selectedId()=="branch-1")
+                    assert(V.guideKey(nil,true) and V.selectedId()=="T" and #changes==0)
+                    click("方案树"); click("锁定整棵树")
+                    assert(#changes==1 and changes[1][1]=="treeLock" and changes[1][2]=="T")
+                    V.close()
+                end
                 -- Real toolbar actions use a different namespace than display
                 -- facets. Inspecting a parent or changing theme spends nothing.
                 local oldWindow=P.window
@@ -2061,15 +2282,46 @@ class MousePanelTests(unittest.TestCase):
                 m.rows[1].parentNames={"A","B"}
                 m.rows[1].sections={{kind="inherited",label="继承技能",talents={
                     {name="铁壁",skill="てっぺき",text="铁壁 82 SP",points=82}}},
+                    {kind="omitted",label="未继承技能",talents={{name="妖术师",skill="妖术师",text="妖术师"}}},
                     {kind="parent",label="亲本一",text="编号 0042"}}
                 hits={}
                 assert(V.panel(pc,workshop.workspace(m),record))
                 assert(hasArt(current.WidgetTree.RootWidget,'glyph_pair.png'))
                 assert(hasArt(current.WidgetTree.RootWidget,'glyph_skill_shield.png'))
+                click("铁壁")
+                assert(pick("TextBlock","100 SP   替身") and #hits==0)
+                assert(V.guideKey(nil,true) and V.selectedId()==1)
+                click("妖术师")
+                assert(pick("TextBlock","120 SP   扎奥里库") and #hits==0)
+                assert(V.guideKey(nil,true) and V.selectedId()==1)
                 click("亲本与加点明细")
                 assert(pick("TextBlock","编号 0042") and #hits==0)
                 click("子代详情"); click("路线材料")
                 assert(not pick("Button","child2") and #hits==0)
+                do
+                    local notice={screen="eligibility",title="抓怪指引",scouting=true,brief="喀戎 · 杀戮机器 × 1",
+                        sections={{label="喀戎",text="真回忆的鼹鼠迷宫（DLC）· 选 B 级 · 物质系"}}}
+                    m.routeNotice=notice
+                    m.facets[3]={id="newEntry",label="新图鉴"}
+                    assert(V.panel(pc,workshop.workspace(m),record))
+                    click("全部")
+                    local width=assert(V.padOwner().detailBox.width)
+                    click("新图鉴")
+                    assert(not V.selectedId() and V.padOwner().detailBox.width==width and V.padOwner().hasPager)
+                    assert(pick("TextBlock","本分类没有配对。切回「全部」可查看本批配对，已勾选的项目保持不变。"))
+                    click("抓怪指引")
+                    assert(pick("TextBlock",notice.sections[1].text))
+                    assert(V.guideKey(8,true) and V.padOwner().state.facet=="newEntry")
+                    assert(not V.selectedId() and V.padOwner().detailBox.width==width)
+                    click("全部"); click("child2")
+                    assert(V.selectedId()==2,"selection before guide "..tostring(V.selectedId()))
+                    click("抓怪指引")
+                    assert(V.guideKey(8,true),"guide not opened")
+                    assert(V.selectedId()==2,"selection after guide "..tostring(V.selectedId()))
+                    assert(#hits==1 and hits[1][1]=="select" and hits[1][2]==2)
+                    hits={}
+                    click("路线材料")
+                end
                 click("⋯"); click("只选有进化的配对")
                 assert(#hits==1 and hits[1][1]=="filter_upgrades")
                 click("核对所选配对"); assert(V.confirming() and #hits==1)
@@ -2088,15 +2340,22 @@ class MousePanelTests(unittest.TestCase):
                         sections={{label="路线",role="warn",text=string.rep("怪物の素材🧩",60).." · 目标"..i}},
                         actions={{id="removeWanted",label="移除目标"}}}
                 end
+                wanted.rows[1].sections[1].nextStep=true
+                wanted.rows[1].routePicture={name="target1",kind="機械",
+                    first={name="Parent A",kind="機械"},second={name="Parent B",kind="機械"}}
                 hits={}
                 local previousVW,previousVH,previousDPI=vw,vh,dpi
                 vw,vh,dpi=1920,1080,1
                 assert(V.panel(pc,wanted,record))
-                assert(not pick("EditableTextBox") and hasArt(current.WidgetTree.RootWidget,"glyph_search.png"))
+                assert(pick("EditableTextBox") and hasArt(current.WidgetTree.RootWidget,"glyph_search.png"))
                 do
-                    -- The selected-goal cards use four slots regardless of the
-                    -- capacity of a plain list. Idle viewport polls must leave
-                    -- the current controls (and their pointer state) intact.
+                    -- An actionable step is visible above the tree and wraps
+                    -- independently of the shortened note in the card.
+                    local body=V.padOwner().detailScroll.children[1]
+                    assert(find(body.children[2],"TextBlock",wanted.rows[1].sections[1].text).wrap)
+                    assert(find(body.children[3],"TextBlock","Parent A"))
+                    -- Idle viewport polls must leave the current controls
+                    -- and their pointer state intact.
                     local card=assert(pick("Button","target2"))
                     assert(pick("TextBlock","需练到 40 级").clip==1)
                     local function verifyNote(node)
@@ -2124,7 +2383,7 @@ class MousePanelTests(unittest.TestCase):
                 click("target2"); click("移除目标")
                 assert(#hits==2 and hits[2][1]=="removeWanted" and hits[2][2]==2)
                 click("已关闭"); assert(hits[3][1]=="toggleWantedLimits")
-                click("搜索"); assert(pick("EditableTextBox") and #hits==3)
+                click("筛选名称"); assert(pick("EditableTextBox") and #hits==3)
                 V.close()
                 vw,vh,dpi=previousVW,previousVH,previousDPI
                 P.window=oldWindow

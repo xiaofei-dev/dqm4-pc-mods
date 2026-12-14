@@ -47,6 +47,12 @@ function M.bind(ui,previous)
         n.focus=nearest(n.keys[prior.padRow.key],prior.padCol)
     end
     n.focus=n.focus or nearest(n.keys.confirm) or nearest(n.keys.totals)
+    if not n.focus and ui.goalDeck then
+        -- With no matches, keep focus on the active filter. The first setting
+        -- can clear all goals and must never be the fallback for an empty list.
+        local filters=n.keys.facets or n.keys.subtabs
+        n.focus=nearest(n.keys["row:"..tostring(s.selected)]) or nearest(filters,filters and filters.active)
+    end
     if not n.focus then
         for _,r in ipairs(n.rows) do
             local b=nearest(r)

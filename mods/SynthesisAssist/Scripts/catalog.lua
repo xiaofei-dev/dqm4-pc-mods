@@ -106,6 +106,22 @@ local formTalents={
     ["サージタウス２"]={"サージタウス","ケイローン"},
     ["邪黒鳥テペル２"]={"邪黒鳥テペル","真邪黒鳥テペル"},
 }
+-- Detail views also receive raw FNames from past batches. An unresolved
+-- form may have the same display label as its base talent.
+function M.skillKey(db,id)
+    if type(id)~="string" or id=="" then return nil end
+    local entry=db and db.skills and db.skills[id]
+    local key=entry and entry.catalogId
+    if not key then
+        if formTalents[id] then return nil end
+        key=labelKey(id)
+        if not names.skills[key] then
+            key=namedId("skills",entry and entry.name or id)
+        end
+    end
+    if key then return key,dictionaries[locale.current()].skills[key] end
+end
+
 local function resolveFormTalents(c,language)
     local claimed,remaining={},{}
     local dictionary=dictionaries[language].skills
@@ -246,7 +262,9 @@ local function localized(entries,asset,group,language)
     return native+fallback,fallback,unmatched
 end
 
-function M.load()
+-- Field requests only need the species table. Never load the mating skill
+-- tables or open a preview just to resolve Monsterpedia keys and portraits.
+function M.speciesOnly()
     local language=locale.current()
     local c = {species={}, skills={}, maxPoints={}, ranks={}, counts={}}
     c.counts.kinds = rows("MonsterKind","Kind",function(_, r)
@@ -255,10 +273,16 @@ function M.load()
         c.species[id] = {name=displayLabel(r),rank=rank,innate=str(r.skill)}
         c.ranks[rank] = true
     end)
+    c.counts.kindNames,c.counts.fallbackKinds,c.unmatchedKinds=localized(c.species,"DT_MonsterKindName","species",language)
+    return c
+end
+
+function M.load()
+    local language=locale.current()
+    local c=M.speciesOnly()
     c.counts.skills = rows("MonsterKind","Skill",function(_, r)
         c.skills[str(r.id)] = {name=displayLabel(r)}
     end)
-    c.counts.kindNames,c.counts.fallbackKinds,c.unmatchedKinds=localized(c.species,"DT_MonsterKindName","species",language)
     c.counts.skillNames,c.counts.fallbackSkills,c.unmatchedSkills=localized(c.skills,"DT_MonsterSkillName","skills",language)
     if #c.unmatchedSkills>0 then resolveFormTalents(c,language) end
     -- The breeding UI tests mastery against the last unlock in its runtime

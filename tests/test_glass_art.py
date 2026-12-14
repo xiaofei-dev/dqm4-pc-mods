@@ -10,10 +10,15 @@ from mod_paths import SYNTH_SCRIPTS, TESTS
 
 
 def rgba(blob):
-    # glass_brushes emits one RGBA IDAT with unfiltered scanlines.
+    # Both our glyphs and the glass brushes use unfiltered RGBA scanlines.
     w, h = struct.unpack_from(">II", blob, 16)
-    length = struct.unpack_from(">I", blob, 33)[0]
-    data = zlib.decompress(blob[41:41+length])
+    chunks, offset = [], 8
+    while offset < len(blob):
+        length, name = struct.unpack_from(">I4s", blob, offset)
+        if name == b"IDAT":
+            chunks.append(blob[offset+8:offset+8+length])
+        offset += length+12
+    data = zlib.decompress(b"".join(chunks))
     if blob[24:29] != bytes([8, 6, 0, 0, 0]) or len(data) != h*(4*w+1) or any(data[::4*w+1]):
         raise ValueError("Expected unfiltered RGBA PNG")
     return w, h, data
@@ -56,6 +61,18 @@ class GlassArtwork(unittest.TestCase):
         self.vm.execute("""
             package.path=scripts..'/?.lua;'..package.path
             skin=require('panel_skin')
+            U={COLLAPSED=1,tree={},valid=function(w) return w and not w.invalid end,construct=function(kind)
+                if kind=='Image' then return {
+                    SetBrushFromTexture=function(self,t) self.texture=t end} end
+                assert(kind=='VerticalBox')
+                return {SetVisibility=function(self,v) self.visibility=v end,
+                    AddChildToVerticalBox=function(self,image)
+                        if noSlot then return {invalid=true} end
+                        self[#self+1]=image
+                        return {}
+                    end}
+            end}
+            layer=assert(skin.beginWindow(U))
             function brush() return setmetatable({OutlineSettings={}}, {
                 __newindex=function(t,k,v)
                     assert(k~="ImageSize","unreflected image size")
@@ -87,6 +104,65 @@ class GlassArtwork(unittest.TestCase):
                 assert(edge.Width>0 and edge.Width<2)
                 assert((edge.Color.SpecifiedColor.A==0)==(b.TintColor.SpecifiedColor.A==0))
             end
+        """)
+
+    def test_all_glyphs_have_transparency_and_visible_detail_and_survive_page_changes(self):
+        names = []
+        for path in sorted(SYNTH_SCRIPTS.glob("glyph_*.png")):
+            with self.subTest(file=path.name):
+                names.append(path.stem[6:])
+                w, h, data = rgba(path.read_bytes())
+                self.assertEqual((w, h), (64, 64))
+                pixels = [data[i:i+4] for row in range(h)
+                          for i in range(row*257+1, row*257+257, 4)]
+                self.assertTrue(all(pixels[i][3] == 0 for i in (0, 63, -64, -1)))
+                self.assertGreater(sum(min(p[:3]) > 224 and p[3] > 240 for p in pixels), 100)
+                if path.stem.startswith("glyph_skill_"):
+                    self.assertGreater(sum(p[3] > 230 for p in pixels), 3000)
+        self.assertEqual({name[6:] for name in names if name.startswith('skill_')},
+                         {'shield', 'sword', 'guard', 'heart', 'hp', 'wing', 'gem', 'star'})
+        self.vm.globals().names = self.vm.table_from(names)
+        self.vm.execute("""
+            package.loaded['mh.ui']=U
+            local icon=require('offspring_card').iconName
+            assert(icon('守備力アップ３')=='skill_shield' and icon('守備力アップ４')=='skill_shield')
+            assert(icon('てっぺき')=='skill_shield')
+            local shield=skin.glyph({},'skill_shield')
+            assert(layer.visibility==U.COLLAPSED and layer[1].texture==shield)
+            for i=1,10 do
+                U.tree={}
+                assert(skin.beginWindow(U,layer)==layer)
+                assert(skin.button({},button,'rowSelected'))
+                check(button.WidgetStyle.Normal,'glass_selected')
+                for _,name in ipairs(names) do
+                    assert(skin.glyph({},name).name=='glyph_'..name)
+                end
+                assert(skin.glyph({},'skill_shield')==shield)
+            end
+            assert(imports==#names+1 and #layer==imports)
+            U.tree={} -- a fresh progress strip must not use the old panel
+            assert(skin.glyph({},'skill_shield')~=shield and #layer==#names+1)
+            skin.reset(layer)
+            -- The engine can now give the same valid pointer to a row backdrop.
+            shield.name='glass_selected'
+            shield.IsValid=function() error('retired wrapper was queried') end
+            local replacement=skin.beginWindow(U)
+            skin.reset(layer) -- closing a previous window cannot detach the new one
+            local current=assert(skin.glyph({},'skill_shield'))
+            assert(#replacement==1 and replacement[1].texture==current)
+            assert(current.name=='glyph_skill_shield' and current~=shield)
+        """)
+
+    def test_unattached_textures_are_never_reused(self):
+        self.vm.execute("""
+            noSlot=true
+            local t=skin.glyph({},'skill_shield')
+            t.name='glass_selected'
+            assert(skin.glyph({},'skill_shield').name=='glyph_skill_shield')
+            assert(imports==2 and #layer==0)
+            assert(not skin.beginWindow({construct=function() error('no holder') end}))
+            assert(skin.glyph({},'skill_shield')~=skin.glyph({},'skill_shield'))
+            assert(imports==4)
         """)
 
     def test_all_roles_reuse_textures_and_recover_after_gc(self):

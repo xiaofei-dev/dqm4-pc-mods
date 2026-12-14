@@ -201,6 +201,42 @@ class RepeatScanTests(unittest.TestCase):
             assert(#run(true).preparedScope.rows==2)
         """)
 
+    def test_two_talent_reasons_survive_replay_and_use_current_roster(self):
+        self.vm.execute("""
+            local ui=require('workshop_ui')
+            local locale=require('synth_locale')
+            policy.thresholds={}
+            db.species.p.name='First'
+            for i,m in ipairs(raw.monsters) do
+                m.skills={}
+                for j=1,2 do
+                    local id='skill'..i..j
+                    db.skills[id]={name='Tree'..i..j}
+                    db.maxPoints[id]=100
+                    policy.thresholds[id]=1
+                    m.skills[j]={id=id,points=0}
+                end
+            end
+            idx=assert(require('upgrade_plan').new(db))
+            for _,hit in ipairs({false,true}) do
+                local s,rows=run(hit)
+                local stats=s.filterCounts.pairStats
+                assert(#rows==0 and stats.unmatched.total==4 and stats.unmatched.loss==4)
+                assert(stats.twoSkill.a=='loss' and not stats.twoSkill.e)
+                for _,code in ipairs(locale.option().values) do
+                    locale.set(code)
+                    local m=ui.preview({search=s,rows=rows,scope=s.preparedScope})
+                    local detail=m.emptyReport[3]
+                    assert(detail.kind=='twoSkill' and detail.text:find('#a',1,true),code)
+                    assert(detail.text:find('Tree11 1/1',1,true) and detail.text:find('Tree42 1/1',1,true),code)
+                    assert(not detail.text:find('Tree51',1,true),code)
+                    assert(detail.label:find('Unpaired',1,true)~=nil or code~='en')
+                    assert(detail.text:find((hit and 'Fresh' or 'First'),1,true),code)
+                end
+                db.species.p.name='Fresh'
+            end
+        """)
+
     def test_filters_goal_stock_registry_and_recovery_scope_invalidate(self):
         self.vm.execute("""
             run(false); run(true)
@@ -221,6 +257,32 @@ class RepeatScanTests(unittest.TestCase):
             raw.pedigree={a={'p','q'}}; run(false)
             raw.saveKey='different slot'; run(false)
             room='other room'; run(false)
+        """)
+
+    def test_recent_variants_are_bounded_and_confined_to_current_ranch(self):
+        self.vm.execute("""
+            raw.nativeRoster,raw.pairSession=true,'first'
+            for _,m in ipairs(raw.monsters) do m.pairIdentity='id-'..m.id end
+            local function check(max,hit)
+                policy.maxPlus=max
+                local s,rows=run(hit)
+                assert(#rows==2 and s.preparedScope.scan==s)
+                assert(cache.variants.size<=3)
+            end
+            check(10,false); check(20,false); check(30,false); check(10,true)
+            check(40,false); check(10,true); check(30,true); check(20,false)
+            assert(cache.variants.size==3)
+            raw.monsters[1].level=31
+            check(20,false); assert(cache.variants.size==1)
+            raw.monsters[1].level=30
+            check(20,false)
+            raw.monsters[1].pairIdentity='other'; check(20,false)
+            raw.pairSession='second'; check(20,false)
+            raw.saveKey='other'; check(20,false)
+            room='different'; check(20,false)
+            require('scan_reuse').clear(cache)
+            assert(not cache.last and not cache.variants and not cache.matches)
+            check(20,false)
         """)
 
     def test_talent_report_and_subset_replay_use_compact_pair_evidence(self):
@@ -313,8 +375,37 @@ class RepeatScanTests(unittest.TestCase):
                 wrong.wantedTarget='q'
                 assert(#assert(search.subset(s,{wrong}))==0 and not search.firstOnly(s,wrong))
             end
-            checkActive(run(false))
+            local direct,rows=run(false)
+            assert(not direct.routeReused)
+            checkActive(direct,rows)
             checkActive(run(true))
+            policy.treeLocks={q=true}
+            local locked,held=run(false)
+            assert(locked.routeReused and locked.wantedRoute.goals.q.treeLocked)
+            checkActive(locked,held)
+            locked.wantedRoute.goals.q.manual=true
+            local routes=require('species_routes')
+            routes.forgetPlan(db,'q')
+            assert(not locked.routeHint.plans.q)
+            policy.treeLocks={}
+            local restored,base=run(true)
+            assert(not restored.wantedRoute.goals.q.treeLocked)
+            assert(restored.routeHint.plans.q)
+            routes.forgetPlan(db,'q')
+            assert(not restored.routeHint.plans.q)
+            checkActive(restored,base)
+            policy.treeLocks.q=true
+            local again,selected=run(true)
+            assert(again.routeHint.plans.q)
+            checkActive(again,selected)
+            raw.monsters[1].level=31
+            assert(not run(false).routeReused)
+            policy.thresholds={a=1}
+            assert(not run(false).routeReused)
+            policy.thresholds=nil
+            policy.treeLocks={}
+            raw.monsters[1].level=30
+            checkActive(run(false))
             -- Even a cached complete result cannot authorize an old pair
             -- for a different child during recovery.
             subset={{a='a',b='b',species='spare',wantedTarget='q'}}

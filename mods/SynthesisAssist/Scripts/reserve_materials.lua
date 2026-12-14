@@ -149,7 +149,7 @@ end
 -- Distinct goals on the same child must retain distinct skill slots.
 -- Accept an actual higher-stage option only if the original pair did not
 -- already carry it. Otherwise consuming the lower tree would create nothing.
-function M.required(claims,a,b,held,available,goal,stock,thresholds)
+function M.required(claims,a,b,held,available,goal,stock,thresholds,retainFinals)
     local left,right=claims and claims[a],claims and claims[b]
     if not left and not right then return true end
     if left and right then
@@ -161,7 +161,8 @@ function M.required(claims,a,b,held,available,goal,stock,thresholds)
     if goal then required[goal]=true end
     if stock and thresholds then
         for id,n in pairs(held) do
-            if thresholds[id] and (stock[id] or 0)-n<thresholds[id] then required[id]=true end
+            if (thresholds[id] and (stock[id] or 0)-n<thresholds[id]) or
+                (retainFinals and retainFinals[id]) then required[id]=true end
         end
     end
     local count=0

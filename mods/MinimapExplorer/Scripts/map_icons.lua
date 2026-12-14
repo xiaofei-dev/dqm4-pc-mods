@@ -16,6 +16,8 @@ end
 
 function M.name(record)
     if record.medal then return "mini-medal" end
+    if record.medalEncounter then return "medal-encounter" end
+    if record.pendingMedal then return "pending-medal" end
     if record.kind == "chest" then return (record.wood or record.sprite == "crate") and "crate" or "chest" end
     return allowed[record.sprite] and record.sprite or "gather"
 end

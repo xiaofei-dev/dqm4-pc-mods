@@ -33,7 +33,7 @@ function M.build(picker,raw,db,index,current,report,order)
             end
         end
     end
-    local mode=current and tr("定向培育","Target breeding") or tr("清理牧场","Paddock cleanup")
+    local mode=current and tr("定向培育","Target breeding") or tr("清理＋满足预留","Cleanup + reserves")
     local active=current and current.target or M.cleanupId
     local model={screen="goals",title=tr("合成目标","Synthesis goals"),rows={},queryable=true,skillCostFilter=true,pageSize=6,
         searchHint=tr("搜索目标技能，例如「智力」","Find a talent, e.g. Wisdom"),
@@ -43,13 +43,13 @@ function M.build(picker,raw,db,index,current,report,order)
         fields={{id="copies",label=tr("目标总份数","Target copies"),type="number",value=picker.copies,min=1,max=99}},
         actions={{id="back",label=tr("返回预览","Back to preview")}},selectedId=picker.items[picker.cursor].id or M.cleanupId}
     if current then
-        table.insert(model.actions,1,{id="browseCleanup",label=tr("查看清理牧场","View paddock cleanup"),focusId=M.cleanupId,discardEdits=true})
+        table.insert(model.actions,1,{id="browseCleanup",label=tr("查看清理方案","View paddock cleanup"),focusId=M.cleanupId,discardEdits=true})
     end
     model.facets=reserves.facets(false)
     local fusion=reserves.fusions(index)
     for _,item in ipairs(picker.items) do
         local id=item.id or M.cleanupId
-        local title=item.id and item.name or tr("清理牧场","Paddock cleanup")
+        local title=item.id and item.name or tr("清理＋满足预留","Cleanup + reserves")
         local action=item.id and {id="target",label=tr("按此目标预览","Preview this goal")} or {id="cleanup",label=tr("预览清理方案","Preview cleanup"),discardEdits=true}
         model.rows[#model.rows+1]={id=id,label=title,held=stock[id] or 0,keywords=reserves.boosterAlias(title),
             facets=item.id and {owned=stock[id]~=nil,missing=not stock[id],fusion=fusion[id]} or {},
@@ -74,6 +74,8 @@ function M.build(picker,raw,db,index,current,report,order)
     end
     function model.goalSections(row,copies)
         if row.id==M.cleanupId then return {
+            {label=tr("图鉴目标","Rare goals"),text=tr("先安排未解锁的 X 级目标，再安排其他图鉴目标。剩余亲本参与清理。","Unregistered X goals go first, then other Monsterpedia goals. Cleanup uses the remaining parents.").."\n"..tr("优先让子代继承三项技能。按亲本技能数，先配 2＋2，再配 2＋3，最后配 3＋3。","Aim for three talents on the child. Pair parents by talent count in this order, 2 + 2, then 2 + 3, then 3 + 3.")},
+            {label=tr("技能预留","Talent reserves"),text=tr("合成后保住设定的技能份数。想补齐缺少的份数，请选择具体技能目标。","Protect existing copies up to the reserve. Select a talent goal to breed missing copies.")},
             {label=tr("合成优先级","Synthesis priorities"),text=priorityView.summary(order)},
             {label=tr("排序规则","How priorities work"),text=tr("从上到下比较，上一项相同才比较下一项。","Compare from top to bottom. A tie moves to the next priority.")},
             {label=tr("配对范围","Eligible pairs"),text=tr("沿用亲本筛选和技能预留。先在预览里选择配对，核对后再确认合成。","Parent filters and talent reserves apply. Review and select the pairs before starting synthesis.")},

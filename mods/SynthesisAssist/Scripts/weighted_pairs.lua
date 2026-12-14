@@ -94,7 +94,7 @@ local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,pr
                 edges[#edges+1]={a=i,b=j,rank=rank,values={graduates,policy.value(edge,child,"combos"),
                     policy.value(edge,child,"upgrades"),discovery,policy.value(edge,child,"progress"),
                     policy.value(edge,child,"route"),1,coverage,hint and hint.spread or 0,hint and hint.variety or 0,
-                    retained,usable}}
+                    retained,usable,policy.value(edge,child,"twoTwo"),policy.value(edge,child,"twoThree")}}
             end
             ::nextEdge::
         end
@@ -127,7 +127,7 @@ local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,pr
     -- the last (lowest) rank count is completely determined by the others.
     local layout=policy.layout(priorities,countFirst,hasLoss)
     local indices={graduates=1,combos=2,upgrades=3,discoveries=4,progress=5,route=6,
-        pairs=7,coverage=8,spread=9,variety=10,retainedPlus=11,usablePlus=12}
+        pairs=7,coverage=8,spread=9,variety=10,retainedPlus=11,usablePlus=12,twoTwo=13,twoThree=14}
     local cardinality
     for i,key in ipairs(layout) do if key=="pairs" then cardinality=i; break end end
     for i=#layout,1,-1 do
@@ -423,11 +423,54 @@ local function blossom(n,edges,zero,maximum,pulse)
     return mate
 end
 
-function M.solve(vertices,graph,lookup,known,mate,pulse,countFirst,hints,priorities)
+-- Index only the pure numeric problem sent to blossom. The same local
+-- graph may recur after a parent gains a level or an unrelated goal changes.
+-- Preserve edge order for ties. No monster, skill choice or native object
+-- belongs in this index. Compare exact bytes, including signed wide weights.
+local matchBytes=4*1024*1024
+local function matchKey(n,edges,zero,pulse)
+    if #edges<64 or n>65535 then return end
+    local limbs=type(zero)=="table" and #zero or 0
+    if limbs>32 then return end
+    local fmt=limbs==0 and "<I2I2j" or "<I2I2"..string.rep("I4",limbs-1).."j"
+    if #edges*string.packsize(fmt)>matchBytes//2 then return end
+    local parts={string.pack("<I2B",n,limbs)}
+    for i,e in ipairs(edges) do
+        if i%256==0 and pulse then pulse() end
+        if limbs==0 then parts[i+1]=string.pack(fmt,e.a,e.b,e.twice)
+        else parts[i+1]=string.pack(fmt,e.a,e.b,table.unpack(e.twice)) end
+    end
+    return table.concat(parts)
+end
+
+local function remember(bank,key,result,n)
+    if bank.entries[key] then return end
+    while #bank.order>=12 or bank.bytes+#key>matchBytes do
+        local oldest=table.remove(bank.order,1)
+        bank.entries[oldest]=nil
+        bank.bytes=bank.bytes-#oldest
+    end
+    local localMate={}
+    for i=1,n do localMate[i]=result[i] end
+    bank.entries[key]=localMate
+    bank.order[#bank.order+1]=key
+    bank.bytes=bank.bytes+#key
+end
+
+function M.solve(vertices,graph,lookup,known,mate,pulse,countFirst,hints,priorities,cache)
     -- The caller's matching stays intact until all mates have been validated.
+    local key
     local ok,result=pcall(function()
         if pulse then pulse("match",0,#vertices//2) end
         local edges,zero,maximum=scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,priorities)
+        if cache then
+            key=matchKey(#vertices,edges,zero,pulse)
+            local saved=key and cache.bank.entries[key]
+            if saved then
+                cache.hits=cache.hits+1
+                return saved
+            end
+        end
         return blossom(#vertices,edges,zero,maximum,pulse)
     end)
     if not ok then return false,tostring(result) end
@@ -440,6 +483,7 @@ function M.solve(vertices,graph,lookup,known,mate,pulse,countFirst,hints,priorit
             end
         end
     end
+    if key then remember(cache.bank,key,result,#vertices) end
     for i,v in ipairs(vertices) do mate[v]=vertices[result[i]] or 0 end
     return true
 end

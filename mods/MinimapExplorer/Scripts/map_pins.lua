@@ -10,6 +10,7 @@ local ICON_RADIUS = 10
 -- anchor. Dense clusters of live pickups need less space on the area map.
 local function emphasis(name,area)
     if name=="mini-medal" then return 1.18 end
+    if name=="pending-medal" or name=="medal-encounter" then return 1 end
     if name=="chest" or name=="crate" or name=="gather" then return 1 end
     if area then return 0.76 end
     return 0.91
@@ -154,6 +155,20 @@ local function addMarker(layer, tree, name, world)
         local faceSlot = icon:AddChildToCanvas(face)
         faceSlot:SetSize({ X = 18, Y = 18 })
         faceSlot:SetPosition({ X = 0, Y = -1 })
+    elseif name == 'medal-encounter' then
+        rectangle(icon,tree,1,0,16,16,DARK)
+        rectangle(icon,tree,2,1,14,14,{R=.86,G=.05,B=.02,A=1})
+        rectangle(icon,tree,7.5,3,3,6.5,WHITE)
+        rectangle(icon,tree,7.5,11,3,2,WHITE)
+    elseif name == 'pending-medal' then
+        -- A blue question mark, deliberately distinct from the gold star.
+        local blue={R=.045,G=.39,B=.9,A=1}
+        rectangle(icon,tree,1,0,16,16,DARK)
+        rectangle(icon,tree,2,1,14,14,blue)
+        rectangle(icon,tree,6,3,6,2,WHITE)
+        rectangle(icon,tree,10,5,2,3,WHITE)
+        rectangle(icon,tree,8,7,2,3,WHITE)
+        rectangle(icon,tree,8,11,2,2,WHITE)
     elseif name == 'mini-medal' then
         rectangle(icon, tree, 2, 1, 14, 14, DARK, 45)
         rectangle(icon, tree, 4, 3, 10, 10, GOLD, 45)
@@ -176,7 +191,8 @@ local function addMarker(layer, tree, name, world)
         rectangle(icon, tree, 8, 6, 2, 3, WHITE)
     end
     local slot = layer:AddChildToCanvas(icon)
-    if name == 'mini-medal' then slot:SetZOrder(2)
+    if name == 'mini-medal' then slot:SetZOrder(3)
+    elseif name=='pending-medal' or name=='medal-encounter' then slot:SetZOrder(2)
     elseif name=='chest' or name=='crate' then slot:SetZOrder(1) end
     slot:SetAlignment(CENTER)
     slot:SetSize({ X = 18, Y = 16 })
@@ -323,7 +339,7 @@ local function draw(state, context, records, project)
     local size = context.iconSize or 1
     local iconScale = (context.pinScale or 1) * size
     for _, record in ipairs(records) do
-        if (record.kind == "chest" or record.kind == "gather") and (not state.only or state.only == record.kind or record.medal) then
+        if (record.kind == "chest" or record.kind == "gather") and (not state.only or state.only == record.kind or record.medal or record.pendingMedal or record.medalEncounter) then
             local name = icons.name(record)
             local weight = emphasis(name,true)
             local padding = ICON_RADIUS * size * weight

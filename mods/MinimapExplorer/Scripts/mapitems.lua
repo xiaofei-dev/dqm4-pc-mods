@@ -269,7 +269,7 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
         return
     end
     if not sources.visible(scene,actor) then scene.rejectedLevel=scene.rejectedLevel+1; return end
-    local key, sprite
+    local key, sprite, medalOnly
     if actor:IsA(class.plant) then
         if not showGather or actor.bHidden or actor._is_event_only then return end
         if actor:IsA(class.lifebud) then sprite = "lifebud"
@@ -304,7 +304,8 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
             sprite = "dresser"
         elseif actor:IsA(class.book) then
             -- Story-only books share the same class and display a text window.
-            if not info or not info.item or info.item == "" then return end
+            if not info or (not info.medal and not info.medalIndices and
+                    (not info.item or info.item == "")) then return end
             sprite = "book"
         elseif contact then
             -- Unregistered contact objects also include transient monster drops.
@@ -312,7 +313,12 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
             if not sprite and info and not info.dynamic and nativeSprites[(info.item or ""):lower()] == "mini-medal" then
                 sprite = "mini-medal"
             end
-        elseif not sprite then return end
+        elseif not sprite then
+            -- Mixed reward symbols can leave a valid placement without one
+            -- common sprite. Allow only the medal resolver to promote it.
+            if not info or not (info.medal or info.medalIndices) then return end
+            medalOnly=true
+        end
     end
     local kind = (sprite == "crate" or sprite == "chest") and "chest" or "gather"
     if (kind == "chest" and not showChests) or (kind == "gather" and not showGather) then return end
@@ -324,7 +330,7 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
     if nativeFloor(pos.X,pos.Y,pos.Z,boxes,current)~=false then
         if kind == "chest" and key and not scene.deferFloor then scene.chestKeys[key] = true end
         result[#result + 1] = { id = key or registryId or ("actor/" .. addr), placementId = key,
-            kind = kind, sprite = sprite, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
+            kind = kind, sprite = sprite, medalOnly = medalOnly, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
     end
 end
 

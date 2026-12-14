@@ -118,6 +118,15 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             return nil,tr("所选技能会消耗预留目标的进阶材料", "The selected talents would consume materials reserved for evolution.")
         end
         local entry={a=row.a,b=row.b,policy=rowPolicy,wantedTarget=row.wantedTarget,species=row.species,skills=skills,skillPoints=points}
+        if row.carrySkills then
+            entry.carrySkills={}
+            for id in pairs(row.carrySkills) do
+                if not seen[id] then
+                    return nil,tr("所选技能会消耗预留目标的进阶材料", "The selected talents would consume materials reserved for evolution.")
+                end
+                entry.carrySkills[id]=true
+            end
+        end
         entry.upgradeCount=#(row.upgrades or {})
         if not plannedSpend(row,ids,entry) then return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.") end
         entries[#entries+1] = entry

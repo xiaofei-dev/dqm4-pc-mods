@@ -1,4 +1,4 @@
-"""Smoke-test Synthesis Assist's language settings with an installed Mod Hub and Lupa."""
+"""Smoke-test Synthesis Assist's settings with an installed Mod Hub and Lupa."""
 
 import argparse
 import os
@@ -128,7 +128,7 @@ class Session:
             local e = entry()
             assert(e.model and not e.error, e.error)
             local d = e.model.byId.language
-            assert(#e.schema.tabs == 1 and e.schema.options[1].id == 'language')
+            assert(#e.schema.tabs == 3 and e.schema.options[1].id == 'language')
             assert(d.kind == 'list' and #d.values == 9 and d.default == 'en')
             assert(e.model:get('language') == code and d.names[code] == name)
             assert(d.label == label and d.tab == tab and e.schema.tabs[1] == tab)
@@ -148,15 +148,31 @@ class Session:
             local pad=e.model.byId.gamepad
             assert(pad.kind=='bool' and pad.default==true and pad.tab==tab and #pad.help>0)
             assert(e.model:get('gamepad')==false)
+            local batch,guide=e.schema.tabs[2],e.schema.tabs[3]
+            assert(#batch>0 and #guide>0 and tab~=batch and batch~=guide and tab~=guide)
+            assert(e.model.byId.scoutPosition.tab==guide)
+            if code=='zh-Hans' then assert(batch=='批量合成' and guide=='抓怪指引') end
             local backup=e.model.byId.autoBackup
-            assert(backup.kind=='bool' and backup.default==true and backup.tab==tab)
+            assert(backup.kind=='bool' and backup.default==true and backup.tab==batch)
             assert(#backup.label>0 and #backup.help>0 and e.model:get('autoBackup')==false)
+            for id,default in pairs({moleDlc=true,scoutOverlay=false,fastBatch=true,batchFiveX=true}) do
+                local option=e.model.byId[id]
+                assert(option.kind=='bool' and option.default==default and option.tab==((id=="moleDlc" or id=="scoutOverlay") and guide or batch))
+                assert(#option.label>0 and #option.help>0 and e.model:get(id)==(not default))
+                if code=='zh-Hans' then
+                    local labels={moleDlc='有鼹鼠迷宫 DLC',scoutOverlay='常驻抓怪指引',fastBatch='加速批量合成'}
+                    labels.batchFiveX='批量合成全程 5 倍速'
+                    assert(option.label==labels[id])
+                end
+            end
             assert(e.model.state.active == active)
             local saved = assert(registry.loadData(e.id))
             assert(saved.values.language == code and saved.values.search == nil and saved.values.hoverHints==false)
             assert(saved.values.searchKey=='F5' and saved.values.historyKey=='Num 4')
             assert(saved.values.gamepad==false)
-            assert(saved.values.autoBackup==false)
+            assert(saved.values.autoBackup==false and saved.values.moleDlc==false and saved.values.scoutOverlay==true)
+            assert(saved.values.fastBatch==false and saved.values.batchFiveX==false)
+            assert(saved.values.scoutPosition=='left' and e.model:get('scoutPosition')=='left')
             assert(saved.active == active)
         end""")(code, name, label, tab, active)
         self.mod.eval("""function(code, active)
@@ -168,6 +184,9 @@ class Session:
             assert(client.get('hoverHints')==false)
             assert(client.get('gamepad')==false)
             assert(client.get('autoBackup')==false)
+            assert(client.get('moleDlc')==false and client.get('scoutOverlay')==true)
+            assert(client.get('fastBatch')==false and client.get('batchFiveX')==false)
+            assert(client.get('scoutPosition')=='left')
         end""")(code, active)
 
 
@@ -198,6 +217,11 @@ def check():
         assert(e.model:set('hoverHints',false))
         assert(e.model:get('gamepad')==true and e.model:set('gamepad',false))
         assert(e.model:get('autoBackup')==true and e.model:set('autoBackup',false))
+        assert(e.model:get('moleDlc')==true and e.model:set('moleDlc',false))
+        assert(e.model:get('scoutOverlay')==false and e.model:set('scoutOverlay',true))
+        assert(e.model:get('fastBatch')==true and e.model:set('fastBatch',false))
+        assert(e.model:get('batchFiveX')==true and e.model:set('batchFiveX',false))
+        assert(e.model:get('scoutPosition')=='right' and e.model:set('scoutPosition','left'))
         registry.changed(e,false)
     """)
     session.tick()
@@ -230,6 +254,11 @@ def check():
             assert(model:set('hoverHints', false))
             assert(model:get('gamepad')==true and model:set('gamepad',false))
             assert(model:get('autoBackup')==true and model:set('autoBackup',false))
+            assert(model:get('moleDlc')==true and model:set('moleDlc',false))
+            assert(model:get('scoutOverlay')==false and model:set('scoutOverlay',true))
+            assert(model:get('fastBatch')==true and model:set('fastBatch',false))
+            assert(model:get('batchFiveX')==true and model:set('batchFiveX',false))
+            assert(model:get('scoutPosition')=='right' and model:set('scoutPosition','left'))
         end""")(code)
         if preferences() != before:
             raise AssertionError(f"{code} changed saved filters, talent reserves or priority order")
@@ -244,7 +273,7 @@ def check():
             """)
         print("PASS: Hub online pause and resume preserved the saved active setting.")
     print("PASS: 9 language switches and 9 cold restarts with the real Mod Hub registry; "
-          "backup defaults on and persists when disabled, shortcuts, master enable, filters, reserves and priorities preserved.")
+          "backup, Mole DLC and scouting overlay defaults and overrides, shortcuts, master enable, filters, reserves and priorities preserved.")
 
 
 def check_follow():

@@ -120,11 +120,19 @@ local function crossGoalRecipes(c,goals,bits,births,join,maskMax,width)
 end
 
 return function(c,goals,policy,join,inspectRoute)
-    local bits,options={},{}
-    for i,g in ipairs(goals) do bits[g.id]=1<<(i-1) end
+    local bits,options,xMask={},{},0
+    for i,g in ipairs(goals) do
+        bits[g.id]=1<<(i-1)
+        if c.xGoals and c.xGoals[g.id] then xMask=xMask|bits[g.id] end
+    end
     local maskMax=(1<<#goals)-1
     local pop={[0]=0}
-    for mask=1,maskMax do pop[mask]=1+pop[mask&(mask-1)] end
+    -- A selected X outweighs every S combined. Use the same weights in
+    -- the pruning bound, including X born inside another target's tree.
+    for mask=1,maskMax do
+        local rest=mask&(mask-1)
+        pop[mask]=pop[rest]+1+(((mask~rest)&xMask)~=0 and #goals or 0)
+    end
     local memo={}
     local function births(n)
         local cached=memo[n]
@@ -164,7 +172,7 @@ return function(c,goals,policy,join,inspectRoute)
     -- unlock the same entries yet may leave different parents for C and D.
     -- Only widen a full shortlist if the cheaper pass left a goal out.
     for _,width in ipairs({6,12}) do
-        if best.score[1]>=#goals then break end
+        if best.score[1]>=pop[maskMax] then break end
         local groups,filled,alternatives=crossGoalRecipes(c,goals,bits,births,join,maskMax,width)
         local modified=false
         local expanded={}

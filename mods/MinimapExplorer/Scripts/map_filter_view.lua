@@ -5,9 +5,21 @@ local state, bound, lastError
 local PASSIVE, COLLAPSED=3,1
 
 local function valid(w) return w and w:IsValid() end
-local function caption(mode)
+local function caption(mode,counts)
     local name
-    if mode=="medals" then name=t("小徽章", "Mini medals")
+    if mode=="medals" or mode=="highlight" then
+        name=mode=="highlight" and t("徽章特殊显示","Medal highlights") or t("小徽章", "Mini medals")
+        if counts then
+            local line=t("确定 %d   ? 待确认 %d   本轮未出 %d   已搜 %d",
+                "Confirmed %d   ? Pending %d   Other rolls %d   Searched %d")
+            name=name.."  ·  "..line:format(counts.confirmed,counts.pending,counts.other,counts.taken)
+            if (counts.encounters or 0)>0 then
+                name=name.."  ·  ! "..t("拟态箱 %d","Mimic chests %d"):format(counts.encounters)
+            end
+            if counts.missing>0 then
+                name=name.."  ·  "..t("未定位 %d","Unplaced %d"):format(counts.missing)
+            end
+        end
     elseif mode=="chests" then name=t("宝箱和木箱", "All chests")
     elseif mode=="gather" then name=t("采集点", "Gathering spots")
     elseif mode=="containers" then name=t("可搜查物品", "Searchable objects")
@@ -123,7 +135,7 @@ local function attach(s,text)
     s.host,s.text=panel:GetAddress(),text
 end
 
-local function draw(context,mode)
+local function draw(context,mode,counts)
     local widget=context and context.widget
     if not valid(widget) or not widget:IsVisible() then M.reset(); return end
     local id=widget:GetAddress()
@@ -135,7 +147,7 @@ local function draw(context,mode)
     end
     local s=state
     if s.retry>0 then s.retry=s.retry-1; return end
-    local text=caption(mode)
+    local text=caption(mode,counts)
     if valid(s.chip) and valid(s.label) then
         local parent=s.chip:GetParent()
         if valid(parent) and parent:GetAddress()==s.host then
@@ -148,9 +160,9 @@ local function draw(context,mode)
     if not s.chip then s.retry=10 end
 end
 
-function M.draw(context,mode)
+function M.draw(context,mode,counts)
     if not bound then return end
-    local ok,err=pcall(draw,context,mode)
+    local ok,err=pcall(draw,context,mode,counts)
     if not ok then
         if state then detach(state); state.retry=20 end
         report(err)

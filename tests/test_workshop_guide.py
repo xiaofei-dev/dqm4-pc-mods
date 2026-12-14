@@ -114,7 +114,8 @@ class WorkshopGuideTests(unittest.TestCase):
                     assert(not seen[text],code..' duplicate paragraph')
                     seen[text]=true
                 end
-                for _,button in ipairs({'L3+R3','LB/RB','LT/RT'}) do
+                assert(not nav:find('R3',1,true),code)
+                for _,button in ipairs({'L3','LB/RB','LT/RT'}) do
                     assert(nav:find(button,1,true),code..'/'..button)
                 end
                 for _,button in ipairs({'A','B','X','Y','Menu','View'}) do

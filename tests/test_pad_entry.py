@@ -20,7 +20,7 @@ class PadEntryTests(unittest.TestCase):
             unload()
             keys={}; snapshots=0; starts=0; resets=0; events={}; polls=0
             ms=0; mask=0; slot=0; foreground=true
-            chord,A,B,Menu=0xc0,0x1000,0x2000,0x10
+            L3,A,B,Menu=0x40,0x1000,0x2000,0x10
             package.loadlib=function(path,symbol)
                 if symbol~='luaopen_synthesis_pad' then return nil end
                 return function() return {poll=function()
@@ -86,7 +86,7 @@ class PadEntryTests(unittest.TestCase):
                 frame(0,8); frame(key,6); frame(0,8)
             end
             function startAndRetrieve()
-                gesture(chord)
+                gesture(L3)
                 assert(ui and ui.model.screen=='preview' and not ui.confirm)
             end
             function openPreview()
@@ -97,12 +97,12 @@ class PadEntryTests(unittest.TestCase):
             dofile(scripts..'/main.lua')
         """)
 
-    def test_chord_and_review_accept_use_the_same_live_mating_check_as_f6(self):
+    def test_l3_and_review_accept_use_the_same_live_mating_check_as_f6(self):
         self.vm.execute("""
             local roster,view=require('roster'),require('search_view')
             local flags='01'
             roster.matingOptions=function() return flags end
-            gesture(chord)
+            gesture(L3)
             assert(not ui and snapshots==0 and text:find('配种后的命名',1,true),text)
             flags='11'
             startAndRetrieve()
@@ -122,17 +122,17 @@ class PadEntryTests(unittest.TestCase):
     def test_switch_and_hub_disable_cancel_held_gestures_without_disabling_keyboard(self):
         self.vm.execute("""
             assert(padOption.id=='gamepad' and padOption.kind=='bool' and padOption.default==true)
-            configure(false); gesture(chord)
+            configure(false); gesture(L3)
             assert(not ui and snapshots==0 and starts==0)
             keys[6](); frame()
             assert(ui and ui.model.screen=='preview')
             gesture(Menu); assert(not ui.confirm and #events==0)
             keys[8](); assert(not ui)
             local baseline=snapshots
-            configure(true,true,false); gesture(chord)
+            configure(true,true,false); gesture(L3)
             assert(not ui and snapshots==baseline and starts==0)
-            configure(true); frame(0,6); frame(chord,6)
-            configure(false); frame(chord,6); configure(true); frame(0,6)
+            configure(true); frame(0,6); frame(L3,6)
+            configure(false); frame(L3,6); configure(true); frame(0,6)
             assert(not ui and snapshots==baseline)
             openPreview()
             frame(A,6); configure(false); configure(true); frame(0,6)
@@ -142,7 +142,7 @@ class PadEntryTests(unittest.TestCase):
     def test_open_only_with_empty_ready_standard_selection_and_verified_native_root(self):
         self.vm.execute("""
             local function blocked()
-                gesture(chord)
+                gesture(L3)
                 assert(not ui and snapshots==0 and starts==0 and started==0)
             end
             outside=true; blocked(); outside=nil
@@ -174,19 +174,17 @@ class PadEntryTests(unittest.TestCase):
                 function(v) broken=v end,
             }
             for _,dt in ipairs({8,17,37,109}) do
-                for _,lead in ipairs({0x40,0x80}) do
-                    for _,fault in ipairs(faults) do
-                        for gap=1,5 do
-                            frame(0,4)
-                            for i,key in ipairs({lead,chord,chord,chord~lead,0}) do
-                                fault(i==gap)
-                                ms=ms+dt-16
-                                frame(key)
-                            end
-                            fault(false)
-                            frame(0,3)
-                            assert(not ui and starts==0 and snapshots==0 and backupGates==0)
+                for _,fault in ipairs(faults) do
+                    for gap=1,5 do
+                        frame(0,4)
+                        for i,key in ipairs({L3,L3,L3,L3,0}) do
+                            fault(i==gap)
+                            ms=ms+dt-16
+                            frame(key)
                         end
+                        fault(false)
+                        frame(0,3)
+                        assert(not ui and starts==0 and snapshots==0 and backupGates==0)
                     end
                 end
             end
@@ -198,7 +196,7 @@ class PadEntryTests(unittest.TestCase):
             local room=require('room_view')
             local generation=1
             room.identity=function(_,page) return page and 'page'..generation or 'room' end
-            frame(0,8); frame(chord,2); generation=2; frame(0,8)
+            frame(0,8); frame(L3,2); generation=2; frame(0,8)
             assert(starts==0 and snapshots==0)
             openPreview()
             gesture(Menu)
@@ -227,7 +225,7 @@ class PadEntryTests(unittest.TestCase):
             view.coverForHub=function(value) covered=value; view.resetPad(); return true end
             frame(0,200)
             assert(scans==0)
-            keys[5](); keys[6](); gesture(chord)
+            keys[5](); keys[6](); gesture(L3)
             assert(not ui and snapshots==0 and starts==0)
             visible=false
             openPreview()
@@ -345,7 +343,7 @@ class PadEntryTests(unittest.TestCase):
             keys[9](); P.confirm(ui,true)
             assert(started==1 and #backupCalls==2)
             local previous=#events
-            for _,key in ipairs({A,Menu,1,chord,0x100,0x4000,B|A}) do gesture(key) end
+            for _,key in ipairs({A,Menu,1,L3,0x100,0x4000,B|A}) do gesture(key) end
             assert(observed and #events==previous and started==1 and #backupCalls==2)
             frame(B,8); assert(#backupCalls==2)
             frame(0,8)
@@ -363,26 +361,26 @@ class PadEntryTests(unittest.TestCase):
         """)
 
 
-    def test_native_b_and_held_chord_cannot_act_on_an_automatic_preview(self):
+    def test_native_b_and_held_l3_cannot_act_on_an_automatic_preview(self):
         self.vm.execute("""
             local search=require('pair_search')
             local step=search.step
             search.step=function() return false end
-            gesture(chord)
+            gesture(L3)
             assert(not ui and meter)
             gesture(B); gesture(A); gesture(Menu)
             assert(not ui and meter and #events==0)
-            gesture(chord)
+            gesture(L3)
             assert(not ui and not meter and text=='')
-            gesture(chord)
-            frame(chord,4)
+            gesture(L3)
+            frame(L3,4)
             search.step=step
-            frame(chord); frame(0,8)
+            frame(L3); frame(0,8)
             assert(ui and ui.model.screen=='preview' and #events==0 and not ui.confirm)
             gesture(B)
             assert(not ui and #events==1)
             search.step=function() return false end
-            gesture(chord)
+            gesture(L3)
             state.parentA='a'; search.step=step; frame()
             assert(not ui and text:find('查看配对',1,true))
             gesture(B); gesture(A); gesture(Menu)

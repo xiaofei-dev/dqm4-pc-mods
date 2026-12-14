@@ -206,38 +206,107 @@ class PadInputTests(unittest.TestCase):
     def test_open_expires_even_when_held_samples_keep_arriving(self):
         self.vm.execute("""
             mode='closed'
-            local both=L3|R3
-            idle(); idle(both)
-            for _=1,11 do idle(both,nil,100) end
+            idle(); idle(L3)
+            for _=1,11 do idle(L3,nil,100) end
             idle(0,nil,101)
-            idle(); idle(both)
-            for _=1,17 do idle(both,nil,100) end
+            idle(); idle(L3)
+            for _=1,17 do idle(L3,nil,100) end
             idle()
-            idle(both); assert(tick()=='open')
+            idle(L3); assert(tick()=='open')
         """)
 
-    def test_open_requires_both_clicks_overlap_and_both_released(self):
+    def test_open_requires_solo_l3_from_neutral_to_release(self):
         self.vm.execute("""
             mode='closed'
-            local both=L3|R3
-            idle(both); idle()
-            for _,m in ipairs({A,B,X,Y,Menu,View,LB,RB,L3,R3,1,2,4,8}) do idle(m); idle() end
-            for _,first in ipairs({L3,R3,both}) do
-                for _,last in ipairs({L3,R3,both}) do
-                    idle(first); idle(both,nil,100)
-                    for _=1,5 do idle(both,nil,150) end
-                    idle(last)
-                    assert(tick()=='open')
-                    idle()
+            idle(L3); idle()
+            for _,m in ipairs({A,B,X,Y,Menu,View,LB,RB,R3,L3|R3,1,2,4,8}) do idle(m); idle() end
+            idle(L3); idle(R3); idle()
+            idle(R3); idle(L3); idle()
+            idle(L3); idle(L3|R3); idle(L3); idle()
+            idle(R3); idle(L3|R3); idle(L3); idle()
+            idle(L3); idle(0,{lt=200}); idle()
+            idle(L3); idle(L3,{ry=21000}); idle()
+            idle(L3)
+            for _=1,5 do idle(L3,nil,200) end
+            assert(tick(0,nil,200)=='open')
+            idle(); idle(); tap(L3,'open')
+        """)
+
+    def field_gestures(self):
+        self.vm.execute("""
+            mode='closed'
+            owner='field:pc1:world1'
+            function field(mask,dt,key,extra)
+                local s=sample(mask,extra,dt)
+                local event,origin=pad:step(s,mode)
+                if event or pad:trackingRelease() then
+                    return pad:field(s,key or owner,event,origin)
                 end
             end
-            idle(L3); idle(R3); idle()
-            idle(R3); idle(both,nil,300); idle()
-            idle(both); idle(R3); idle(both); idle()
-            idle(both); idle(L3); idle(R3); idle()
-            idle(both); idle(both|A); idle(both); idle()
-            idle(both); idle(0,{lt=200}); idle()
-            idle(both); assert(tick()=='open')
+            function hold(n,dt)
+                for _=1,n do assert(not field(L3,dt)) end
+            end
+        """)
+
+    def test_field_clicks_refresh_or_toggle_once_on_release(self):
+        self.field_gestures()
+        self.vm.execute("""
+            -- Already held on entry. Wait for a fresh gesture.
+            hold(5,200); assert(not field())
+            assert(not field(L3)); assert(not field(L3,90))
+            assert(field(0,70)=='refresh')
+            assert(not field()); assert(not field())
+            -- 799 ms refreshes. At 800 ms the only action is a toggle.
+            assert(not field(L3)); hold(7,100)
+            assert(field(0,99)=='refresh')
+            assert(not field()); assert(not field(L3))
+            hold(3,200); assert(field(0,200)=='toggle')
+            assert(not field()); assert(not field(L3))
+            hold(14,200); assert(field(0,200)=='toggle')
+            assert(not field()); assert(not field(L3))
+            hold(14,200); assert(not field(0,201))
+            for _=1,6 do assert(not field()) end
+            -- The workshop still times out at 1.2 seconds.
+            idle(L3); for _=1,6 do idle(L3,nil,200) end
+            idle(0,nil,1); idle(); tap(L3,'open')
+        """)
+
+    def test_field_gesture_rejects_changed_context_button_or_controller(self):
+        self.field_gestures()
+        self.vm.execute("""
+            local other='field:pc1:world2'
+            for _,fault in ipairs({
+                function() return field(L3,16,other) end,
+                function() return field(0,16,other) end,
+                function() return field(L3,16,{}) end,
+                function() return field(L3,16,'') end,
+                function() return field(L3,16,owner,{foreground=false}) end,
+                function() return field(L3,16,owner,{connected=false}) end,
+                function() return field(L3,16,owner,{slot=1}) end,
+                function() return field(L3,16,owner,{lx=22000}) end,
+                function() return field(L3,16,owner,{rt=255}) end,
+                function() return field(L3|RB) end,
+                function() return field(0,421) end,
+                function() return pad:reset() end,
+                function() return pad:step(sample(L3),'blocked') end,
+                function() return pad:step(sample(L3),'run') end,
+                function() return pad:step(sample(L3),'panel') end
+            }) do
+                pad:reset(); field(); hold(3,110)
+                assert(not fault())
+                assert(not field())
+                assert(not pad.origin and not pad.fieldStart)
+            end
+            -- A gesture whose first sample belonged to the workshop is invalid.
+            field(); idle(L3); pad.origin='room:1'
+            assert(not field(L3)); assert(not field())
+            field(); idle(L3); pad.origin='room:1'; assert(not field())
+            -- Expired holds, R3 alone, and the Mod Hub combo do nothing.
+            field(); hold(18,200); assert(not field())
+            field(); assert(not field(R3)); assert(not field())
+            field(); assert(not field(RB|L3)); assert(not field(L3)); assert(not field())
+            field(); hold(2,110); assert(not field(R3)); assert(not field(0,241))
+            field(); hold(2,110); assert(field()=='refresh')
         """)
 
     def test_mod_hub_and_multi_button_gestures_cannot_confirm_on_partial_release(self):
@@ -247,7 +316,7 @@ class PadInputTests(unittest.TestCase):
                 mode=m
                 for _,a in ipairs(keys) do
                     for _,b in ipairs(keys) do
-                        if a~=b and not (m=='closed' and (a|b)==(L3|R3)) then
+                        if a~=b then
                             pad:reset(); idle()
                             idle(a|b); idle(a); idle()
                             pad:reset(); idle()
@@ -275,7 +344,7 @@ class PadInputTests(unittest.TestCase):
         self.vm.execute("""
             for _,m in ipairs({'blocked','unknown','run'}) do
                 mode=m; idle()
-                for _,mask in ipairs({A,X,Y,View,Menu,LB,RB,L3|R3,1,2,4,8}) do idle(mask); idle() end
+                for _,mask in ipairs({A,X,Y,View,Menu,LB,RB,L3,R3,L3|R3,1,2,4,8}) do idle(mask); idle() end
                 idle(0,{ly=21000}); idle()
                 idle(0,{lt=225}); idle()
                 if m=='run' then tap(B,'back') else idle(B); idle() end
@@ -304,8 +373,8 @@ class PadInputTests(unittest.TestCase):
             assert(not pad:step(bad,mode)); idle(); tap(A,'accept')
             idle(A); slot=1; idle(A); idle(); tap(A,'accept')
             assert(tick(2)=='down'); idle(2,nil,900); idle(2,nil,100); idle()
-            mode='closed'; idle(); idle(L3|R3); idle(0,{foreground=false}); idle()
-            idle(L3|R3); assert(tick()=='open')
+            mode='closed'; idle(); idle(L3); idle(0,{foreground=false}); idle()
+            idle(L3); assert(tick()=='open')
         """)
 
 

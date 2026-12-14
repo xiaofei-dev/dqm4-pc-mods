@@ -333,6 +333,17 @@ for _,symbol in ipairs({"","ちいさなメダル","袋"}) do
     if symbol=="袋" then assert(r.sprite=="bag") end
 end
 medalInfo.dynamic,medalInfo.symbol=false,""
+-- A random placement can have a different item/symbol in every slot.
+info["area!lore"]={dynamic=true,medalIndices={[1]=true}}
+assert(byId(markers(false,true))["area!lore"].sprite=="book")
+info["area!lore"]={symbol="本棚",item=""}
+local mixed=actor("FieldExamineBase")
+key(mixed,"mixed",nil,true)
+entries[88]=mixed
+assert(not byId(markers(false,true))["area!mixed"])
+info["area!mixed"].medalIndices={[3]=true}
+assert(byId(markers(false,true))["area!mixed"].medalOnly)
+entries[88]=nil
 assert(found["area!dresser"].sprite=="dresser" and found["area!book"].sprite=="book")
 assert(found["actor/"..bud.id].sprite=="lifebud" and found["actor/"..root.id].sprite=="root")
 local q=queryCount.FieldExamineBase

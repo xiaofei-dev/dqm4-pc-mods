@@ -63,13 +63,15 @@ function M.workspace(model,hasRoute)
                 disabled=screen==id,discardEdits=true}
         end
         if active=="monsters" then
-            add("wanted",tr("开放稀有图鉴","Unlock Rare Entries"))
+            add("wanted",tr("图鉴目标","Rare goals"))
             add("routeReserves",tr("进化线预留","Route reserves"))
         else
-            add("goals",tr("培养目标","Talent goal"))
-            if hasRoute or screen=="route" then add("route",tr("培养步骤","Breeding steps")) end
+            add("goals",tr("技能目标","Talent goal"))
+            -- Keep all four positions, even before a talent goal is selected.
+            add("route",tr("培养步骤","Breeding steps"))
+            model.subtabs[#model.subtabs].disabled=not hasRoute or screen=="route"
             add("quotas",tr("技能预留","Reserves"))
-            add("locks",tr("已锁材料","Locked parents"))
+            add("locks",tr("已锁亲本","Locked parents"))
         end
     end
     return model
@@ -359,7 +361,53 @@ end
 
 -- The parent count belongs to the search snapshot, even after the user
 -- changes which pairs are selected. Pair constraints never subtract a parent.
-local function eligibility(c,reserved)
+local function unpairedDetails(sections,search,byId,labels)
+    if not byId or not next(byId) then return end
+    local context=search.input.parentContext
+    local trees=search.input.terminal or {}
+    local species=search.db.species
+    local goals=search.wantedRoute and search.wantedRoute.goals or {}
+    local title=tr("未配对的双技能亲本 · 持有 / 预留","Unpaired two-talent parents · Owned / Reserved")
+    local lines={}
+    local function flush()
+        if #lines==0 then return end
+        sections[#sections+1]={kind="twoSkill",label=title,text=table.concat(lines,"\n")}
+        lines={}
+    end
+    for _,m in ipairs(search.eligible) do
+        local reason=byId[m.id]
+        if reason then
+            local why=labels[reason]
+            if reason=="route" then
+                for _,target in ipairs(search.wanted or {}) do
+                    local goal=goals[target]
+                    if goal and goal.held and goal.held[m.id] then
+                        why=why.." · "..label(species,target)
+                        break
+                    end
+                end
+            end
+            local skills={}
+            for _,sk in ipairs(m.skills) do
+                local id=sk.id
+                local floor=context.policy.thresholds[id] or (trees[id] and 1 or 0)
+                local line=("%s %d/%d"):format(label(search.db.skills,id),context.stock[id] or 0,floor)
+                local claim=search.claims and search.claims[m.id]
+                for _,item in ipairs(claim and claim.items or {}) do
+                    if item.id==id and item.path[1] then
+                        line=line..tr("（材料）"," (ingredient)").." → "..label(search.db.skills,item.path[1])
+                    end
+                end
+                skills[#skills+1]=line
+            end
+            lines[#lines+1]=("%s  #%s  ·  %s\n%s"):format(parentName(m,search.db),m.id,why,table.concat(skills,"    "))
+            if #lines==8 then flush() end
+        end
+    end
+    flush()
+end
+
+local function eligibility(c,reserved,search)
     local excluded={}
     local function add(count,name)
         if count>0 then excluded[#excluded+1]=("%d   %s"):format(count,name) end
@@ -370,7 +418,7 @@ local function eligibility(c,reserved)
     add(c.maxed,tr("未开启 +100 合成","+100 synthesis off"))
     add(c.maxPlus,tr("强化超过 +%d","Enhancement above +%d"):format(c.plusCap))
     add(c.trees,tr("技能树不符合条件","Talent tree requirements not met"))
-    add(c.locked,tr("已锁材料","Locked parents"))
+    add(c.locked,tr("已锁亲本","Locked parents"))
     add(c.other,tr("其他保护或数据异常","Other protections or invalid data"))
     add(c.target or 0,tr("不符合指定技能目标","Outside the chosen talent goal"))
     local sections={{label=tr("%d 级及以上共 %d 只","Level %d and above: %d monsters"):format(c.minLevel,c.atLevel),
@@ -382,7 +430,7 @@ local function eligibility(c,reserved)
     local pairs=c.pairStats
     if pairs then
         if pairs.sampled then
-            sections[#sections+1]={label=tr("清理牧场","Paddock cleanup"),
+            sections[#sections+1]={label=tr("清理＋满足预留","Cleanup + reserves"),
                 text=tr("路线筛选覆盖全部候选，清理统计基于精选的 %d 种配对。","All candidates were checked for goals. Cleanup results use a shortlist of %d pairs."):format(pairs.sampled)}
         end
         local discovery=pairs.discovery
@@ -397,21 +445,24 @@ local function eligibility(c,reserved)
         end
         local u=pairs.unmatched
         if u then
-            local reasons={}
-            local function why(n,reason)
+            local reasons,labels={},{}
+            local function why(key,reason)
+                local n=u[key]
+                labels[key]=reason
                 if n>0 then reasons[#reasons+1]=("%d   %s"):format(n,reason) end
             end
-            why(u.route,tr("留作怪物目标的材料","Set aside for monster goals"))
-            why(u.gap,tr("与所有其他亲本的技能点差都超限","SP gap too large with every partner"))
-            why(u.none,tr("没有通过预留和配方检查的搭档","No partner passed reserve and recipe checks"))
-            why(u.busy,tr("合适的搭档已配对或留给怪物目标","Suitable partners already paired or reserved for goals"))
-            why(u.loss,tr("与剩余搭档合成会减少毕业或预留技能","Remaining options would lose endgame or reserved talents"))
-            why(u.batch,tr("仍有备选搭档，本批按优先级和继承限制未选用","Alternatives left out by batch priorities or inheritance limits"))
+            why("route",tr("留作怪物目标的材料","Set aside for monster goals"))
+            why("gap",tr("与所有其他亲本的技能点差都超限","SP gap too large with every partner"))
+            why("none",tr("没有通过预留和配方检查的搭档","No partner passed reserve and recipe checks"))
+            why("busy",tr("合适的搭档已配对或留给怪物目标","Suitable partners already paired or reserved for goals"))
+            why("loss",tr("与剩余搭档合成会减少毕业或预留技能","Remaining options would lose endgame or reserved talents"))
+            why("batch",tr("仍有备选搭档，本批按优先级和继承限制未选用","Alternatives left out by batch priorities or inheritance limits"))
             if (pairs.withheld or 0)>0 then
                 reasons[#reasons+1]=tr("为保住毕业技能和预留份数，暂缓 %d 对。","Endgame and reserve checks held back %d pairs."):format(pairs.withheld)
             end
             sections[#sections+1]={kind="unmatched",label=tr("本批 %d 对，使用 %d 只，剩余 %d 只","Plan: %d pairs   ·   Parents used: %d   ·   Unpaired: %d"):format(pairs.planned,pairs.planned*2,u.total),
                 text=table.concat(reasons,"\n"),role="ok"}
+            unpairedDetails(sections,search,pairs.twoSkill,labels)
         end
         sections[#sections+1]={
             kind="checks",label=tr("检查 %d 种组合，%d 种通过初筛","Combinations checked: %d   ·   Passed first checks: %d"):format(pairs.checked,pairs.offers),
@@ -439,7 +490,10 @@ local function reserveReport(search,model,key,parts)
     local eligible,lines,count={},{},0
     for _,m in ipairs(search.eligible) do if m.id then eligible[m.id]=true end end
     for _,group in ipairs(groups) do
-        lines[#lines+1]=group.name.." × "..#group.members
+        local plan=search.wantedRoute.goals[group.id]
+        local reason=plan.singleReserve and tr("路线未齐，最多留 1 只","Incomplete · at most 1 held")
+            or tr("按配方用量预留","Recipe quantities")
+        lines[#lines+1]=group.name.." × "..#group.members..(#group.members>0 and "  ·  "..reason or "")
         for _,item in ipairs(group.members) do
             if eligible[item.monster.id] then count=count+1 end
         end
@@ -451,7 +505,39 @@ local function reserveReport(search,model,key,parts)
     return {label=title,text=table.concat(lines,"\n"),role="value"}
 end
 
-function M.preview(p,reserveKey)
+-- Build this once per preview, from the same roster and checked rows that
+-- the player is reviewing. Opening the report never starts a new scan.
+local function routeNotice(p,notices,moleDlc)
+    local search=p.search
+    if not search.wantedRoute then return nil,"" end
+    local status=require("rare_route_status")
+    local targets=status.targets(search)
+    if not targets[1] then return nil,"" end
+    local claims={}
+    local hints=require("wanted_view").scouting(search.raw,search.db,
+        {wantedEnabled=true,wantedSpecies=targets,moleDlc=moleDlc},search.wantedRoute,p.rows,nil,nil,claims)
+    local sections,shown,brief={},claims.guided or {},nil
+    for _,goal in ipairs(hints) do
+        local a=goal.advice
+        shown[goal.id]=a.complete
+        brief=brief or goal.name.." · "..a.brief
+        sections[#sections+1]={label=goal.name,role="gold",portraitKind=goal.id,members=a.items,scouting=true}
+    end
+    local paused=status.summary(search,nil,notices,shown)
+    local details
+    if notices[1] then
+        local first=notices[1]
+        local plan=search.wantedRoute.goals[first.portraitKind]
+        details={screen="eligibility",title=tr("路线详情","Route details"),sections=notices,
+            brief=first.label.." · "..(status.brief(plan,search.db) or first.text)}
+    end
+    if claims.batchNote then table.insert(sections,1,{label=tr("抓怪指引","Scouting guide"),text=claims.batchNote,role="warn"}) end
+    if not brief then return details,paused,claims end
+    return {screen="eligibility",title=tr("抓怪指引","Scouting guide"),brief=brief,
+        sections=sections,scouting=true,details=details},paused,claims
+end
+
+function M.preview(p,reserveKey,moleDlc)
     local modes={all=tr("全选","Select all"),manual=tr("手动选择","Custom selection"),upgrades=tr("只选有进化的配对","Select evolutions"),graduates=tr("只选新增毕业技能","Select endgame gains")}
     local s=p.scope
     local hasExclusions=s.excluded and next(s.excluded)~=nil
@@ -471,7 +557,7 @@ function M.preview(p,reserveKey)
     if p.report then
         local g=p.report
         parts[#parts+1]=(tr("定向培育 · %s　现有 %d 份，合成后预计 %d 份，目标 %d 份","Target: %s   ·   Owned: %d   ·   After synthesis: %d   ·   Goal: %d")):format(label(p.search.db.skills,g.target),g.before,g.after,g.wanted)
-    else parts[#parts+1]=tr("清理牧场","Paddock cleanup") end
+    else parts[#parts+1]=tr("清理＋满足预留","Cleanup + reserves") end
     if p.search.wantedRoute then
         local count=0
         for _,r in ipairs(p.rows) do if r.wantedTarget then count=count+1 end end
@@ -502,7 +588,7 @@ function M.preview(p,reserveKey)
         {label=tr("已选配对","Selected pairs"),value=("%d / %d"):format(#p.rows,#s.base)},
         {label=tr("计划投入","Planned SP"),value=points..tr(" 点","")},{label=tr("技能进化","Evolutions"),value=upgrades..tr(" 条","")}}
     local reserved=reserveReport(p.search,model,reserveKey,parts)
-    if p.search.filterCounts then model.metrics[1].report=eligibility(p.search.filterCounts,reserved) end
+    if p.search.filterCounts then model.metrics[1].report=eligibility(p.search.filterCounts,reserved,p.search) end
     if #s.base>0 then
         -- Facets narrow the displayed list only. The original selection
         -- actions and the confirm screen always describe the whole batch.
@@ -518,8 +604,9 @@ function M.preview(p,reserveKey)
     end
     model.description=table.concat(parts,tr("　｜　","   |   "))
     local empty=#s.base==0 and not hasExclusions and not p.resume
-    local notices=empty and {}
-    local paused=require("rare_route_status").summary(p.search,nil,notices)
+    local notices={}
+    local paused
+    model.routeNotice,paused,model.scoutClaims=routeNotice(p,notices,moleDlc)
     model.previewNotice=paused~="" or p.report~=nil or p.resume or p.search.reused or s.mode=="upgrades" or s.mode=="graduates"
     if paused~="" then model.description=paused.."\n"..model.description end
     -- A scan with no offers has no list to page through. Show the same
@@ -533,7 +620,7 @@ function M.preview(p,reserveKey)
         local report={{label=title,text=context,role="gold"}}
         local counts=model.metrics[1].report
         for _,item in ipairs(counts and counts.sections or {}) do
-            if item.kind=="unmatched" or item.kind=="checks" or
+            if item.kind=="unmatched" or item.kind=="twoSkill" or item.kind=="checks" or
                 (item.kind=="exclusions" and #p.search.eligible<2) then
                 report[#report+1]=item
             end
@@ -567,18 +654,30 @@ function M.preview(p,reserveKey)
         local grade=grades[r.rank] or "?"
         local fusion=#(r.combinations or {})>0
         local tag=fusion and tr(" · 双材料"," · Fusion") or ""
-        local targetName
+        local targetName,routeBadge,routeFor
         if r.wantedTarget then
             targetName=label(p.search.db.species,r.wantedTarget)
             sections[#sections+1]={kind="target",label=tr("想要的怪物","Wanted monsters"),text=targetName,role="ok",portraitKind=portraitKind(r.wantedTarget)}
             tag=tag..(r.wantedFinal and tr(" · 最终目标"," · Goal") or tr(" · 路线材料"," · Ingredient"))
+        elseif r.routeCarry or r.routeSwap then
+            -- These cleanup pairs protect a material without advancing a goal.
+            -- Both offspring card views render ordinary notes, not target badges.
+            local id=r.routeCarry or r.routeSwap
+            routeFor=label(p.search.db.species,id)
+            routeBadge=r.routeCarry and tr("同种接替","Same species") or tr("另有预留","Spare held")
+            local title=routeBadge.." · "..routeFor
+            local note=r.routeCarry and tr("子代将接替同种材料。练到亲本最低等级后重新搜索。","The offspring replaces a parent of the same species. Train it to the minimum parent level, then search again.")
+                or tr("已为该目标另留一只合格亲本。本对不计入路线进度。","Another eligible parent is reserved for this goal. This pair does not advance the route.")
+            table.insert(sections,1,{kind="routeReserve",label=title,text=note,role="value",portraitKind=portraitKind(id)})
+            tag=tag.." · "..title
         end
         local heading=tr("%s　%s 级","%s   Rank %s"):format(r.name,grade)
         local newEntry=checked and discoveries[r.species]==r.a
         local badge=newEntry and ("["..tr("新图鉴","New entry").."] ") or ""
         model.rows[i]={id=base.a,label=("%d. %s%s [%s]%s"):format(i,badge,r.name,grade,tag),heading=heading..(actual and ("  +"..actual) or ""),
             portraitKind=portraitKind(r.species),name=r.name,grade=grade,plus=actual,cost=r.cost or r.spend or 0,
-            targetName=targetName,material=not not r.wantedTarget and not r.wantedFinal,finalGoal=not not (r.wantedTarget and r.wantedFinal),
+            targetName=targetName,routeBadge=routeBadge,routeFor=routeFor,
+            material=not not r.wantedTarget and not r.wantedFinal,finalGoal=not not (r.wantedTarget and r.wantedFinal),
             newEntry=newEntry,fusion=fusion,evolved=#(r.upgrades or {})>0,
             facets={material=not not r.wantedTarget and not r.wantedFinal,newEntry=newEntry,evolved=#(r.upgrades or {})>0},
             selected=checked,sections=sections,parents=names[1].." × "..names[2],parentNames=names,parentKinds=kinds,
@@ -597,7 +696,7 @@ function M.preview(p,reserveKey)
     return model
 end
 local function releaseAction(id,name,target)
-    local a=destructive(id,name,target.."\n\n"..tr("解除后，这些亲本可用于清理牧场和其他目标。其他保护规则仍然有效。",
+    local a=destructive(id,name,target.."\n\n"..tr("解除后，这些亲本可用于普通配对和其他目标。其他保护规则仍然有效。",
         "These parents can be used for paddock cleanup and other goals. All other protections still apply."))
     a.confirmTitle=tr("解除材料预留","Release materials")
     a.confirmLabel=name
@@ -651,10 +750,20 @@ function M.materials(raw,db,locks)
             detail=#names>0 and table.concat(names,"\n\n") or tr("当前没有可预留的实际亲本","No current parents can be reserved."),
             detailActions={releaseAction("unlock",tr("解除材料预留","Release materials"),title.."  ("..#names..")")}}
     end
-    return {screen="locks",title=tr("已锁材料","Locked parents"),rows=rows,
-        description=tr("为技能目标锁定的亲本不会用于清理牧场或其他目标。","Parents locked for a talent goal are skipped during cleanup and for other goals."),
-        emptyText=tr("先选择技能目标，再在培养步骤中预留亲本。","Choose a talent goal, then reserve parents in Breeding steps."),
+    local model={screen="locks",title=tr("已锁亲本","Locked parents"),rows=rows,
+        description=tr("这里只列出为技能目标锁定的个体。图鉴材料请看「怪物」下的「进化线预留」。","Only parents locked for talent goals appear here. For Monsterpedia ingredients, see Route reserves under Monsters."),
+        emptyText=tr("还没有锁定亲本。选择技能目标并预览后，在「培养步骤」中锁定亲本。","Choose a talent goal, then reserve parents in Breeding steps."),
         actions={action("goals",tr("选择技能目标","Choose talent goal")),action("back",tr("返回预览","Back to preview"))}}
+    if not rows[1] then
+        model.sections={
+            {label=tr("技能目标","Talent goal"),text=model.emptyText,role="gold"},
+            {label=tr("技能预留","Talent reserves"),text=tr("合成后保住设定的技能份数。想补齐缺少的份数，请选择具体技能目标。","Protect existing copies up to the reserve. Select a talent goal to breed missing copies."),role="ok"},
+            {label=tr("进化线预留","Route reserves"),text=model.description,role="sky"},
+        }
+        model.description=nil
+        table.insert(model.actions,2,action("routeReserves",tr("进化线预留","Route reserves")))
+    end
+    return model
 end
 
 function M.settings(s)

@@ -258,7 +258,7 @@ function M.row(ui,b,r,twoLines,label)
         name:SetContent(b.label.w)
         pcall(function() name:SetClipping(1) end)
         pcall(function() b.label.w:SetTextOverflowPolicy(1) end)
-        local dual=r.newEntry and (r.material or r.finalGoal) and ui.width>=1010
+        local dual=r.newEntry and (r.material or r.finalGoal or r.routeBadge) and ui.width>=1010
         name:SetMaxDesiredWidth(math.max(77,(ui.width-920)*.5+(dual and 95 or 159)))
         U.vcenter(heading:AddChildToHorizontalBox(name))
         local bg=("badge"..r.grade)
@@ -275,17 +275,18 @@ function M.row(ui,b,r,twoLines,label)
         end
     end
     if twoLines then
-        local sub=label(r.parents,11,"hint").w
+        local sub=label(r.routeFor and (r.routeFor.." · "..r.parents) or r.parents,11,"hint").w
         pcall(function() sub:SetTextOverflowPolicy(1) end)
         stack:AddChildToVerticalBox(sub)
     end
     if pair and ui.width>=870 then
         local add=ui.art.tag
-        local dual=r.newEntry and (r.material or r.finalGoal) and ui.width>=1010
+        local dual=r.newEntry and (r.material or r.finalGoal or r.routeBadge) and ui.width>=1010
             and (require("synth_locale").current():match("^zh") or ui.width>=1280)
         if dual then add(strip,tr("新图鉴","New entry"),"accent","tagTeal","book") end
         if r.material or r.finalGoal then
             add(strip,r.finalGoal and tr("目标","Goal") or tr("路线材料","Ingredient"),"rankX","tagGold",r.finalGoal and "target" or "path")
+        elseif r.routeBadge then add(strip,r.routeBadge,"accent","tagTeal","lock")
         elseif r.newEntry then add(strip,tr("新图鉴","New entry"),"accent","tagTeal","book")
         elseif r.evolved then add(strip,tr("进化","Evolution"),"rankS","tagViolet","evo")
         elseif ui.width>=960 then add(strip,tr("普通","Standard"),"sky","tagPlain","pair") end

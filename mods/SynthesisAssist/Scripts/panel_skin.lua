@@ -1,7 +1,7 @@
 -- Full-bleed glass washes. Slate draws the rim and corners in logical units.
 -- A Box brush can collapse to its centre UVs on the game's reflected brushes.
 local M={}
-local textures={}
+local window
 local reported={}
 local white={R=1,G=1,B=1,A=1}
 local ice={.65,.94,1}
@@ -36,9 +36,43 @@ local function report(key,message)
     end
 end
 
-function M.reset() textures={} end
+-- A Lua UObject wrapper does not keep an imported texture alive. Once the
+-- last visible brush goes away, IsValid() can even succeed for a different
+-- texture reusing the same address. Keep one real Image brush per PNG under
+-- the window's collapsed layer. No references survive closing the window.
+function M.reset(layer)
+    if layer==nil or (window and rawequal(window.layer,layer)) then window=nil end
+end
+
+function M.beginWindow(U,previous)
+    if previous then
+        if not window or not rawequal(window.layer,previous) then return end
+        window.tree=U.tree
+        return previous
+    end
+    M.reset()
+    local ok,layer=pcall(function()
+        local box=U.construct("VerticalBox")
+        box:SetVisibility(U.COLLAPSED)
+        return box
+    end)
+    if not ok then return end
+    window={layer=layer,U=U,tree=U.tree,textures={}}
+    return layer
+end
+
+local function retain(owner,t)
+    local image=owner.U.construct("Image")
+    image:SetBrushFromTexture(t,false)
+    assert(owner.U.valid(owner.layer:AddChildToVerticalBox(image)))
+end
+
 local function texture(pc,name)
-    local cached=textures[name]
+    local owner=window
+    -- A progress strip can start building before the old panel is removed.
+    -- Do not retain its controls or textures in the old widget tree.
+    if owner and owner.U.tree and not rawequal(owner.U.tree,owner.tree) then owner=nil end
+    local cached=owner and owner.textures[name]
     if cached==false then return end
     if cached and cached:IsValid() then return cached end
     local path=package.searchpath("panel_skin",package.path)
@@ -47,8 +81,11 @@ local function texture(pc,name)
     local lib=StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
     if not lib or not lib:IsValid() then return end
     local t=lib:ImportFileAsTexture2D(pc,dir..name..".png")
-    if t and t:IsValid() then textures[name]=t; return t end
-    textures[name]=false
+    if t and t:IsValid() then
+        if owner and owner.U.tree and pcall(retain,owner,t) then owner.textures[name]=t end
+        return t
+    end
+    if owner then owner.textures[name]=false end
 end
 
 local function paint(brush,t,name,brightness,alpha)

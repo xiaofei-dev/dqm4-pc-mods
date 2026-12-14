@@ -28,6 +28,10 @@ function M.copy(p)
         protectFavorite=p.protectFavorite~=false,protectMaxPlus=max<100,
         thresholds={},wantedSpecies=not p.onlyTwoSkills and p.wantedSpecies or {},
         wantedIgnoreLimits=p.wantedIgnoreLimits==true and not p.onlyTwoSkills}
+    result.treeLocks={}
+    for _,goal in ipairs(result.wantedSpecies) do
+        if type(p.treeLocks)=="table" and p.treeLocks[goal]==true then result.treeLocks[goal]=true end
+    end
     for id,n in pairs(p.thresholds or {}) do
         if type(id)~="string" or id=="" or math.type(n)~="integer" or n<0 then return nil,tr("技能预留设置无效", "Invalid talent reserve settings.") end
         if n>0 then result.thresholds[id]=n end

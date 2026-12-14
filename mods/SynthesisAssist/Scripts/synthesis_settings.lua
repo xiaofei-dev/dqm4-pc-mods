@@ -18,6 +18,7 @@ local priorityKey="@settings.priority."
 -- Older builds reject a fifth @settings.priority.* entry. They preserve this
 -- separate insertion point when they save other settings after a rollback.
 local enhancementKey="@settings.enhancementPosition"
+local treeKey="@settings.treeLock."
 local wantedKey="@settings.wanted."
 local wantedEnabledKey="@settings.enableWanted"
 local rareConsentKey="@settings.rareEntryConsent"
@@ -30,15 +31,18 @@ local endgame=require("endgame_skills")
 local function fresh()
     return {minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,protectMaxPlus=true,
         onlyTwoSkills=false,overrides={},generation=0,
-        priorities=priorities.normalize(),wantedEnabled=false,wantedIgnoreLimits=false,wantedSpecies={}}
+        priorities=priorities.normalize(),wantedEnabled=false,wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
 end
 function M.policy(settings,db,index,registered)
     local p={minLevel=settings.minLevel or 10,maxPlus=settings.maxPlus,maxPointGap=settings.maxPointGap,protectTeam=settings.protectTeam,
         protectFavorite=settings.protectFavorite,protectMaxPlus=settings.protectMaxPlus~=false,
         onlyTwoSkills=settings.onlyTwoSkills==true,thresholds={},
-        priorities=priorities.normalize(settings.priorities),wantedIgnoreLimits=false,wantedSpecies={}}
+        priorities=priorities.normalize(settings.priorities),wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
     if settings.wantedEnabled and not p.onlyTwoSkills then
         p.wantedSpecies=speciesGraph.goals(db,settings.wantedSpecies,registered)
+        for _,id in ipairs(p.wantedSpecies) do
+            if (settings.treeLocks or {})[id] then p.treeLocks[id]=true end
+        end
         p.wantedIgnoreLimits=settings.wantedIgnoreLimits==true
     end
     p.suggested,p.reserveDetails=endgame.minimums(db,index)
@@ -72,7 +76,10 @@ local function encode(s)
     if s.wantedEnabled or s.legacyWanted then lines[#lines+1]="1\t"..wantedEnabledKey end
     if s.wantedEnabled then lines[#lines+1]="1\t"..rareConsentKey end
     if s.wantedIgnoreLimits then lines[#lines+1]="1\t"..wantedLimitsKey end
-    for _,id in ipairs(s.legacyWanted or s.wantedSpecies) do lines[#lines+1]="1\t"..wantedKey..id end
+    for _,id in ipairs(s.legacyWanted or s.wantedSpecies) do
+        lines[#lines+1]="1\t"..wantedKey..id
+        if s.wantedEnabled and (s.treeLocks or {})[id] then lines[#lines+1]="1\t"..treeKey..id end
+    end
     local defaults=priorities.normalize()
     for i,id in ipairs(s.priorities) do
         if id~=defaults[i] then
@@ -148,6 +155,11 @@ local function decode(data)
         if id:sub(1,#priorityKey)==priorityKey then
             if n<1 or n>4 or order[n] then return end
             order[n]=id:sub(#priorityKey+1)
+            s.overrides[id]=nil
+        elseif id:sub(1,#treeKey)==treeKey then
+            local species=id:sub(#treeKey+1)
+            if not validId(species) or n~=1 then return end
+            s.treeLocks[speciesGraph.selectionId(species)]=true
             s.overrides[id]=nil
         elseif id:sub(1,#wantedKey)==wantedKey then
             local species=id:sub(#wantedKey+1)
@@ -300,9 +312,26 @@ function Store:setWanted(id,state,expectedGeneration,db,registered)
         table.sort(s.wantedSpecies)
     else
         if not active then return s end
+        s.treeLocks[id]=nil
         table.remove(s.wantedSpecies,active)
     end
     return publish(self,s)
+end
+function Store:setTreeLock(id,enabled,generation,db,registered)
+    local s,err=self:read()
+    if not s then return nil,err end
+    if generation~=s.generation then
+        return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
+    end
+    if s.wantedEnabled and type(enabled)=="boolean" and validId(id) and #treeKey+#id<=512 then
+        for _,goal in ipairs(speciesGraph.goals(db,s.wantedSpecies,registered)) do
+            if id==goal then
+                s.treeLocks[id]=enabled or nil
+                return publish(self,s)
+            end
+        end
+    end
+    return nil,tr("无效的怪物目标。","Invalid monster goal.")
 end
 function Store:enableWanted(enabled,expectedGeneration)
     local s,err=self:read()
@@ -316,6 +345,7 @@ function Store:enableWanted(enabled,expectedGeneration)
     if s.wantedEnabled==enabled and not s.legacyWanted then return s end
     s.wantedSpecies=enabled and (s.legacyWanted or s.wantedSpecies) or {}
     s.legacyWanted=nil
+    if not enabled then s.treeLocks={} end
     s.wantedEnabled=enabled
     return publish(self,s)
 end
@@ -332,7 +362,7 @@ function Store:setWantedIgnoreLimits(enabled,expectedGeneration)
 end
 function Store:quota(id,value)
     if not validId(id) or id==onlyTwoKey or id==allowMaxPlusKey or id==retiredRankKey or id==minLevelKey or id==pauseKey or id==enhancementKey or id:sub(1,#priorityKey)==priorityKey or
-        id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+        id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#treeKey)==treeKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
     local s,err=self:read()
     if not s then return nil,err end
     s.overrides[id]=value

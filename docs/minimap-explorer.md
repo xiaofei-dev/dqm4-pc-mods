@@ -1,10 +1,13 @@
 # Minimap Explorer
 
-**Beta · 1.0.3 · Build 016.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
+**Beta · 1.0.5 · Build 018.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
 
 Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
 
-**Looking for mini medals?** Leave **Mini medals** on and turn off the other four categories on the tab for the map you want to filter. A confirmed reward gets a larger gold medal icon in place of the chest or object icon. Medals draw above chests, and smaller resource markers keep crowded areas readable. The marker disappears after collection. A random container keeps its ordinary category until the game confirms a medal.
+**General → Medal highlights** defaults to **Always on**. Both maps mark confirmed medals, pending rewards and live disguised chests alongside your other markers. You can still turn off **Mini medals** separately on either map.
+
+- **Medals only on area map** opens the area map on the medal filter each time. Press F7 once to return to the normal categories for that visit. The minimap keeps its usual categories and medal highlights.
+- **F7 only** keeps confirmed medals gold during normal play. Open the area map and press F7 for pending rewards and disguised chests.
 
 | Category | What it shows |
 | --- | --- |
@@ -28,7 +31,20 @@ In dungeons, overlapping walkways can share a single map. The mod checks nearby 
 
 With the area map open, press **F7** to cycle through **My settings → Mini medals → All chests → Gathering spots → Searchable objects → My settings**. The filter skips disabled groups. **All chests** combines the chest types you enabled. A group can be empty if no matching locations are known on that floor.
 
-The filter label shows the current selection. You can change floors without losing the filter. Closing the map or changing Mod Hub settings restores **My settings**. F7 leaves the minimap and your saved switches unchanged.
+**Mini medals** shows the reward check for the selected floor. Gold always means a confirmed reward.
+
+| Marker or count | Meaning |
+| --- | --- |
+| Gold star | An uncollected fixed medal or a verified medal in this roll. |
+| Blue question mark | A possible medal location whose current reward has yet to be confirmed. |
+| Red exclamation mark | A live monster disguised as a chest. Battle drops are separate from confirmed medals. |
+| Other rolls | The current reward is something else. These containers stay off the medal filter. |
+| Searched | Containers already searched, including ones that gave an ordinary item. This counts locations, not medals earned. |
+| Unplaced | The mod lacks a usable position for a confirmed or pending point. This is a subset of the counts above. |
+
+A visit can teach the minimap the position of a pot even if you never open the area map. Only the coordinates are saved. The reward is checked again after travel, collection and refills.
+
+The filter label shows the current selection. You can change floors without losing the filter. Closing the map or changing Mod Hub settings restores your chosen opening mode. F7 leaves the minimap and your saved switches unchanged.
 
 **Coverage depends on the loaded area.** Gathering spots and searchable objects come from objects the game has loaded on your current floor. Chests and medals can also use spawn positions the game has loaded or your installation has already observed. Unvisited or unloaded floors may have few or no markers. Visit the floor to check its live objects. Markers may disappear briefly while the next floor loads.
 
@@ -36,12 +52,12 @@ The filter label shows the current selection. You can change floors without losi
 
 Hold **RB (R1)** and click **L3** outside battle. Select **Minimap Explorer** with the D-pad and press **A**. Use **LB/RB** to switch tabs and **D-pad up/down** to select a row. Press left/right to change range, size or language and **A** to toggle markers. Press **B** twice to return to the game.
 
-Use the game's normal controls to pan, zoom and switch floors. The temporary F7 filter is a keyboard shortcut. On a controller, use the **Area map** tab in Mod Hub to choose categories.
+Use the game's normal controls to pan, zoom and switch floors. The temporary F7 filter is a keyboard shortcut. On a controller, choose **General → Medal highlights** with D-pad left or right. Use the **Area map** tab to choose categories.
 
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.3.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.5.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
 3. Start the game and open **Minimap Explorer** in Mod Hub. Check the **Minimap** and **Area map** controls on the same page.
 
 The menu starts in English. Open **General → Language** and use the arrows to switch the menu and its status messages. Mod Hub remembers your choice for Minimap Explorer. Available languages are English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Each appears under its own name.

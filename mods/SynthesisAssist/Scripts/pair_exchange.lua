@@ -257,7 +257,7 @@ end
 -- species and follow the displaced births, even if no two parents are free.
 -- Only actual scanned offers are indexed. A route must get the same births,
 -- and its held individuals and four-grandparent carriers cannot move.
-function M.discover(s,rows,review)
+function M.discover(s,rows,review,materialPairs)
     local input,route=s.input,s.wantedRoute or {}
     local held,fixed=route.held or {},route.pedigreePins or {}
     local shared={}
@@ -278,12 +278,14 @@ function M.discover(s,rows,review)
     end
     local function blocked(id) return held[id] or fixed[id] end
     local offered={}
-    for i,e in ipairs(input.pairs) do
-        if i%128==0 then input.pulse() end
-        for _,c in ipairs(e.children) do
-            if not known[c.species] and not offered[c.species] then
-                stats.offered=stats.offered+1
-                offered[c.species]=true
+    for _,pool in ipairs({input.pairs,materialPairs}) do
+        for i,e in ipairs(pool) do
+            if i%128==0 then input.pulse() end
+            for _,c in ipairs(e.children) do
+                if not known[c.species] and not offered[c.species] then
+                    stats.offered=stats.offered+1
+                    offered[c.species]=true
+                end
             end
         end
     end

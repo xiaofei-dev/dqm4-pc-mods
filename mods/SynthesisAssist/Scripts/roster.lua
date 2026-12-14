@@ -51,8 +51,10 @@ local function parse(raw)
     return {monsters=monsters, registered=registered,pairSession=pairSession,nativeRoster=true}
 end
 
--- Only call synchronously on the game thread with the mating screen open.
-local failures={roster_snapshot="roster",roster_pairs="preview",roster_skills="inherit",roster_skill_caps="inherit"}
+-- Call synchronously on the game thread. The field uses scoutSnapshot
+-- for polling and taskSnapshot for an explicit request. Breeding operations
+-- still require the mating screen.
+local failures={roster_snapshot="roster",roster_scout_snapshot="roster",roster_pairs="preview",roster_skills="inherit",roster_skill_caps="inherit"}
 local function invoke(name,...)
     if not bindings[name] then
         local path=package.searchpath("roster",package.path)
@@ -79,6 +81,103 @@ function M.snapshot()
     local ok,result=pcall(parse,raw)
     if ok then return result end
     return nil,feedback.report(result,"roster")
+end
+
+-- Read-only inventory, not enough evidence to start or resume synthesis.
+-- The native reader only emits complete rows and a final save generation.
+local function traineeIds(tracked)
+    if type(tracked)~="table" then return end
+    local ids={}
+    for uid,watch in pairs(tracked) do
+        if watch and type(uid)=="string" and #uid<=16 and uid:match("^[1-9a-f][0-9a-f]*$") then
+            ids[#ids+1]=uid
+            if #ids>8192 then return end
+        end
+    end
+    if #ids>0 then
+        table.sort(ids)
+        return table.concat(ids,",")
+    end
+end
+
+local function scoutSnapshot(tracked)
+    local idsForLevel=traineeIds(tracked)
+    local raw,err
+    if idsForLevel then raw,err=invoke("roster_scout_snapshot",idsForLevel)
+    else raw,err=invoke("roster_scout_snapshot") end
+    if not raw then return nil,err end
+    local version,rows,session=raw:match("^SCOUT([123])\n(.*\n)S\t([1-9a-f][0-9a-f]*)\n$")
+    assert(rows and #session<=16,"invalid field roster session")
+    local monsters,registered,ids,names={},{},{},{}
+    for line in rows:gmatch("([^\n]*)\n") do
+        -- Legacy snapshots leave all three protection flags unknown (nil).
+        local id,key,level,favorite,party,reserve
+        if version~="1" then
+            local value
+            if version=="3" then
+                id,key,value,favorite,party,reserve=line:match("^M\t([1-9a-f][0-9a-f]*)\t([0-9a-f]+)\t([^\t]+)\t([01])\t([01])\t([01])$")
+                if id then
+                    favorite,party,reserve=favorite=="1",party=="1",reserve=="1"
+                    assert(not (party and reserve),"invalid field team flags")
+                end
+            else
+                id,key,value=line:match("^M\t([1-9a-f][0-9a-f]*)\t([0-9a-f]+)\t([^\t]+)$")
+            end
+            if id and value~="-" then
+                assert(#value<=3 and value:match("^[1-9][0-9]*$") and tonumber(value)<=100,"invalid field level")
+                if tracked and tracked[id] then level=tonumber(value) end
+            end
+        else
+            id,key=line:match("^M\t([1-9a-f][0-9a-f]*)\t([0-9a-f]+)$")
+        end
+        if not id then key=line:match("^K\t([0-9a-f]+)$") end
+        assert(key and #key<=510,"invalid field roster row")
+        local kind=names[key]
+        if not kind then
+            kind=unhex(key)
+            assert(not kind:find("%z"),"invalid field species")
+            names[key]=kind
+        end
+        if id then
+            assert(#id<=16 and not ids[id],"invalid field monster ID")
+            ids[id]=true
+            monsters[#monsters+1]={id=id,kind=kind,level=level,favorite=favorite,party=party,reserve=reserve}
+        else
+            assert(not registered[kind],"duplicate field registration")
+            registered[kind]=true
+        end
+    end
+    assert(#monsters>0,"empty field roster")
+    return {monsters=monsters,registered=registered,pairSession=session}
+end
+
+function M.scoutSnapshot(tracked)
+    local ok,snapshot,err=pcall(scoutSnapshot,tracked)
+    if not ok then return nil,feedback.report(snapshot,"roster") end
+    return snapshot,err
+end
+
+-- A single inventory read is needed for actual levels, plus values, and
+-- talent/lock fingerprints. The roster reader does not query any pairs.
+-- Check ownership and team flags against the lightweight field reader
+-- before publishing. Never hand the result to a batch or a preview.
+function M.taskSnapshot()
+    local first=M.scoutSnapshot()
+    if not first or not first.pairSession then return end
+    local raw=M.snapshot()
+    if not raw or raw.pairSession~=first.pairSession then return end
+    local tail=M.scoutSnapshot()
+    if not tail or tail.pairSession~=raw.pairSession or #tail.monsters~=#raw.monsters then return end
+    local by={}
+    for _,m in ipairs(tail.monsters) do by[m.id]=m end
+    for _,m in ipairs(raw.monsters) do
+        local t=by[m.id]
+        if not t or t.kind~=m.kind or t.party~=m.party or t.reserve~=m.reserve or t.favorite~=m.favorite then return end
+    end
+    for k in pairs(raw.registered) do if not tail.registered[k] then return end end
+    for k in pairs(tail.registered) do if not raw.registered[k] then return end end
+    raw.nativeRoster=nil
+    return raw
 end
 
 -- Each result array is in the order returned by the game's preview.

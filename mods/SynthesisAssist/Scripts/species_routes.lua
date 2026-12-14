@@ -3,6 +3,17 @@ local pedigree=require("species_pedigree")
 local safety=require("parent_policy")
 local prefs=require("synthesis_priorities")
 local M={remember=pedigree.remember}
+local function burden(snapshot,m)
+    if not m then return 0 end
+    local quota=snapshot.parentContext.quota or {}
+    local terminal=snapshot.terminal or {}
+    local n=0
+    for _,s in ipairs(m.skills or {}) do
+        local id=type(s)=="table" and s.id or s
+        if quota[id]==0 or terminal[id] then n=n+1 end
+    end
+    return n
+end
 local function copy(t)
     local r={}
     for k,v in pairs(t) do r[k]=v end
@@ -79,7 +90,7 @@ end
 
 -- Species are addressed by live IDs. The grammar supplies future ingredients;
 -- only actual offers from this search may be turned into executable rows.
-local function context(scan,offers,graph,rejected,targets,diagnostic,occupied)
+local function context(scan,offers,graph,rejected,targets,diagnostic,occupied,forecastLevels)
     local c={g=graph,live={},owned={},direct={},groups={},excluded={},registered=scan.raw.registered or {},
         pulse=scan.input.pulse or function() end, priorities=scan.input.priorities,stock={},draws={}}
     local filter=scan.input.parentContext
@@ -91,12 +102,15 @@ local function context(scan,offers,graph,rejected,targets,diagnostic,occupied)
     c.rules=graph.rules
     local ancestry=scan.raw.pedigree or pedigree.known(scan.raw)
     c.scan,c.ancestry=scan,ancestry
+    c.excludedCounts={}
     for _,m in ipairs(scan.raw.monsters) do
         if m.level<c.level or (c.cap and m.plus>c.cap) then c.mayDiagnose=true end
         c.live[m.id]=m
         c.stock[m.kind]=(c.stock[m.kind] or 0)+1
         local train=m
-        if diagnostic and m.level<c.level then
+        -- Forecast a low-level ingredient without changing its real level or
+        -- making it eligible for a live pair. inspectRoute pauses this tree.
+        if (diagnostic or forecastLevels) and m.level<c.level then
             train=setmetatable({level=filter.policy.minLevel or 10},{__index=m})
         end
         if safety.eligible(train,policy,filter.quota) and not occupied[m.id] and not (filter.blocked and filter.blocked[m.id]) then
@@ -113,6 +127,10 @@ local function context(scan,offers,graph,rejected,targets,diagnostic,occupied)
                 or not safety.structural(train,policy) and "filter" or "reserve"
             c.excluded[m.kind]=c.excluded[m.kind] or {}
             c.excluded[m.kind][reason]=true
+            local counts=c.excludedCounts[m.kind] or {}
+            counts[reason]=(counts[reason] or 0)+1
+            c.excludedCounts[m.kind]=counts
+            if reason=="training" then c.lowTraining=true end
         end
     end
     -- Cleanup still sees every native offer. Only index births usable in a
@@ -155,7 +173,36 @@ local function context(scan,offers,graph,rejected,targets,diagnostic,occupied)
             end
         end
     end
-    for _,list in pairs(c.owned) do table.sort(list,function(a,b) return a.level>b.level or (a.level==b.level and a.id<b.id) end) end
+    -- A pedigree child must breed once more. Rebuilding a blocked
+    -- pedigree with the same protected talents can repeat forever.
+    -- Prefer lighter copies for that slot, retaining native offer order
+    -- on ties. No ordinary species priorities or reserves are changed.
+    local weight={}
+    for uid,m in pairs(c.live) do weight[uid]=burden(scan.input,m) end
+    for id,list in pairs(c.owned) do
+        local carrier=graph.carriers[id] or carrierByKind[id]
+        table.sort(list,function(a,b)
+            if carrier and weight[a.id]~=weight[b.id] then return weight[a.id]<weight[b.id] end
+            return a.level>b.level or (a.level==b.level and a.id<b.id)
+        end)
+    end
+    for id,list in pairs(c.direct) do
+        if graph.carriers[id] and #list>1 then
+            -- A failed inheritance belongs to one pair and one child.
+            -- Try another pair of actual grandparents before spending
+            -- every retry on the same two adults' remaining offspring.
+            for i,o in ipairs(list) do
+                local failed=rejected and rejected[o.a] and rejected[o.a][o.b]
+                local retries=0
+                if failed then for _ in pairs(failed) do retries=retries+1 end end
+                o.retries,o.load,o.order=retries,weight[o.a]+weight[o.b],i
+            end
+            table.sort(list,function(a,b)
+                if a.retries~=b.retries then return a.retries<b.retries end
+                return a.load<b.load or a.load==b.load and a.order<b.order
+            end)
+        end
+    end
     return c
 end
 
@@ -247,6 +294,7 @@ local function choice(c,id,used,avoided)
     local best
     for i,o in ipairs(opts or {}) do
         if i%128==0 then c.pulse() end
+        if best and o.load and (o.retries~=best.retries or o.load>best.load) then break end
         if not used[o.a] and not used[o.b] and not avoided[o] then
             if not best or prefs.precedes(o.child,best.child,c.draws,c.registered,c.stock,o.edge,c.priorities,best.edge)
                 or (not prefs.precedes(best.child,o.child,c.draws,c.registered,c.stock,best.edge,c.priorities,o.edge)
@@ -975,8 +1023,18 @@ end
 -- plain IDs only, never a UObject, an offer graph or a previous safety
 -- decision. A changed roster, filter or native result can invalidate it.
 local recent=setmetatable({},{__mode="k"})
+-- A cached preview can replace a more recently calculated variant. Keep
+-- the displayed recipe as the tie-breaker when the ranch next changes.
+function M.rememberHint(scan,hint)
+    if not scan.onlyPairs and not scan.resume then
+        scan.routeHint,recent[scan.db]=hint,hint
+    end
+end
 function M.forgetRoutes(db)
     if db then recent[db]=nil end
+end
+function M.forgetPlan(db,target)
+    if recent[db] then recent[db].plans[target]=nil end
 end
 local function shape(n)
     if n.already or n.future then return end
@@ -1068,6 +1126,16 @@ local function hold(info,target,uid,slot)
     info.goals[target].held[uid]=slot
 end
 
+-- Record how a leaf was bound before discarding the search tree. A slot
+-- label alone cannot distinguish a live pair from a remote requirement.
+local function deferred(d,uid,flexible,loose)
+    d.deferred=d.deferred or {}
+    d.deferred[uid]={family=flexible,loose=loose}
+end
+local function openSlot(g,out)
+    return not g.carriers[out] and not (g.gates and g.gates[out]) and not (g.lineage and g.lineage[out])
+end
+
 -- A proved shortage must not claim a whole speculative breeding tree.
 -- Keep only named stock on unambiguous branches, including existing
 -- carriers. Other viable routes, their skill checks and their holds win.
@@ -1080,7 +1148,7 @@ local function anchors(c,info,wanted)
         end
     end
     local path,empty={},{}
-    local function visit(target,id,slot)
+    local function visit(target,id,slot,loose)
         if empty[id] or path[id] or grammar.familySlot(id) then return false end
         local uid=free(id)
         if uid then
@@ -1090,6 +1158,7 @@ local function anchors(c,info,wanted)
             d.supplyHolds=d.supplyHolds or {}
             d.supplyHolds[target]=d.supplyHolds[target] or {}
             d.supplyHolds[target][uid]=true
+            if loose and not c.g.carriers[id] then deferred(d,uid,false,true) end
             return true
         end
         local rules=c.g.rules[id] or {}
@@ -1105,8 +1174,10 @@ local function anchors(c,info,wanted)
         end
         if not chosen then return false end
         path[id]=true
-        local a=visit(target,chosen[1],id)
-        local b=visit(target,chosen[2],id)
+        local looseA=openSlot(c.g,id) and not free(chosen[2])
+        local looseB=openSlot(c.g,id) and not free(chosen[1])
+        local a=visit(target,chosen[1],id,looseA)
+        local b=visit(target,chosen[2],id,looseB)
         path[id]=nil
         if not a and not b then empty[id]=true end
         return a or b
@@ -1116,7 +1187,7 @@ local function anchors(c,info,wanted)
         local d=info.goals[id]
         if d and d.feasibility and d.feasibility.impossible and not d.feasibility.partial then targets[#targets+1]=id end
     end
-    table.sort(targets)
+    table.sort(targets,c.byGrade)
     for _,id in ipairs(targets) do
         local f=info.goals[id].feasibility
         for i=1,f.shortageHave or 0 do
@@ -1128,12 +1199,74 @@ local function anchors(c,info,wanted)
     end
 end
 
+-- Explain the same preflight the scanner applied, without debiting it.
+-- A missing native offer alone is not proof that a talent would be lost.
+-- In a four-grandparent join either grandparent can be replaced by
+-- another copy of its species. Prefer relieving the larger talent burden.
+-- This describes only the scoutable adults, never the unnamed child.
+local function spareParents(snapshot,a,b,other)
+    local x,y=burden(snapshot,a),burden(snapshot,b)
+    if x+y==0 then return end
+    if y>x or (y==x and b.kind<a.kind) then a,b=b,a end
+    return {a.kind,b.kind,both=math.min(x,y)+(other or 0)>3}
+end
+
+local function blockedPair(c,a,b,step)
+    local _,reason=safety.pair(a,b,c.policy,c.quota)
+    if reason~="reserve" then return reason or "native" end
+    local need,slots={},0
+    for _,m in ipairs({a,b}) do
+        for _,skill in ipairs(m.skills) do
+            local id=type(skill)=="table" and skill.id or skill
+            if c.quota[id] then need[id]=(need[id] or 0)+1 end
+        end
+    end
+    local stock=c.scan.input.parentContext.stock
+    for id,n in pairs(need) do
+        if n>c.quota[id] then slots=slots+1 end
+        -- Even an ideal child can carry just one copy of this talent.
+        local have,minimum=stock and stock[id],c.policy.thresholds[id]
+        if n-1>c.quota[id] and have and have>=n and minimum and have-n+1<minimum
+            and (not step.reserveConflict or id<step.reserveConflict.id) then
+            step.reserveConflict={id=id,stock=have,after=have-n+1,minimum=minimum}
+        end
+    end
+    if slots>3 then step.requiredSlots=slots end
+    return reason
+end
+
+-- Snapshot only the constrained skills from the chosen schedule. The
+-- guide can then reprice each generation after applying the DLC setting
+-- without a native read or charging skills from a bypassed subtree.
+local function futureLimits(c,desc)
+    local terminal=c.scan.input.terminal or {}
+    if not desc.manual or not (next(c.quota or {}) or next(terminal)) then return end
+    local function load(uid)
+        local m=uid and c.live[uid]
+        if not m then return end
+        local counts
+        for _,skill in ipairs(m.skills or {}) do
+            local id=type(skill)=="table" and skill.id or skill
+            if c.quota[id] or terminal[id] then
+                counts=counts or {}
+                -- The final-tree check also protects graduates with
+                -- surplus copies. Match the pedigree burden estimate.
+                counts[id]=terminal[id] and 0 or c.quota[id]
+            end
+        end
+        return counts
+    end
+    for _,s in ipairs(desc.branches or {}) do
+        s.leftBudget,s.rightBudget=load(s.leftUid),load(s.rightUid)
+    end
+end
+
 local function pendingInputs(c,info)
     local busy=copy(info.held)
     for _,r in ipairs(info.rows) do busy[r.a],busy[r.b]=true,true end
     local targets={}
     for target in pairs(info.goals) do targets[#targets+1]=target end
-    table.sort(targets)
+    table.sort(targets,c.byGrade)
     local pools={}
     local function pool(slot)
         if pools[slot] then return pools[slot] end
@@ -1170,7 +1303,7 @@ local function pendingInputs(c,info)
         if uid and not flexible then
             record.held=record.held+1
         else
-            requests[#requests+1]={slot=slot,target=target,record=record,original=uid,order=#requests+1}
+            requests[#requests+1]={slot=slot,target=target,record=record,original=uid,order=#requests+1,loose=flexible}
             if uid then info.held[uid],d.held[uid],busy[uid]=nil,nil,nil end
         end
     end
@@ -1211,8 +1344,8 @@ local function pendingInputs(c,info)
         cache[id]=best
         return table.unpack(best)
     end
-    local function gather(target,id,depth,material)
-        if grammar.familySlot(id) then familyRequest(target,id);return end
+    local function gather(target,id,depth,material,loose)
+        if grammar.familySlot(id) then familyRequest(target,id,nil,loose);return end
         local m=available(id)
         if m then
             hold(info,target,m.id,material)
@@ -1221,6 +1354,7 @@ local function pendingInputs(c,info)
             desc.supplyHolds=desc.supplyHolds or {}
             desc.supplyHolds[material]=desc.supplyHolds[material] or {}
             desc.supplyHolds[material][m.id]=true
+            if not c.g.carriers[id] then deferred(desc,m.id,false,loose) end
             return
         end
         if id~=target and info.goals[id] then return end
@@ -1233,15 +1367,16 @@ local function pendingInputs(c,info)
                 and not (c.direct[id] and #c.direct[id]>0) then
                 -- Both actual adults are present but this scan had no native
                 -- offer. Report a known pair filter when it can be verified.
-                local _,reason=safety.pair(left,right,c.policy,c.quota)
-                desc.blockers[reason or "native"]=true
-                desc.blockedStep={a=left.kind,b=right.kind,out=id}
+                local step={a=left.kind,b=right.kind,out=id}
+                local reason=blockedPair(c,left,right,step)
+                desc.blockers[reason]=true
+                if not (desc.blockedStep and desc.blockedStep.stalled) then desc.blockedStep=step end
                 if desc.unresolved or desc.needs[id] and desc.missing==desc.needs[id] then
                     desc.blockers.missing=nil
                 end
             end
-            gather(target,r[1],depth-1,material)
-            gather(target,r[2],depth-1,material)
+            gather(target,r[1],depth-1,material,not right and openSlot(c.g,id))
+            gather(target,r[2],depth-1,material,not left and openSlot(c.g,id))
         end
     end
     for _,target in ipairs(targets) do
@@ -1289,6 +1424,10 @@ local function pendingInputs(c,info)
         if q.uid then
             hold(info,q.target,q.uid,q.slot)
             q.record.held=q.record.held+1
+            -- A family request created by the missing-supply search has
+            -- no individual in a forecast. Its family and rank still bind.
+            local d=info.goals[q.target]
+            if q.loose or (not q.original and d.missing>0) then deferred(d,q.uid,true,true) end
         end
         if q.original and q.uid~=q.original then
             -- The saved partial tree contained the previous individual.
@@ -1312,7 +1451,7 @@ local function pendingInputs(c,info)
 end
 
 local function inspectRoute(c,node,policy,desc)
-    local blockers={}
+    local blockers,stops={},{}
     local function record(reason,step)
         blockers[reason]=true
         if step and not desc.blockedStep then desc.blockedStep=step end
@@ -1348,7 +1487,8 @@ local function inspectRoute(c,node,policy,desc)
                 for reason in pairs(reasons) do record(reason,parent) end
             else record("missing",parent) end
         elseif n.first then
-            local step={a=species(n.first),b=species(n.second),out=species(n)}
+            local step={a=species(n.first),b=species(n.second),out=n.stalled and n.id or species(n),
+                stalled=n.stalled or nil}
             walk(n.first,step)
             walk(n.second,step)
             local model=c.allowTraining and predict(c,n)
@@ -1363,7 +1503,16 @@ local function inspectRoute(c,node,policy,desc)
                     end
                 end
             end
-            if n.stalled then record("native",step) end
+            if n.stalled then
+                local a,b=c.live[n.first.uid],c.live[n.second.uid]
+                if a and b then
+                    local reason=blockedPair(c,a,b,step)
+                    stops[n]=reason
+                    if not desc.blockedStep or not desc.blockedStep.stalled
+                        or (reason=="reserve" and not blockers.reserve) then desc.blockedStep=step end
+                    record(reason,step)
+                end
+            end
             if not policy.wantedIgnoreLimits then
                 enhancement(predict(c,n.first),step)
                 enhancement(predict(c,n.second),step)
@@ -1372,12 +1521,56 @@ local function inspectRoute(c,node,policy,desc)
     end
     walk(node)
     if next(blockers) then desc.manual,desc.blockers=true,blockers end
+    return stops
+end
+
+-- Only unregistered, explicitly requested entries can change the priority.
+-- Never reorder an already confirmed batch or change the user's target list.
+local function priorityX(scan,targets)
+    if scan.onlyPairs or scan.resume or #targets<2 then return end
+    local x,n={},0
+    for _,id in ipairs(targets) do
+        if grammar.grade(scan.db.species[id].rank)==9 then x[id],n=true,n+1 end
+    end
+    if n>0 and n<#targets then return x end
+end
+
+-- Compare complete, usable X routes before counting all goals. A shared
+-- birth registers that species once. Missing or unsafe trees earn nothing.
+local function xScore(info,x)
+    if not x then return 0 end
+    local born={}
+    for _,row in ipairs(info.rows) do
+        if x[row.species] then born[row.species]=true end
+    end
+    local complete,now,training=0,0,0
+    for id in pairs(x) do
+        local d=info.goals[id]
+        if born[id] then
+            complete,now=complete+1,now+1
+        elseif d and d.missing==0 then
+            if not d.manual then complete=complete+1
+            elseif d.blockers and next(d.blockers)=="training" and not next(d.blockers,"training") then
+                training=training+1
+            end
+        end
+    end
+    local base=grammar.maxGoals+1
+    return (complete*base+now)*base+training
 end
 
 local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allowTraining,proof)
     local g=grammar.build(scan.db,scan.input.pulse)
     local targets=grammar.goals(scan.db,wanted,scan.raw.registered)
-    local c=context(scan,offers,g,rejected,targets,diagnostic,occupied)
+    local x=priorityX(scan,targets)
+    local function byGrade(a,b)
+        if x and x[a]~=x[b] then return x[a]==true end
+        return a<b
+    end
+    if x then table.sort(targets,byGrade) end
+    local c=context(scan,offers,g,rejected,targets,diagnostic,occupied,allowTraining and x)
+    c.xGoals,c.byGrade,c.targetOrder=x,byGrade,targets
+    c.preference=function(a,b) return xScore(a,x)-xScore(b,x) end
     -- Include preparation joins and recursive visits across training,
     -- diagnostic and retry passes. The search budget is not a work total.
     local prior,pulse=scan.routeChecks or 0,c.pulse
@@ -1470,7 +1663,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         for _,id in ipairs(targets) do
             if #c.full[id]==0 then candidates[#candidates+1]=id end
         end
-        table.sort(candidates)
+        table.sort(candidates,byGrade)
         for _,id in ipairs(candidates) do
             local found=complete(c,{id},{},math.min(180000,800000//#candidates))
             if found then insert(c.full[id],found[1],c.width) end
@@ -1497,9 +1690,13 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         end
         if p then goals[#goals+1]={id=id,plan=p,continued=keep} end
     end
-    -- No slot in the preferences is privileged. Finish a reachable, short
-    -- route first; ties stay reproducible over language changes and restarts.
+    -- A complete X gets first use of competing parents. A speculative
+    -- shortage cannot push an executable route out of the schedule.
     table.sort(goals,function(a,b)
+        if x and x[a.id]~=x[b.id] then
+            if (a.plan.missing==0)~=(b.plan.missing==0) then return a.plan.missing==0 end
+            return x[a.id]==true
+        end
         if better(a.plan,b.plan) then return true end
         if better(b.plan,a.plan) then return false end
         if (not not a.continued)~=(not not b.continued) then return a.continued==true end
@@ -1512,7 +1709,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         c.hasBirth=false
         c.owned=setmetatable({},{__index=owned})
         local info={held={},steps={},rows={},goals={},pedigreePins={},plans={},activeParents={},trees={},order=order}
-        local blocked,produced,embedded,pinnedOffers={},{},{},{}
+        local blocked,produced,embedded={},{},{}
         local score={0,0,0,0,0,0}
         local conflict=false
         for _,goal in ipairs(order) do
@@ -1550,20 +1747,16 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                 local desc={remaining=p.steps,ready=p.ready,missing=p.missing,needs={},training={},branches={},held={},
                     minLevel=scan.input.parentContext.policy.minLevel or 10,unresolved=p.node.missing==true,
                     state=p.ready>0 and "ready" or (p.missing>0 and "missing" or "materials")}
-                inspectRoute(c,p.node,scan.input.parentContext.policy,desc)
+                local stops=inspectRoute(c,p.node,scan.input.parentContext.policy,desc)
                 if supplier and not goal.fixed then
                     desc.shared={[supplier.owner]=true}
                     desc.remaining=supplier.steps
-                    desc.ready=supplier.ready
+                    desc.ready=#supplier.rows
                     desc.state=desc.ready>0 and "ready" or "materials"
-                    local function credit(n)
-                        if n.offer then
-                            local row=pinnedOffers[n.offer]
-                            row.alsoTargets=row.alsoTargets or {}
-                            row.alsoTargets[goal.id]=true
-                        elseif n.first then credit(n.first);credit(n.second) end
+                    for _,row in ipairs(supplier.rows) do
+                        row.alsoTargets=row.alsoTargets or {}
+                        row.alsoTargets[goal.id]=true
                     end
-                    credit(supplier.node)
                     if supplier.node.first then desc.recipe={supplier.node.first.id,supplier.node.second.id} end
                 end
                 if not desc.manual then
@@ -1573,26 +1766,52 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                 info.plans[goal.id]=shape(p.node)
                 info.trees[goal.id]=p.node
                 info.goals[goal.id]=desc
-                local allowance=desc.manual and 0 or math.huge
-                local function collect(n,family,loose,output)
+                -- A fixed tree can still be waiting for training or a rule
+                -- change. Share only the rows actually scheduled for this
+                -- subtree. A forecast cannot claim a second goal's birth.
+                local shareable=goal.fixed and not desc.manual and p.missing==0
+                local function register(n,id,firstRow,steps)
+                    if not shareable or id==goal.id or not wantedSet[id] or firstRow>#info.rows then return end
+                    if embedded[id] and embedded[id].steps<=steps then return end
+                    local rows={}
+                    for i=firstRow,#info.rows do rows[#rows+1]=info.rows[i] end
+                    embedded[id]={owner=goal.id,steps=steps,node=n,rows=rows}
+                end
+                local function collect(n,family,loose,output,sibling)
+                    -- A locked copy cannot stand in for a failed birth.
+                    -- A trainable copy is different: report its level first.
+                    local excluded=c.excluded[n.id]
+                    if (n.first or n.offer) and excluded and not c.owned[n.id]
+                        and not excluded.training and (excluded.protected or excluded.locked or excluded.allocated) then
+                        desc.unusableStock=desc.unusableStock or {}
+                        desc.unusableStock[n.id]=true
+                    end
                     if n.missing then
                         if n.id~=goal.id then desc.needs[n.id]=(desc.needs[n.id] or 0)+1 end
                     elseif n.offer then
                         local o=n.offer
-                        if allowance==0 then
+                        if desc.manual then
                             hold(info,goal.id,o.a,o.child.species)
                             hold(info,goal.id,o.b,o.child.species)
+                            if not g.carriers[n.id] and not o.edge.routeOnly then
+                                -- A paused live pair can move only to a spare
+                                -- with the very same native offspring offer.
+                                deferred(desc,o.a,false,false)
+                                deferred(desc,o.b,false,false)
+                                desc.deferred[o.a].mate=o.b
+                                desc.deferred[o.b].mate=o.a
+                            end
                             desc.ready=desc.ready-1
-                            desc.branches[#desc.branches+1]={out=n.id,a=c.live[o.a].kind,b=c.live[o.b].kind}
-                            return
+                            desc.branches[#desc.branches+1]={out=n.id,a=c.live[o.a].kind,b=c.live[o.b].kind,
+                                leftUid=o.a,rightUid=o.b}
+                            return #desc.branches
                         end
-                        allowance=allowance-1
                         -- The identity of both grandparents matters for a carrier.
                         if g.carriers[n.id] then info.pedigreePins[o.a],info.pedigreePins[o.b]=true,true end
                         local pinned={a=o.a,b=o.b,species=o.child.species,rank=o.child.rank,name=o.child.name,
                             goalSkill=o.child.goalSkill,wantedTarget=goal.id,wantedFinal=wantedSet[o.child.species]==true}
-                        if goal.fixed then pinnedOffers[o]=pinned end
                         info.rows[#info.rows+1]=pinned
+                        register(n,pinned.species,#info.rows,1)
                         info.steps[pinned.species]=(info.steps[pinned.species] or 0)+1
                         c.draws[pinned.species]=(c.draws[pinned.species] or 0)+1
                         if pinned.wantedFinal then
@@ -1600,7 +1819,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                             produced[id]=true
                             -- A birth inside another goal's tree already
                             -- occupies its next-generation ingredient slot.
-                            if n~=p.node then return end
+                            if n~=p.node then return nil,1 end
                             c.hasBirth=true
                             local list=rawget(c.owned,id) or {table.unpack(owned[id] or {})}
                             c.owned[id]=list
@@ -1613,6 +1832,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                                 list[#list+1]={id=uid,kind=id,future=true}
                             end
                         end
+                        return nil,1
                     elseif n.future then
                         -- A different selected goal supplies this ingredient.
                         -- Include that birth in this goal's remaining work too.
@@ -1622,9 +1842,15 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                     elseif n.uid then
                         hold(info,goal.id,n.uid,family or (g.carriers[n.id] and n.id) or output or n.id)
                         local m=c.live[n.uid]
+                        if m and sibling and not sibling.uid and not c.g.carriers[n.id] and
+                            not c.g.carriers[output] and not (c.g.gates and c.g.gates[output]) then
+                            -- Only an absent sibling leaves the future cross
+                            -- open. Keep every forecast on a known branch.
+                            deferred(desc,n.uid,false,loose and openSlot(c.g,output))
+                        end
                         if family and m then
                             desc.familyLeaves=desc.familyLeaves or {}
-                            desc.familyLeaves[#desc.familyLeaves+1]={slot=family,uid=n.uid,flexible=loose}
+                            desc.familyLeaves[#desc.familyLeaves+1]={slot=family,uid=n.uid,flexible=loose and openSlot(c.g,output)}
                         end
                         if m and g.carriers[n.id] then
                             desc.pedigree=desc.pedigree or {}
@@ -1640,32 +1866,31 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                             if grammar.familySlot(n.rule[1]) then left=n.rule[1] end
                             if grammar.familySlot(n.rule[2]) then right=n.rule[2] end
                         end
-                        collect(n.first,left,n.second.missing==true and not n.stalled,n.id)
-                        collect(n.second,right,n.first.missing==true and not n.stalled,n.id)
+                        -- Preserve the actual tree. Equal species can occur in
+                        -- different slots, including two independent carriers.
+                        local firstRow=#info.rows+1
+                        local l,a=collect(n.first,left,n.second.missing==true and not n.stalled,n.id,n.second)
+                        local r,b=collect(n.second,right,n.first.missing==true and not n.stalled,n.id,n.first)
+                        local steps=1+(a or 0)+(b or 0)
+                        register(n,n.id,firstRow,steps)
                         local model=c.allowTraining and predict(c,n)
-                        desc.branches[#desc.branches+1]={out=n.id,a=n.first.id,b=n.second.id,
+                        local spares
+                        if stops[n]=="reserve" and g.carriers[n.id] then
+                            spares=spareParents(scan.input,c.live[n.first.uid],c.live[n.second.uid],
+                                burden(scan.input,sibling and c.live[sibling.uid]))
+                        end
+                        desc.branches[#desc.branches+1]={out=n.id,a=n.first.id,b=n.second.id,stalled=n.stalled or nil,
+                            leftStep=l,rightStep=r,leftMissing=n.first.missing or nil,rightMissing=n.second.missing or nil,
+                            leftSlot=left,rightSlot=right,leftUid=n.first.uid,rightUid=n.second.uid,
+                            leftParent=n.first.offer and n.first.offer.a,rightParent=n.second.offer and n.second.offer.a,
+                            siblingLoad=(g.carriers[n.first.id] or g.carriers[n.second.id]) and
+                                burden(scan.input,c.live[n.first.uid] or c.live[n.second.uid]) or nil,
+                            blockedReason=stops[n],spares=spares,
                             gateLevel=model and model.gateLevel or nil,gateKind=model and model.gateKind or nil}
+                        return #desc.branches,steps
                     end
                 end
                 collect(p.node)
-                if goal.fixed then
-                    -- Attribute intermediate registrations to this certified
-                    -- tree without promising a spare copy to another parent.
-                    local function index(n)
-                        local steps,ready,id=0,0,n.id
-                        if n.offer then steps,ready,id=1,1,n.offer.child.species
-                        elseif n.first then
-                            local a,x=index(n.first)
-                            local b,y=index(n.second)
-                            steps,ready=1+a+b,x+y
-                        end
-                        if steps>0 and id~=goal.id and wantedSet[id] and (not embedded[id] or steps<embedded[id].steps) then
-                            embedded[id]={owner=goal.id,steps=steps,ready=ready,node=n}
-                        end
-                        return steps,ready
-                    end
-                    index(p.node)
-                end
                 -- An owned copy already committed to another slot cannot fill
                 -- a second one. Only report unavailable *additional* copies.
                 local unused={}
@@ -1679,7 +1904,11 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                         desc.unavailable=desc.unavailable or {}
                         desc.unavailable[kind]=math.min(copies,desc.needs[kind])
                         desc.reasons=desc.reasons or {}
-                        desc.reasons[kind]=c.excluded[kind]
+                        if c.excluded[kind] then
+                            local why=copy(c.excluded[kind])
+                            why.counts=c.excludedCounts[kind]
+                            desc.reasons[kind]=why
+                        end
                     end
                 end
                 for id in pairs(p.used) do blocked[id]=true end
@@ -1689,6 +1918,19 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         return info,score,conflict
     end
     local best,score,conflict=schedule(goals)
+    local function consider(order,joint)
+        local candidate,quality=schedule(order)
+        local priority=c.preference(candidate,best)
+        if priority==0 then
+            for _,i in ipairs({2,1,5,3,4,6}) do
+                if quality[i]~=score[i] or joint then
+                    priority=quality[i]-score[i]
+                    break
+                end
+            end
+        end
+        if priority>0 then best,score=candidate,quality end
+    end
     if conflict then
         -- If independently complete routes compete, try binding the whole
         -- forest before dropping a branch or accepting an early unlock.
@@ -1704,8 +1946,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                 local order={}
                 for i,id in ipairs(joint) do order[i]={id=id,plan=plans[i]} end
                 for _,goal in ipairs(goals) do if goal.plan.missing>0 then order[#order+1]=goal end end
-                local candidate,quality=schedule(order)
-                if quality[2]>score[2] then best,score=candidate,quality end
+                consider(order,true)
             end
         end
         -- Each goal gets a first choice once. Trying a scarce goal early
@@ -1715,27 +1956,13 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
             if goals[first].plan.missing>0 or score[2]>=#goals then break end
             local order={goals[first]}
             for i,g in ipairs(goals) do if i~=first then order[#order+1]=g end end
-            local candidate,quality=schedule(order)
-            for _,i in ipairs({2,1,5,3,4,6}) do
-                if quality[i]~=score[i] then
-                    if quality[i]>score[i] then best,score=candidate,quality end
-                    break
-                end
-            end
+            consider(order)
             if score[1]==#goals then break end
         end
     end
     if #goals>1 and #goals<=4 and score[1]<#goals and not diagnostic and not scan.onlyPairs and not scan.resume then
         local order=require("species_portfolio")(c,goals,scan.input.parentContext.policy,join,inspectRoute)
-        if order then
-            local candidate,quality=schedule(order)
-            for _,i in ipairs({2,1,5,3,4,6}) do
-                if quality[i]~=score[i] then
-                    if quality[i]>score[i] then best,score=candidate,quality end
-                    break
-                end
-            end
-        end
+        if order then consider(order) end
     end
     if not diagnostic and not scan.onlyPairs and not scan.resume then
         -- The main search shares its budget across targets. Give a stalled
@@ -1747,6 +1974,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
             if d and d.manual and d.blockers.missing then retry[#retry+1]=g.id end
         end
         table.sort(retry,function(a,b)
+            if x and x[a]~=x[b] then return x[a]==true end
             local x,y=best.goals[a],best.goals[b]
             return x.missing<y.missing or (x.missing==y.missing and a<b)
         end)
@@ -1774,6 +2002,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
                         if g.id~=id and best.goals[g.id].manual then order[#order+1]=g end
                     end
                     local candidate=schedule(order)
+                    if c.preference(candidate,best)<0 then return false end
                     local goal=candidate.goals[id]
                     if not goal or goal.manual or goal.missing>0 or goal.ready==0 then return false end
                     for _,kind in ipairs(completeIds) do
@@ -1808,6 +2037,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         best=require("species_allocation")(c,goals,best,schedule,leaf,join,old,resumePlan)
     end
     for id,desc in pairs(best.goals) do
+        futureLimits(c,desc)
         local limits=c.routeLimits and c.routeLimits[id]
         if desc.manual and desc.missing>0 and limits then
             local relevant={}
@@ -1852,17 +2082,60 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
     return best
 end
 
+-- After every independent alternative has been tried, a training-only
+-- route can already hold the entire recipe for another selected goal.
+-- Explain that dependency once. It earns no ready rows or extra holds.
+local function linkTrainingGoals(info,wanted)
+    local produced={}
+    for _,row in ipairs(info.rows) do produced[row.species]=true end
+    for _,owner in ipairs(wanted) do
+        local plan=info.goals[owner]
+        local flags=plan and plan.blockers
+        if plan and plan.manual and plan.missing==0 and flags and next(flags)=="training"
+            and not next(flags,"training") and (next(plan.training or {}) or plan.gateTrainingById) then
+            local lengths={}
+            for i,b in ipairs(plan.branches) do
+                local function length(step,uid)
+                    if step then return lengths[step] end
+                    if uid and plan.held[uid] and info.held[uid] then return 0 end
+                end
+                local l,r=length(b.leftStep,b.leftUid),length(b.rightStep,b.rightUid)
+                if l and r then
+                    lengths[i]=1+l+r
+                    local d=info.goals[b.out]
+                    if d and d.manual and d.missing>0 and not produced[b.out] then
+                        for uid in pairs(d.held) do info.held[uid]=nil end
+                        info.goals[b.out]={manual=true,state="manual",ready=0,remaining=lengths[i],missing=0,
+                            training={},held={},needs={},branches={},recipe={b.a,b.b},blockers={training=true},
+                            waitingFor=owner,shared={[owner]=true}}
+                    end
+                end
+            end
+        end
+    end
+end
+
 function M.select(scan,offers,wanted,rejected)
     local proof={}
     local active=selectRoutes(scan,offers,wanted,rejected,false,{},false,proof)
-    -- Only a stalled selection may consider extra training. Preserve every
-    -- established target and its progress. A waiting live pair stays held
-    -- until a later native scan actually offers its requested child.
-    if active.trainingPossible then
+    -- When an S would consume a parent of a trainable X, price the X at
+    -- training level before committing the S. No forecast authorizes a row.
+    local original=proof.context
+    local forecast=false
+    if original and original.lowTraining and original.xGoals then
+        local stalled,competing=false,false
+        for id,d in pairs(active.goals) do
+            if original.xGoals[id] then stalled=stalled or d.manual==true
+            elseif not d.manual then competing=true end
+        end
+        forecast=stalled and competing
+    end
+    if active.trainingPossible or forecast then
         local missing=false
         for _,d in pairs(active.goals) do if d.manual then missing=true;break end end
         if missing then
             local candidate=selectRoutes(scan,offers,wanted,rejected,false,{},true,proof)
+            local preference=proof.context and proof.context.preference(candidate,active) or 0
             local gain,safe=false,true
             for id,d in pairs(active.goals) do
                 local n=candidate.goals[id]
@@ -1871,7 +2144,11 @@ function M.select(scan,offers,wanted,rejected)
                     if not n.manual or (next(n.blockers)=="training" and not next(n.blockers,"training")) then gain=true end
                 end
             end
-            if gain and safe then active=candidate end
+            if (forecast or gain) and preference>0 or (gain and preference==0 and safe) then
+                active=candidate
+            else
+                proof.context=original
+            end
         end
     end
     active.trainingPossible=nil
@@ -1916,6 +2193,7 @@ function M.select(scan,offers,wanted,rejected)
         end
     end
     for _,id in ipairs(paused) do active.hint.plans[id]=nil end
+    if #wanted>1 and not scan.onlyPairs and not scan.resume then linkTrainingGoals(active,wanted) end
     if proof.results then
         for _,id in ipairs(wanted) do
             local f=proof.results[id]
@@ -1926,7 +2204,7 @@ function M.select(scan,offers,wanted,rejected)
             if active.goals[id] then active.goals[id].feasibility=f end
         end
         anchors(proof.context,active,wanted)
-        require("species_feasibility").protectStock(proof.context,active,wanted,proof.minimumStock,hold)
+        require("species_feasibility").protectStock(proof.context,active,proof.context.targetOrder,proof.minimumStock,hold)
         active.trainingWindow=proof.trainingWindow
     end
     active.activeParents,active.mayDiagnose=nil,nil
@@ -1958,9 +2236,10 @@ end
 -- an alternative really does advance the goal under the same safeguards.
 function M.checked(scan,planner)
     local snapshot=scan.input
+    local x=priorityX(scan,grammar.goals(scan.db,scan.wanted,scan.raw.registered))
     local rejected,best,accepted,bestCount={},nil,{},0
     local function finish(info)
-        if not scan.onlyPairs and not scan.resume then recent[scan.db]=info.hint end
+        M.rememberHint(scan,info.hint)
         info.hint=nil
         return info
     end
@@ -1994,8 +2273,20 @@ function M.checked(scan,planner)
                 failed[target]=true
                 local desc=info.goals[target]
                 desc.manual,desc.state,desc.blockers=true,"manual",{reserve=true}
+                -- A rejected live birth may stand for a pedigree. Its
+                -- displayed species alone cannot replace its ancestry.
                 desc.blockedStep={a=snapshot.parentContext.originalById[row.a].kind,
-                    b=snapshot.parentContext.originalById[row.b].kind,out=row.species}
+                    b=snapshot.parentContext.originalById[row.b].kind,out=row.species,reviewed=true}
+                for _,s in ipairs(desc.branches) do
+                    local spares
+                    if info.pedigreePins[row.a] and not row.unavailable and
+                        (s.leftParent==row.a or s.rightParent==row.a) then
+                        local live=snapshot.parentContext.originalById
+                        spares=spareParents(snapshot,live[row.a],live[row.b],s.siblingLoad)
+                    end
+                    if s.leftParent==row.a then s.leftRejected,s.leftSpares=true,spares end
+                    if s.rightParent==row.a then s.rightRejected,s.rightSpares=true,spares end
+                end
                 info.hint.plans[target]=nil
                 rejected[row.a]=rejected[row.a] or {}
                 local byPair=rejected[row.a]
@@ -2043,6 +2334,10 @@ function M.checked(scan,planner)
         for id,n in pairs(accepted) do
             if (counts[id] or 0)<n then improves=false end
         end
+        if best and x then
+            local preference=xScore(info,x)-xScore(best,x)
+            if preference~=0 then improves=preference>0 end
+        end
         if improves then
             best,bestCount,accepted=info,#retained,counts
         end
@@ -2050,6 +2345,60 @@ function M.checked(scan,planner)
         if allSafe then break end
     end
     return finish(best)
+end
+
+-- Ordinary pairs can change the talents offered to a previously verified
+-- route parent. If that costs a route step, try removing one competing row
+-- at a time. Every attempt goes through the same final-talent checks.
+local function verifyBatch(snapshot,planner,rows,n)
+    local checked,held=planner.subset(snapshot,rows)
+    if not checked or n==0 or n==#rows then return checked,held end
+    local function intact(result)
+        local count=0
+        for _,r in ipairs(result) do if r.wantedTarget then count=count+1 end end
+        return count==n
+    end
+    if intact(checked) then return checked,held end
+    local retained,needs={},{}
+    for _,r in ipairs(checked) do if r.wantedTarget then retained[r.a]=true end end
+    local roster=snapshot.parentContext.originalById
+    local function skills(row,visit)
+        for _,uid in ipairs({row.a,row.b}) do
+            for _,skill in ipairs(roster[uid].skills) do
+                visit(type(skill)=="table" and skill.id or skill)
+            end
+        end
+    end
+    for i=1,n do
+        if not retained[rows[i].a] then skills(rows[i],function(id) needs[id]=true end) end
+    end
+    local overlaps,order={},{}
+    for i=n+1,#rows do
+        local shared=0
+        skills(rows[i],function(id) if needs[id] then shared=shared+1 end end)
+        if shared>0 then
+            overlaps[i]=shared
+            order[#order+1]=i
+        end
+    end
+    table.sort(order,function(a,b)
+        if overlaps[a]~=overlaps[b] then return overlaps[a]>overlaps[b] end
+        return a>b
+    end)
+    local retries=math.min(#order,math.max(2,math.min(8,256//#rows)))
+    for i=1,retries+2 do
+        local trial={table.unpack(rows,1,n)}
+        for j=n+1,#rows do
+            if (i<=retries and j~=order[i]) or (i==retries+1 and not overlaps[j]) then
+                trial[#trial+1]=rows[j]
+            end
+        end
+        if #trial<#rows and (i==retries+2 or #trial>n) then
+            local result,err=planner.subset(snapshot,trial)
+            if not result then return nil,err end
+            if intact(result) or #trial==n then return result,#rows-#result end
+        end
+    end
 end
 
 function M.apply(snapshot,info,planner,pinsOnly)
@@ -2078,7 +2427,8 @@ function M.apply(snapshot,info,planner,pinsOnly)
             proposed[#proposed+1]=matched[pin]
         end
     end
-    local remaining=snapshot.maxPairs and snapshot.maxPairs-#proposed
+    local pins=#proposed
+    local remaining=snapshot.maxPairs and snapshot.maxPairs-pins
     local births,parents=copy(snapshot.previousBirths or {}),copy(snapshot.previousParents or {})
     for _,row in ipairs(proposed) do
         births[row.species]=(births[row.species] or 0)+1
@@ -2090,7 +2440,7 @@ function M.apply(snapshot,info,planner,pinsOnly)
         if not rows then return nil,err end
         for _,row in ipairs(rows) do proposed[#proposed+1]=row end
     end
-    local checked,held=planner.subset(snapshot,proposed)
+    local checked,held=verifyBatch(snapshot,planner,proposed,pins)
     if not checked then return nil,held end
     snapshot.withheld=(residual.withheld or 0)+(held or 0)
     return checked

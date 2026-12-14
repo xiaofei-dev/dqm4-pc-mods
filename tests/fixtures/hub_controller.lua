@@ -62,7 +62,8 @@ local function checkTabs()
     assert(schema.options[1].id=="language" and schema.options[1].global)
     assert(schema.tabs[1]==require("ui_locale").t("通用","General"))
     for _,opt in ipairs(schema.options) do
-        assert((opt.tab==schema.tabs[1])==(opt.id=="language"),opt.id)
+        local general=opt.id=="language" or (schema.id=="MinimapExplorer" and opt.id=="medalDisplay")
+        assert((opt.tab==schema.tabs[1])==general,opt.id)
     end
 end
 checkTabs()
@@ -83,7 +84,10 @@ if schema.id=="MinimapExplorer" then
         legacy:set(id,i%2==0)
         legacy:set(area,i%2==1)
     end
+    assert(legacy:get("medalDisplay")=="always")
+    legacy:set("medalDisplay","focus")
     local restored=newModel(schema,legacy:dump())
+    assert(restored:get("medalDisplay")=="focus")
     for i,id in ipairs(ids) do
         local area="map"..id:sub(1,1):upper()..id:sub(2)
         assert(restored:get(id)==(i%2==0) and restored:get(area)==(i%2==1),id)
@@ -180,6 +184,11 @@ local function exerciseOption(d)
         verifyLanguage(expected)
         tap(step==1 and left or right)
         verifyLanguage(original)
+    elseif d.id=="medalDisplay" then
+        assert(initial=="always")
+        tap(right); assert(value(d.id)=="focus")
+        tap(left); tap(left); assert(value(d.id)=="manual")
+        tap(right)
     else error("Unverified controller option "..d.id) end
     local restored=value(d.id)
     assert(restored==initial or (type(initial)=="number" and math.abs(restored-initial)<1e-6),d.id)

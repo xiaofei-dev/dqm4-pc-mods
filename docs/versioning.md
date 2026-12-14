@@ -66,10 +66,31 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 045 | 1.2.2 | Synthesis Assist. Show spending per parent, label reserved monsters and route steps, and compare talent gains and losses in the batch review. |
 | 046 | 1.2.3 | Synthesis Assist. Keep goal cards stable on idle, constrain long labels, restore glass edges and frame portraits. Explain empty scans, filter overlap and blocked routes. |
 | 047 | 1.2.4 | Synthesis Assist. Show the current route pass and cumulative checks during retries. Clear stale inheritance counts when checking ingredients. |
+| 048 | 1.2.5 | Synthesis Assist. Recheck spare route parents and same-species replacements during cleanup. Try retaining an ingredient when an optional evolution would displace an endgame talent. |
+| 049 | 1.2.6 | Synthesis Assist. Keep the rare goal browser stable, show scouting tips, limit incomplete routes to one parent each and recheck ordinary pairs that displace verified steps. |
+| 050 | 1.2.7 | Synthesis Assist. Suggest the Mega Mole Hole for previously recruited species, show rank and family, and trace missing parents through recipes to field encounters. |
+| 051 | 1.2.8 | Synthesis Assist. Drop the old selection screen on submission. Verify the offspring by receipt and roster, then wait for two ready checks on the same rebuilt screen before continuing. |
+| 052 | 1.2.9 | Synthesis Assist. Keep navigation stable across goals, reserves and empty pair filters. Show scouting advice in the preview and on collected entries. Keep skill icon textures alive with the panel. |
+| 053 | 1.3.0 | Synthesis Assist. Show one source per missing species, count ingredients across generations and track new recruits on an optional field checklist. |
+| 054 | 1.3.1 | Synthesis Assist. Trace blocked pairs to scoutable ingredients, explain talent limits and find extra enhancement pairs that keep reserved talents. |
+| 055 | 1.3.2 | Synthesis Assist. Show family and rank requirements, plan scouting across goals and generations, page through field tasks and check unused level 100 parents for upgrades. |
+| 056 | 1.3.3 | Synthesis Assist. Prioritize selected X entries, retry compatible parents and separate required catches, reserve suggestions and training in a manually paged field guide. |
+| 057 | 1.3.4 | Synthesis Assist. Add a batch speed switch, faster menu checks and a temporary local fade speedup after an accepted scene skip. |
+| 058 | 1.3.5 | Synthesis Assist. Add an optional 5× offline game clock for confirmed batches. Keep scouting groups in order, show small portraits and protected party counts, and support either screen edge. |
+| 059 | 1.3.6 | Synthesis Assist. Refresh the pinned checklist when parents move between the paddock, active party and standby. Bring back missing tasks even after the last row disappeared. |
+| 060 | 1.3.7 | Synthesis Assist. Fix F6 searches when one selected goal needs another as an ingredient. Count only scheduled pairs for shared progress and avoid duplicate scouting requests. |
+| 061 | 1.3.8 | Synthesis Assist. Refresh and toggle the scouting guide in the field by keyboard or controller. Keep compact rows, account for shared goals and check remaining parents in large batches. |
+| 062 | 2.0.0 | Synthesis Assist. Inspect and lock the plan tree for a rare goal. Reassign its ingredients on each scan, show talent unlocks by SP, group Mod Hub settings and limit scouting to 100 catches per batch across all goals. |
+| 063 | 2.0.1 | Synthesis Assist. Check talent effects at every SP threshold directly below the pairs that gain or lose copies. Jump to the preview without leaving batch review. Index recent previews, verified routes and numeric matching results to speed up repeat searches. Retain verified scouting plans in the field, stabilize talent filters, explain unmatched two-talent parents and use L3 alone. |
+| 064 | 2.0.2 | Synthesis Assist. Use surplus endgame talents for extra enhancement pairs after preserving minimum copies. Show which evolution needs each reserved ingredient. |
+| 065 | 2.0.3 | Synthesis Assist. Prefer two-talent parents together, then mixed pairs and three-talent parents. Recheck shared talent costs against the remaining batch budget. |
+| 066 | 2.0.4 | Synthesis Assist. Publish the scouting guide alongside batch synthesis. Add upgrade instructions for users of Smart Batch Auto Synthesis and keep the same Mod Hub name, settings and folder. |
 | 013 | 1.0.0 | Minimap Explorer. Use build-specific positions observed in game and newly discovered objects for the area map. |
 | 014 | 1.0.1 | Minimap Explorer. Resolve duplicate chest actors and prevent cached field markers from restoring opened chests on either map. |
 | 015 | 1.0.2 | Minimap Explorer. Distinguish refillable wooden chests with square cross-braced crates on both maps, including the fallback markers. |
 | 016 | 1.0.3 | Minimap Explorer. Check the displayed floor before merging duplicate chest markers when two floors are loaded. |
+| 017 | 1.0.4 | Minimap Explorer. Keep observed medal positions across streaming. Use the F7 medal filter to distinguish verified rewards, pending rolls and live disguised chests. |
+| 018 | 1.0.5 | Minimap Explorer. Highlight medal checks by default on both maps. Choose the opening filter in General. |
 
 Builds 000 and 001 were numbered retrospectively. A copy of the original 1.0.0 archive can share a filename with a newer build. The [release audit](release-audit.md) identifies the current downloads.
 

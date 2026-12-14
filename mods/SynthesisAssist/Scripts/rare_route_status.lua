@@ -64,12 +64,63 @@ function M.limitMessage(db,plan)
     return tr("本次搜索已达上限，可能还有其他路线。","Search limit reached. Other routes may exist.")
 end
 
-function M.message(db,plan,policy,showSupplyHint)
+-- needs counts open slots in the chosen branch, including spare copies
+-- already in the paddock but excluded by the rules. Only the difference
+-- is a shortage. A search limit or unnamed family slot is not a count.
+local function namedNeeds(db,plan)
+    local missing,held={},{}
+    local function tally(id,need)
+        local species=db and db.species and db.species[id]
+        if not (species and species.name and species.name~="" and type(need)=="number" and need>0) then return end
+        local unavailable=(plan.unavailable or {})[id]
+        local blocked=math.min(need,unavailable==true and need or unavailable or 0)
+        if need>blocked then missing[#missing+1]=species.name.." × "..(need-blocked) end
+        if blocked>0 then held[#held+1]=species.name.." × "..blocked end
+    end
+    for id,count in pairs(plan.needs or {}) do tally(id,count) end
+    if not next(plan.needs or {}) and not plan.unresolved then
+        for _,item in ipairs(plan.recruit and plan.recruit.materials or {}) do tally(item.id,item.count) end
+    end
+    table.sort(missing)
+    table.sort(held)
+    return missing,held
+end
+
+local function shortageList(text)
+    return tr("缺 %s","This route needs %s"):format(text)
+end
+
+local function reserveTalent(db,step)
+    local conflict=step and step.reserveConflict
+    local tree=conflict and db and db.skills and db.skills[conflict.id]
+    if tree and tree.name and tree.name~="" then return tree.name,conflict end
+end
+
+local function waiting(db,plan)
+    local owner=db and db.species and db.species[plan.waitingFor]
+    return tr("先完成「%s」的练级任务，这条路线会一起合成。","Finish training for %s. The same route will also make this monster."):format(owner and owner.name or plan.waitingFor)
+end
+
+function M.message(db,plan,policy,showSupplyHint,guideShown)
+    if plan and plan.waitingFor then return waiting(db,plan) end
     local shortage=M.shortageMessage(db,plan)
-    if shortage then return shortage end
+    if shortage then return guideShown and "" or shortage end
     if not plan or not plan.manual then return end
     local reasons={}
     local flags=plan.blockers or {}
+    local missing,held=namedNeeds(db,plan)
+    if not guideShown and #missing>0 then reasons[#reasons+1]=shortageList(table.concat(missing," + ")) end
+    if #held>0 then reasons[#reasons+1]=tr("已有但不可用","Owned but unavailable").." "..table.concat(held," + ") end
+    local rules=flags.maxPlus or flags.maxed or flags.gap or flags.filter
+    local constrained=flags.protected or flags.allocated or flags.locked or #held>0
+    local nativeOnly=flags.native and not (guideShown or flags.training or flags.reserve or rules or constrained
+        or flags.missing or #missing>0 or plan.gateTrainingById or flags.limited or plan.limited)
+    local step=plan.blockedStep or {}
+    local species=db and db.species or {}
+    local a,b=species[step.a],species[step.b]
+    if (rules or flags.reserve or nativeOnly or flags.training or (constrained and #held==0)) and a and b and a.name and b.name then
+        reasons[#reasons+1]=a.name.." / "..b.name
+    end
     local function add(key,text,value)
         if flags[key] then reasons[#reasons+1]=text..(value and (" ("..value..")") or "") end
     end
@@ -77,42 +128,49 @@ function M.message(db,plan,policy,showSupplyHint)
     add("maxed",tr("未开启 +100 合成","+100 synthesis off"))
     add("gap",tr("最大技能点差","Max SP difference"),policy and policy.maxPointGap)
     if not plan.gateTrainingById or next(plan.training or {}) then
-        add("training",tr("最低亲本等级","Minimum parent level"),plan.minLevel)
+        add("training",plan.minLevel and tr("需练到 %d 级","Train to level %d"):format(plan.minLevel) or tr("最低亲本等级","Minimum parent level"))
     end
     if plan.gateTrainingById then
         local levels=showSupplyHint and M.gateLevels(db,plan.gateTraining)
         add("training",M.gateLabel(),levels and levels~="" and levels)
     end
     add("protected",tr("保护名单","Protected monsters"))
-    add("locked",tr("已锁材料","Locked parents"))
-    add("reserve",tr("技能预留","Talent reserves"))
-    add("filter",tr("亲本筛选","Parent filters"))
-    local warning=M.limitMessage(db,plan)
-    if plan.recruit and plan.recruit.targetMissing then
-        reasons[#reasons+1]=tr("以当前牧场的怪物为起点，已知配方无法合出这个目标。","No known recipe chain can reach this goal from your current roster.")
-    elseif not (warning and plan.unresolved) then
-        add("missing",tr("所需材料不足","Missing ingredients"))
-    end
+    add("locked",tr("已锁亲本","Locked parents"))
     add("allocated",tr("材料已预留给其他目标","Ingredients reserved for another goal"))
-    add("native",tr("所需配对暂不可用，已预留现有材料。","Required pairing unavailable. Current ingredients are reserved."))
-    local material=plan.recruit and plan.recruit.materials[1]
-    if warning and #reasons==0 and not plan.blockedStep and not material then return warning end
+    if nativeOnly then add("native",tr("这对亲本未通过游戏校验","Pair failed the in-game check")) end
+    if flags.reserve then
+        local tab=tr("技能","Talents").." / "..tr("技能预留","Reserves")
+        local name,conflict=reserveTalent(db,step)
+        local detail
+        if name then
+            detail=tr("两只都有「%s」。现有 %d 份，合成后最多剩 %d 份，需预留 %d 份。","Both have %s. You have %d copies. At most %d would remain, but you need %d."):format(name,conflict.stock,conflict.after,conflict.minimum)
+        end
+        if step.requiredSlots then
+            local slots=tr("这对需传给子代 %d 条预留技能，最多只能传 3 条。","This pair needs to pass on %d reserved talents, but offspring can inherit only 3."):format(step.requiredSlots)
+            detail=detail and detail.." "..slots or slots
+        end
+        if detail then
+            reasons[#reasons+1]=detail.." "..tr("换亲本，或检查「%s」。","Try different parents or check %s."):format(tab)
+        else
+            -- A failed native preview alone cannot identify a lost talent.
+            reasons[#reasons+1]=tr("这对可能保不住预留技能。换亲本，或到「%s」核对份数。","This pair may leave too few talent copies. Try different parents or check the counts under %s."):format(tab)
+        end
+    elseif rules then
+        local tab=tr("配对规则","Pairing rules").." / "..tr("亲本筛选","Parent filters")
+        reasons[#reasons+1]=tr("换亲本，或检查「%s」。","Try different parents or check %s."):format(tab)
+    elseif (constrained and not guideShown) or nativeOnly then
+        reasons[#reasons+1]=tr("换用其他亲本后重新扫描。","Try different parents and rescan.")
+    end
+    local warning=M.limitMessage(db,plan)
     if warning then reasons[#reasons+1]=warning end
-    if #reasons==0 then reasons[1]=tr("尚未找到完整路线。","No complete route found yet.") end
-    local function name(id)
-        local species=db and db.species and db.species[id]
-        return species and species.name
+    if not guideShown then
+        if plan.recruit and plan.recruit.targetMissing then
+            reasons[#reasons+1]=tr("以当前牧场的怪物为起点，已知配方无法合出这个目标。","No known recipe chain can reach this goal from your current roster.")
+        elseif #reasons==0 then
+            reasons[1]=tr("尚未找到完整路线。","No complete route found yet.")
+        end
     end
-    local step=plan.blockedStep or {}
-    local a,b,out=name(step.a),name(step.b),name(step.out)
-    if a and b and out then reasons[#reasons+1]=a.." × "..b.." → "..out end
-    if showSupplyHint and material and name(material.id) then
-        reasons[#reasons+1]=tr("当前路线缺 %s × %d，补充方案见目标详情。","This route needs %s × %d. See the goal details for alternatives."):format(name(material.id),material.count)
-    end
-    if material and (#material.options>0 or material.pedigree and #material.pedigree.missing>0) then
-        return table.concat(reasons," · ").." — "..tr("补充亲本后重新扫描。","Scan again after adding parents.")
-    end
-    return table.concat(reasons," · ").." — "..tr("路线已暂停。手动完成受阻步骤或调整条件后，重新扫描。","Route paused. Complete the blocked step manually or change the conditions, then scan again.")
+    return table.concat(reasons," · ")
 end
 
 function M.targets(search)
@@ -128,14 +186,23 @@ function M.targets(search)
 end
 
 -- One actionable line for the fixed-height goal card. The full report,
--- including all other constraints and the blocked recipe, stays in details.
-function M.brief(plan)
+-- including all other constraints and blocked parents, stays in details.
+function M.brief(plan,db)
     if not plan then return end
+    if plan.waitingFor then return waiting(db,plan) end
     local flags=plan.blockers or {}
-    if (plan.feasibility and plan.feasibility.impossible) or (plan.recruit and plan.recruit.targetMissing) then
-        return tr("所需材料不足","Missing ingredients")
+    local f=plan.feasibility
+    if f and f.impossible then
+        local kind=db and db.species and db.species[f.shortageKind]
+        if kind and kind.name and f.shortageHave and f.shortageNeed and f.shortageNeed>f.shortageHave then
+            return shortageList(kind.name.." × "..(f.shortageNeed-f.shortageHave))
+        end
+        return tr("核对亲本","Check parents")
     end
     if not plan.manual and not plan.unresolved and not plan.stalled and not flags.limited then return end
+    local missing,held=namedNeeds(db,plan)
+    if missing[1] then return shortageList(missing[1]) end
+    if held[1] then return tr("已有但不可用","Owned but unavailable").." "..held[1] end
     if flags.training and plan.minLevel and (not plan.gateTrainingById or next(plan.training or {})) then
         return tr("需练到 %d 级","Train to level %d"):format(plan.minLevel)
     end
@@ -143,15 +210,18 @@ function M.brief(plan)
     if flags.maxPlus then return tr("最高强化","Max plus value") end
     if flags.gap then return tr("最大技能点差","Max SP difference") end
     if flags.protected then return tr("保护名单","Protected monsters") end
-    if flags.locked then return tr("已锁材料","Locked parents") end
-    if flags.reserve then return tr("技能预留","Talent reserves") end
+    if flags.locked then return tr("已锁亲本","Locked parents") end
+    if flags.reserve then
+        local name=reserveTalent(db,plan.blockedStep)
+        return tr("技能预留","Talent reserves")..(name and " · "..name or "")
+    end
     if M.limitMessage(nil,plan) then return tr("路线未查完","Search incomplete") end
-    if flags.missing then return tr("所需材料不足","Missing ingredients") end
     if flags.allocated then return tr("材料已预留给其他目标","Ingredients reserved for another goal") end
-    if flags.native or plan.stalled then return tr("配对暂不可用","Pair unavailable") end
+    if flags.native or plan.stalled then return tr("核对亲本","Check parents") end
+    if flags.missing or plan.unresolved or flags.filter then return tr("核对亲本","Check parents") end
 end
 
-function M.summary(search,reviewRows,entries)
+function M.summary(search,reviewRows,entries,guideShownByGoal)
     if type(search.wantedRoute)~="table" or not search.wantedRoute.goals then return "" end
     local goals=search.wantedRoute.goals
     local selected,offspring={},{}
@@ -170,8 +240,9 @@ function M.summary(search,reviewRows,entries)
         local plan=goals[id]
         if offspring[id] or (search.raw and search.raw.registered and search.raw.registered[id]) then plan=nil end
         local detail
+        local guideShown=guideShownByGoal and guideShownByGoal[id]
         if plan and plan.feasibility and plan.feasibility.impossible then
-            if not reviewRows then detail=M.shortageMessage(search.db,plan) end
+            if not reviewRows and not guideShown then detail=M.shortageMessage(search.db,plan) end
         elseif plan and not plan.manual then
             local relevant=not reviewRows or selected[id]
             for shared in pairs(plan.shared or {}) do
@@ -184,7 +255,8 @@ function M.summary(search,reviewRows,entries)
             local warning=not reviewRows and M.limitMessage(search.db,plan)
             if warning then detail=detail and (detail.." · "..warning) or warning end
         elseif not reviewRows then
-            detail=M.message(search.db,plan,search.policy,true)
+            detail=M.message(search.db,plan,search.policy,true,guideShown)
+            if detail=="" then detail=nil end
         end
         local forecast=not reviewRows and M.forecast(plan,search.policy)
         if forecast then detail=detail and (detail.." · "..forecast) or forecast end

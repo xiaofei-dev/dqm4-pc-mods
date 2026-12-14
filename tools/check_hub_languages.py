@@ -84,7 +84,8 @@ def check(directory):
          "Tempo": ["tempoEnabled", "encounter", "doors", "battle"],
          "Scouting": ["scoutEnabled", "speed", "moveWhileScouting"]}
     )
-    groups = {"General": ["language"], **feature_tabs}
+    general = ["language", "medalDisplay"] if directory.name == "MinimapExplorer" else ["language"]
+    groups = {"General": general, **feature_tabs}
     assert baseline_ids == [key for keys in groups.values() for key in keys]
     for code, name in LANGUAGES.items():
         translations = source if code == "zh-Hans" else catalogs[code]
@@ -128,6 +129,11 @@ def check(directory):
         assert opt.tab == tabs[0] and schema.description == expected(baseline.description)
         if directory.name == "MinimapExplorer":
             options = {o.id: o for o in schema.options.values()}
+            display = options["medalDisplay"]
+            assert display.kind == "list" and display.default == "always"
+            assert list(display["values"].values()) == ["manual", "always", "focus"]
+            for val in display["values"].values():
+                assert display.names[val] == expected(baseline.options[2].names[val])
             for key in ("medals", "chests", "wood", "gather", "containers"):
                 mini, area = options[key], options["map" + key.capitalize()]
                 assert mini.kind == area.kind == "bool" and mini.default and area.default

@@ -15,6 +15,7 @@ local benefits={"graduates","coverage","combos","upgrades","route","progress"}
 M.benefits=benefits
 local additive={table.unpack(benefits)}
 additive[7],additive[8]="retainedPlus","usablePlus"
+additive[9],additive[10]="twoTwo","twoThree"
 M.additive=additive
 
 local function valid(order,size)
@@ -45,6 +46,9 @@ end
 -- parents' plus values. Losing an existing point is worse than wasting a
 -- level bonus. Two uncapped choices tie, even at very different ranks.
 local caps={3,5,10,20,35,50,70,85,100}
+function M.promotionRank(m,rank)
+    if caps[rank] and m.plus<100 and (m.level==100 or m.plus==caps[rank]) then return rank end
+end
 function M.enhancement(a,b,rank)
     local cap=caps[rank]
     if not cap or not a or not b or not a.plus or not b.plus or not a.level or not b.level then
@@ -78,6 +82,9 @@ function M.layout(order,countFirst,hasLoss)
         if not used[id] then fields[#fields+1]=id;used[id]=true end
     end
     if countFirst then add("pairs") end
+    -- Only ordinary offers have these scores, after target reservations.
+    if list[1]=="discovery" then add("discoveries") end
+    add("twoTwo"); add("twoThree")
     for _,id in ipairs(list) do
         if id=="discovery" then add("discoveries")
         elseif id=="enhancement" then
@@ -119,10 +126,40 @@ function M.value(edge,child,key)
     return (child.score and child.score[key]) or (edge and edge[key]) or 0
 end
 
+-- Only for the initial graph sort. No births have been assigned here, so
+-- diversity and stock are tied. Resolve score fallbacks once per edge.
+function M.edgeSortKey(order,known)
+    local fields={}
+    for _,field in ipairs(M.layout(order)) do
+        if field~="pairs" and field~="variety" and field~="spread" and field~="owned" then
+            fields[#fields+1]=field
+        end
+    end
+    return function(edge)
+        local child=edge.children[1]
+        local key={}
+        for i,field in ipairs(fields) do
+            if field=="discoveries" then key[i]=known[child.species] and 0 or 1
+            elseif field=="ranks" then key[i]=child.rank
+            else key[i]=M.value(edge,child,field) end
+        end
+        return key
+    end
+end
+
 local function choice(a,b,counts,known,stock,edge,order,otherEdge,gain,otherGain)
     if not b then return true end
     local ai,bi=a.species,b.species
     local ac,bc=counts[ai] or 0,counts[bi] or 0
+    if (order or defaults)[1]=="discovery" then
+        local x,y=ac==0 and not known[ai],bc==0 and not known[bi]
+        if x~=y then return x end
+    end
+    for i=9,10 do
+        local x=gain and gain[i] or M.value(edge,a,additive[i])
+        local y=otherGain and otherGain[i] or M.value(otherEdge or edge,b,additive[i])
+        if x~=y then return x>y end
+    end
     if order and #order==4 then order=M.normalize(order) end
     for _,group in ipairs(order or defaults) do
         if group=="discovery" then

@@ -56,7 +56,16 @@ local function makeBase(state)
     for id,value in pairs(state.anchors) do lines[#lines+1]=line("M",id,value) end
     for id in pairs(state.registered) do lines[#lines+1]=line("K",id) end
     for _,r in ipairs(state.rows) do
-        lines[#lines+1]=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
+        local row=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
+        -- Ordinary SAJ1 rows are unchanged. Only an enhancement promise
+        -- requires the extra field, so older builds cannot ignore it on F5.
+        if r.carrySkills and next(r.carrySkills) then
+            local ids={}
+            for id in pairs(r.carrySkills) do ids[#ids+1]=id end
+            table.sort(ids)
+            row=row.."\t"..encode(line(table.unpack(ids)))
+        end
+        lines[#lines+1]=row
     end
     local body=table.concat(lines,"\n").."\n"
     return body.."END\t"..checksum(body).."\n"
@@ -77,9 +86,20 @@ local function parse(blob)
         elseif v[1]=="O" and #v==3 and s.original and not s.original[v[2]] then s.original[v[2]]=v[3]
         elseif v[1]=="M" and #v==3 and not s.anchors[v[2]] then s.anchors[v[2]]=v[3]
         elseif v[1]=="K" and #v==2 then s.registered[v[2]]=true
-        elseif v[1]=="R" and (#v==11 or #v==12) and phases[v[9]] and v[2]~=v[3] then
+        elseif v[1]=="R" and (#v==11 or #v==12 or #v==13) and phases[v[9]] and v[2]~=v[3] then
+            local carry
+            if v[13] then
+                local listed,ids,child={},fields(v[13]),fields(v[8])
+                if v[12]~="" or not child[1] or child[1]=="" or #ids<1 or #ids>3 then return nil end
+                for i=2,#child do listed[fields(child[i])[1]]=true end
+                carry={}
+                for _,id in ipairs(ids) do
+                    if id=="" or carry[id] or not listed[id] then return nil end
+                    carry[id]=true
+                end
+            end
             s.rows[#s.rows+1]={a=v[2],b=v[3],beforeA=v[4],beforeB=v[5],afterA=v[6],afterB=v[7],
-                signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil}
+                signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil,carrySkills=carry}
         else return nil end
     end
     if not s.gen then return nil end
@@ -307,7 +327,7 @@ local function inspect(state,raw,policy)
         else report.changed=report.changed+1 end
         if safe and safety.pair(a,b,rowPolicy,quota) then
             report.pairs[#report.pairs+1]={a=r.a,b=r.b,spent=phase~="pending",wantedTarget=r.wantedTarget,
-                species=r.wantedTarget and fields(r.signature)[1] or nil}
+                species=(r.wantedTarget or r.carrySkills) and fields(r.signature)[1] or nil,carrySkills=r.carrySkills}
         elseif phase~="born" and not report.receipts[r.a] and not report.held[r.a] then
             -- A changed fingerprint alone does not disqualify a pair. Count
             -- only parents that actually failed the current eligibility check.
@@ -369,7 +389,7 @@ function J:begin(job,raw,opts)
     local allowed,claimed={},{}
     if opts.resuming then
         for _,r in ipairs(report.pairs) do
-            allowed[r.a],allowed[r.b]=r.b,r.a
+            allowed[r.a],allowed[r.b]=r,r
         end
     end
     local s={gen=(previous and previous.gen or 0)+1,seq=0,rows={},anchors={},registered={},
@@ -392,7 +412,22 @@ function J:begin(job,raw,opts)
     end
     for id,v in pairs(raw.registered) do if v then s.registered[id]=true end end
     for _,r in ipairs(job.rows) do
-        if opts.resuming and allowed[r.a]~=r.b then return nil,tr("续做配对已变化，请重新预览", "A recovery pairing changed. Preview it again.") end
+        if opts.resuming then
+            local old=allowed[r.a]
+            if not old or old~=allowed[r.b] or r.a==r.b then
+                return nil,tr("续做配对已变化，请重新预览", "A recovery pairing changed. Preview it again.")
+            end
+            if old.carrySkills then
+                local inherited={}
+                for _,id in ipairs(r.skills) do inherited[id]=true end
+                for id in pairs(old.carrySkills) do
+                    if r.species~=old.species or r.wantedTarget or not inherited[id] then
+                        return nil,tr("续做配对已变化，请重新预览", "A recovery pairing changed. Preview it again.")
+                    end
+                end
+                r.carrySkills=old.carrySkills
+            end
+        end
         if opts.resuming and report.spentIds[r.a] and (r.cost or 0)>0 then
             return nil,tr("该续做对已加过点，请按现有点数重新预览", "Points were already assigned for this pair. Preview again using its current points.")
         end
@@ -403,7 +438,8 @@ function J:begin(job,raw,opts)
         s.rows[#s.rows+1]={a=r.a,b=r.b,beforeA=job.expected[r.a],beforeB=job.expected[r.b],
             afterA=paid and job.expected[r.a] or (r.after and r.after[r.a] or ""),
             afterB=paid and job.expected[r.b] or (r.after and r.after[r.b] or ""),
-            signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity="",wantedTarget=r.wantedTarget}
+            signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity="",
+            wantedTarget=r.wantedTarget,carrySkills=r.carrySkills}
     end
     if reuse then
         for _,r in ipairs(previous.rows) do

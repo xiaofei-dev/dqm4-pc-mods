@@ -324,6 +324,8 @@ function M.resolveOpen(pc,requireRoot,narrow,attached)
     if #page.visibleStages==1 and page.stage~="resident_info" then
         return scene,page
     end
+    -- A transition with overlapping mating widgets isn't a field shortcut.
+    if #page.visibleStages>0 then return nil,nil,true end
 end
 function M.stageForRoot(root)
     if not last or not last.root or not same(last.root,root) then return nil end

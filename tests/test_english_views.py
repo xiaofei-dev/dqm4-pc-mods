@@ -61,8 +61,8 @@ class EnglishViewTests(TestCase):
             local view=ui.preview({rows={},search=s,scope={mode='all',base={},byParent={}}})
             assert(view.description:find('Chiron',1,true) and view.description:find('100',1,true))
             assert(view.description:find('Max SP difference',1,true) and view.description:find('+100 synthesis off',1,true))
-            assert(view.description:find('Sagittar × Killing machine → Chiron',1,true))
-            assert(view.description:find('manually',1,true))
+            assert(view.description:find('Sagittar / Killing machine',1,true))
+            assert(view.description:find('Pairing rules / Parent filters',1,true))
         """)
 
     def test_missing_material_options_give_whole_groups_and_stay_hidden_when_disabled(self):
@@ -91,7 +91,7 @@ class EnglishViewTests(TestCase):
             plan.limited=true
             local warning='Search limit reached. Other routes may exist.'
             local text=status.message(db,plan,settings)
-            assert(text:find('Missing ingredients',1,true) and text:find(warning,1,true))
+            assert(text:find('This route needs Metal King Slime × 1',1,true) and text:find(warning,1,true))
             plan.recruit.targetMissing=true
             assert(status.message(db,plan,settings):find('No known recipe chain',1,true))
             assert(not status.message(db,plan,settings):find(warning,1,true))

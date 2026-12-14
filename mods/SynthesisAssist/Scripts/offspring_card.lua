@@ -134,11 +134,17 @@ local function talentHint(ui,widget,part)
     hints.bind(ui,widget,{skill=part.skill,text=part.text})
 end
 
+local function skillRow(ui,parent,part,gap,top)
+    local row=U.construct("HorizontalBox")
+    add(parent,ui.skillHit and ui.skillHit(ui,row,part) or row,gap,top)
+    return row
+end
+
 local function inherited(ui,body,d,parts,compact,expanded)
     section(ui,body,d,"book",tr("继承技能","Inherited talents"),tr("初始 SP","Starting SP"))
     local gap=expanded and 2 or (compact and 3 or (ui.height>=650 and 8 or 5))
     for _,part in ipairs(parts) do
-        local row=line(body,gap,gap)
+        local row=skillRow(ui,body,part,gap,gap)
         beside(row,ui.art.glyph(M.iconName(part.skill),expanded and 17 or 21),8)
         local name=part.name or part.text
         local source
@@ -154,7 +160,10 @@ local function inherited(ui,body,d,parts,compact,expanded)
         local inline=source and estimated(name,size)+flags+estimated(source,11)+84<=space(ui)
         local stacked=wide and (first or last)
         local flagRow,flagStack=row,nil
-        local title=wrap(strong(ui,d,name,size,"title"))
+        -- Auto-sized text can wrap a trailing skill level on the next pass.
+        -- Only enable wrapping in a width-constrained slot.
+        local title=strong(ui,d,name,size,"title")
+        if wide then wrap(title) end
         if (source and not inline) or stacked then
             local stack=U.construct("VerticalBox")
             U.fill(beside(row,stack,7))
@@ -240,7 +249,7 @@ local function parentRow(ui,body,d,item,name,spend,compact)
     if cost and not tight then beside(top,strong(ui,d,cost,12,"value")) end
     if extra~="" then add(stack,wrap(d.label(extra,11,"hint").w)) end
     for _,part in ipairs(spend or {}) do
-        local allocation=line(stack,0,3)
+        local allocation=skillRow(ui,stack,part,0,3)
         beside(allocation,ui.art.glyph(M.iconName(part.skill),15),5)
         U.fill(beside(allocation,wrap(d.label(part.name.."  +"..part.amount,11,"text").w)))
         talentHint(ui,allocation,part)
@@ -260,7 +269,7 @@ local function omitted(ui,body,d,parts,compact,expanded)
             used=0
         else beside(row,U.sized(d.surface("rule",0,0,0),1,12),9) end
         local item=U.construct("HorizontalBox")
-        local slot=beside(row,item,9)
+        local slot=beside(row,ui.skillHit and ui.skillHit(ui,item,part) or item,9)
         if size>=space(ui)-15 then U.fill(slot) end
         beside(item,d.glyph("minus",13,"warn"),4)
         U.fill(beside(item,wrap(d.label(name,12,"hint").w)))

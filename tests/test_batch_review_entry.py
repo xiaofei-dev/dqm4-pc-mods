@@ -22,6 +22,12 @@ class BatchReviewEntryTests(unittest.TestCase):
             end}
             package.loaded['modhub.client']={register=function(s) hubSchema=s end,onApply=function(f)
                 function setBackup(value) f({search=true,language='zh-Hans',autoBackup=value},true) end
+                function setFast(value,five,active)
+                    f({search=true,language='zh-Hans',fastBatch=value,batchFiveX=five},active~=false,{'fastBatch','batchFiveX'},false)
+                end
+                function setScouting(mole,overlay)
+                    f({language='zh-Hans',moleDlc=mole,scoutOverlay=overlay},true,{'moleDlc','scoutOverlay'},false)
+                end
                 setBackup(initialAutoBackup) end,tick=function() end}
             package.loaded.UEHelpers={GetPlayerController=function() return pc end}
             local scene={_monster_mating={IsValid=valid}}
@@ -614,6 +620,69 @@ class BatchReviewEntryTests(unittest.TestCase):
             assert(started==1 and backupCalls[3]=='publish\nfixture-id')
             keys[8]()
             assert(backupCalls[4]=='finish\nfixture-id\nend\tcancelled\t')
+        """)
+
+    def test_f4_scouting_choices_refresh_only_guides_after_handoff_and_keep_checked_pairs(self):
+        self.fixture(mouse=True).execute(r"""
+            local options={}
+            for _,field in ipairs(hubSchema.options) do
+                assert(not options[field.id])
+                options[field.id]=field
+            end
+            assert(options.moleDlc.default==true and options.moleDlc.label=='有鼹鼠迷宫 DLC')
+            assert(options.scoutOverlay.default==false and options.scoutOverlay.label=='常驻抓怪指引')
+            local workshop,wanted=require('workshop_ui'),require('wanted_view')
+            local preview,model,reserves=workshop.preview,wanted.model,wanted.reserves
+            local seen,count,plan={},0
+            workshop.preview=function(p,key,hasMole)
+                assert(not plan or p==plan)
+                plan,seen.preview,count=p,hasMole,count+1
+                return preview(p,key,hasMole)
+            end
+            wanted.model=function(raw,db,settings,...)
+                seen.wanted=settings.moleDlc
+                return model(raw,db,settings,...)
+            end
+            wanted.reserves=function(raw,db,settings,...)
+                seen.routeReserves=settings.moleDlc
+                return reserves(raw,db,settings,...)
+            end
+            ui.dispatch('toggle','a')
+            assert(seen.preview==true and #action('all').reviewRows==1)
+            local store=require('synthesis_settings').open()
+            local generation=assert(store:read()).generation
+            local before=snapshots
+            local view,room=require('search_view'),require('room_view')
+            local hub,covered=true,false
+            room.hubVisible=function() return hub end
+            view.hasModal=function() return true end
+            view.modalLostFocus=function() return hub end
+            view.coverForHub=function(on) covered=on; return true end
+            tick()
+            assert(covered)
+            setScouting(false,false)
+            local start=count
+            for i=1,8 do tick() end
+            assert(covered and count==start and seen.preview==true)
+            hub=false
+            for i=1,10 do tick() end
+            assert(not covered and count==start+1 and seen.preview==false and snapshots==before)
+            setScouting(false,true);tick()
+            assert(count==start+1)
+            ui.dispatch('wanted')
+            assert(seen.wanted==false)
+            setScouting(true,false);tick()
+            assert(seen.wanted==true and ui.model.screen=='wanted')
+            ui.dispatch('routeReserves')
+            assert(seen.routeReserves==true)
+            setScouting(false,false);tick()
+            assert(seen.routeReserves==false and ui.model.screen=='routeReserves')
+            keys[8]()
+            assert(ui.model.screen=='preview' and seen.preview==false)
+            assert(#action('all').reviewRows==1 and action('all').reviewRows[1].a=='c')
+            local after=assert(store:read())
+            assert(after.generation==generation and after.moleDlc==nil and after.scoutOverlay==nil)
+            assert(not ui.confirm and started==0 and #backupCalls==0)
         """)
 
     def test_backup_setting_defaults_on_and_changing_either_way_invalidates_review(self):

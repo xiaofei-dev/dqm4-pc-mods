@@ -104,6 +104,10 @@ class WorkshopRegression(unittest.TestCase):
     def test_brush_roles_hover_press_cache_and_fallback(self):
         self.vm.execute("""
             local skin=require('panel_skin')
+            assert(skin.beginWindow({COLLAPSED=1,tree={},valid=function(w) return w~=nil end,construct=function()
+                return {SetVisibility=function() end,SetBrushFromTexture=function(self,t) self.texture=t end,
+                    AddChildToVerticalBox=function(self,child) self[#self+1]=child; return {} end}
+            end}))
             local imported=0
             function StaticFindObject()
                 return {IsValid=function() return true end,ImportFileAsTexture2D=function(_,pc,path)

@@ -26,7 +26,7 @@ function M.t(zh, en)
 end
 
 function M.withLanguage(schema)
-    -- Keep Language on its own page in the stock Hub.
+    -- Put Language first on the General page.
     local general = M.t("通用", "General")
     table.insert(schema.tabs, 1, general)
     for _, option in ipairs(schema.options) do

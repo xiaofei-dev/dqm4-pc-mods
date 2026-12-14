@@ -8,6 +8,7 @@ class SynthesisHandoffTests(unittest.TestCase):
     def fixture(self):
         vm = test_batch_review_entry.BatchReviewEntryTests.fixture(self, mouse=True)
         vm.execute(r"""
+            setFast(false)
             now,steps,retries=0,0,0
             os.clock=function() return now end
             local view=require('search_view')
@@ -59,9 +60,14 @@ class SynthesisHandoffTests(unittest.TestCase):
                     assert(#backupCalls==3 and backupCalls[3]:find('end\t'..expected..'\t',1,true))
                 """)
 
-    def birth_fixture(self):
+    def birth_fixture(self, fast=False, clock=None):
         vm = self.fixture()
+        vm.globals().fastFixture = fast
+        vm.globals().clockFixture = clock is not None
+        if clock is not None:
+            vm.execute(clock)
         vm.execute(r"""
+            if fastFixture then setFast(true,clockFixture) end
             local stage='parents_and_child'
             require('room_view').observe=function() return {stage=stage,details={}} end
             local api=require('mating_controller')
@@ -90,6 +96,7 @@ class SynthesisHandoffTests(unittest.TestCase):
                 return true,nil,child.id
             end
             -- Preserve the real Lua wire encoder. Only the DLL boundary is simulated.
+            boundController=api
             package.loaded.mating_controller=nil
             package.loadlib=function(_,symbol)
                 assert(symbol=='mating_post_birth')
@@ -104,11 +111,118 @@ class SynthesisHandoffTests(unittest.TestCase):
                     return placements and placements[commits] or 'birth_finished'
                 end
             end
-            api.postBirth=require('mating_controller').postBirth
-            begin(); advance(1)
+            local postBirth=require('mating_controller').postBirth
+            api.postBirth=function(root,...)
+                assert(root==nil,'post-birth call still holds a selection controller')
+                return postBirth(root,...)
+            end
+            begin()
+            if fastFixture then
+                now=1
+                for i=1,6 do tick() end
+            else
+                advance(1)
+            end
             assert(commits==1 and #wires==0 and births==0,text)
         """)
         return vm
+
+    def test_fast_skip_and_return_still_verify_every_pair_once(self):
+        self.birth_fixture(True).execute(r"""
+            assert(steps==3)
+            setFast(false) -- latched until next confirmation
+            local pace=require('birth_pace')
+            local active=false
+            pace.begin=function(pc,world,t)
+                assert(pc and world and t==now)
+                active=true
+                return true
+            end
+            pace.reset=function() active=false end
+            local api=boundController
+            local post=api.postBirth
+            api.postBirth=function(...)
+                api.postBirth=post
+                return 'cinematic_skipped'
+            end
+            for i=1,3 do tick() end
+            assert(not active and steps==3)
+            tick()
+            assert(active and steps==4)
+            for i=1,5 do tick() end
+            assert(active and #wires==0)
+            tick()
+            assert(not active and #wires==1)
+            for i=1,6 do tick() end
+            assert(#wires==3 and births==1 and commits==1)
+            for t=2,10 do advance(t) end
+            assert(commits==2 and births==2 and #wires==6,text)
+        """)
+
+    def test_fast_stop_releases_fade_and_finishes_only_submitted_pair(self):
+        self.birth_fixture(True).execute(r"""
+            local pace=require('birth_pace')
+            local active=false
+            pace.begin=function() active=true; return true end
+            pace.reset=function() active=false end
+            local api=boundController
+            local post=api.postBirth
+            api.postBirth=function(...)
+                api.postBirth=post
+                return 'cinematic_skipped'
+            end
+            for i=1,4 do tick() end
+            assert(active)
+            keys[8]()
+            assert(not active)
+            for t=2,10 do advance(t) end
+            assert(commits==1 and births==1 and #wires==3,text)
+        """)
+
+    def test_birth_never_reads_retired_level_even_on_idle_diagnostic_ticks(self):
+        self.birth_fixture().execute(r"""
+            local room=require('room_view')
+            local old=room.resolve()
+            local touches,lookups=0,0
+            local function stale()
+                touches=touches+1
+                error('the old LevelMonsterMating no longer exists')
+            end
+            old._monster_mating=nil
+            setmetatable(old,{__index=stale})
+            local observe=room.observe
+            local fresh={_monster_mating={IsValid=function() return true end}}
+            room.observe=function(scene,...)
+                if scene~=fresh or births~=commits then return stale() end
+                return observe(scene,...)
+            end
+            room.identity=function(scene)
+                if scene~=fresh or births~=commits then return stale() end
+                return 'new-room'
+            end
+            room.resolve=function(_,requireRoot,narrow)
+                if births~=commits or not requireRoot or not narrow then return stale() end
+                lookups=lookups+1
+                if lookups>1 then return fresh end
+            end
+            for t=2,16 do advance(t) end
+            assert(touches==0 and lookups==2,'unexpected stale access or discovery during birth')
+            assert(commits==2 and births==2 and #wires==6,text)
+            assert(backupCalls[#backupCalls]:find('end\tdone\t',1,true))
+        """)
+
+    def test_missing_parent_screen_after_birth_times_out_without_replaying_commit(self):
+        self.birth_fixture().execute(r"""
+            local room=require('room_view')
+            local lookups=0
+            room.resolve=function() lookups=lookups+1 end
+            for t=2,5 do advance(t) end
+            advance(5.1); advance(5.2)
+            assert(lookups==1 and commits==1 and births==1)
+            advance(70)
+            assert(commits==1 and births==1 and #wires==3)
+            assert(backupCalls[#backupCalls]:find('end\tstopped\t',1,true))
+        """)
 
     def test_setting_changes_after_confirmation_stop_before_selection_or_submission(self):
         for when in ('beforeParents','beforeCommit'):

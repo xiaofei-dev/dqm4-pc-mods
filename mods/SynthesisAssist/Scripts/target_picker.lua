@@ -3,7 +3,7 @@ local M={}
 local perPage=8
 
 function M.new(targets,current)
-    local items={{name=tr("清理牧场（不限目标）", "Paddock cleanup (any target)")}}
+    local items={{name=tr("清理＋满足预留", "Cleanup + reserves")}}
     local cursor=1
     for _,target in ipairs(targets) do
         items[#items+1]=target

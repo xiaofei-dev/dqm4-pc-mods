@@ -1,19 +1,29 @@
 # Release audit
 
-The three Windows Steam mods install independently. Mod Hub displays **1.2.4** for Synthesis Assist, **1.0.3** for Minimap Explorer and **1.0.0** for Game Pace. The UE4SS log identifies build **047** for Synthesis Assist, **016** for Minimap Explorer and **008** for Game Pace.
+The three Windows Steam mods install independently. Mod Hub displays **2.0.4** for Synthesis Assist, **1.0.5** for Minimap Explorer and **1.0.0** for Game Pace. The UE4SS log identifies build **066** for Synthesis Assist, **018** for Minimap Explorer and **008** for Game Pace.
 
 ## Downloads
 
 | Package | SHA-256 |
 | --- | --- |
 | [Game-Pace-1.0.0.zip](../packages/Game-Pace-1.0.0.zip) | `ce249c5441d4410b2333ce300705cf4d38e52941ebfbeaab79ca1bf519e04c9e` |
-| [Minimap-Explorer-1.0.3.zip](../packages/Minimap-Explorer-1.0.3.zip) | `f455a849af98b9371402ac88393d86662839ae472b5cc8ce01768871f97fc827` |
-| [Synthesis-Assist-1.2.4.zip](../packages/Synthesis-Assist-1.2.4.zip) | `f657d0096d963131c5d5fe71ff5dafae56268ffb505cdf20b6b91fc18c1a561c` |
+| [Minimap-Explorer-1.0.5.zip](../packages/Minimap-Explorer-1.0.5.zip) | `842d5720d0605b633bffabbd03d486982dc1961988eb0eb017790bc7c310020e` |
+| [Synthesis-Assist-2.0.4.zip](../packages/Synthesis-Assist-2.0.4.zip) | `e92a566d2ff60a0dab2ed084850e24b3b6a92ed9c795f7ea266a43bf2297f6b9` |
+
+### Release checks
+
+The combined release passed 823 offline tests. The Synthesis Assist registry checks also passed with the installed Mod Hub and with versions 1.2.0 and 1.3.2. They exercised all nine language settings and cold restarts. The release checks compared the packaged files with a clean export of the source and verified the download links and checksums. Field locations, live map markers, gamepad input and batch timing still need in-game checks.
+
+Synthesis Assist 2.0.4 keeps the existing Mod Hub registration and adds the new public title and upgrade instructions to the guide. Minimap Explorer 1.0.5 adds the medal display modes. Verify the actual map floor and reward before counting a medal.
+
+Build 065 passed 814 offline tests on each of Mod Hub 1.1.0, 1.2.0 and 1.3.2. The tests cover the 48 rare goal trees in nine languages, lock and release during searches and retries, and 318 talent trees with 2,890 learning milestones. The suite also covers pairing two-talent parents first, spending only surplus copies, repeat searches, field guide refreshes and talent previews in batch review. The largest scouting fixture required 627 catches and completed in seven batches. Story access to individual field locations, live layout and physical controller input still require in-game verification.
 
 ### Previous public downloads
 
 | Package | SHA-256 |
 | --- | --- |
+| [Minimap-Explorer-1.0.3.zip](../packages/Minimap-Explorer-1.0.3.zip) | `f455a849af98b9371402ac88393d86662839ae472b5cc8ce01768871f97fc827` |
+| [Synthesis-Assist-1.2.4.zip](../packages/Synthesis-Assist-1.2.4.zip) | `f657d0096d963131c5d5fe71ff5dafae56268ffb505cdf20b6b91fc18c1a561c` |
 | [Minimap-Explorer-1.0.0.zip](../packages/Minimap-Explorer-1.0.0.zip) | `d1b4fe3d8bacce3f11257759b742b0b4fd7f54f72b72e5553edb6c89428a4b00` |
 | [Synthesis-Assist-1.0.0.zip](../packages/Synthesis-Assist-1.0.0.zip) | `c2b27c2265742312b24712008037836ec60055791b854d3d6bc5887b8c700bce` |
 

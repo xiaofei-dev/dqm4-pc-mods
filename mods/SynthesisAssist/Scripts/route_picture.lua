@@ -128,6 +128,13 @@ function M.build(c,goal,plan)
 end
 
 local function caption(node,root)
+    if node.caption then
+        local batch=node.state=="batch"
+        local ink=root and (batch and "routeInk" or "routeGold")
+            or (batch and "routeInk") or (node.state=="held" and "rankX") or "hint"
+        local mark=(batch and "pair") or (node.state=="held" and "lock")
+        return node.caption,ink,mark
+    end
     if node.state=="batch" then return tr("本批产出","This batch"),"routeInk","pair" end
     if root then return tr("最终目标","Target"),"routeGold","target" end
     if node.state=="held" then return tr("已预留","Reserved"),"rankX","lock" end
@@ -222,7 +229,8 @@ local function card(U,d,node,root,compact,span)
                 if centered and room>80 then
                     local center=U.construct("HorizontalBox")
                     U.spacer(center)
-                    center:AddChildToHorizontalBox(U.sized(row,math.min(room,root and 77 or 68),font+6))
+                    local width=node.caption and room or math.min(room,root and 77 or 68)
+                    center:AddChildToHorizontalBox(U.sized(row,width,font+6))
                     U.spacer(center)
                     line=center
                 end
@@ -250,6 +258,7 @@ local function draw(tree,d,ui)
     -- in a narrow four-generation tree and for long localized names.
     local width=ui.width or 920
     local pane=math.min((ui.detailBase or 484)+(width-920)*.5,width-(ui.goalDeck and 368 or 426))
+    if ui.state and ui.state.model and ui.state.model.treeGoal then pane=math.min(width-288,578+(width-920)*.65) end
     local columnWidth=(pane-40)/columns
     local gap=math.max(8,math.min(15,math.floor(columnWidth*.103)))
     local span=columnWidth-2*gap

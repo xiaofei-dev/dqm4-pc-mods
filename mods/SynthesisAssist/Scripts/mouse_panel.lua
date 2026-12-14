@@ -57,12 +57,39 @@ local function adaptive(model)
     return model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
 end
 
+-- Keep the same list area for every filter, including zero matches. Otherwise
+-- switching back to a long list briefly paints the estimated number of rows.
+function M.fixedPager(model)
+    return model.skillCostFilter or (model.roomyPairs and model.facets~=nil)
+end
+
 function M.largeReserves(model,height,width)
     return model.reserveCards and width and width>=920 and height>=590
 end
 
+-- All three Monsterpedia lists have the same fixed chrome. The page size
+-- must be known before selecting a row, even when a filter matches no rows.
+function M.goalPitch(model,height)
+    if ((model.screen=="wanted" and model.queryable and model.facets)
+        or (model.screen=="routeReserves" and model.reserveCards)) and model.subtabs
+        and model.fields and #model.fields==2 and model.fields[2].id=="wantedIgnoreLimits"
+        and model.fields[1].onToggle and model.fields[2].onToggle then
+        local available=height-(height>=600 and 364 or 356)
+        local capacity=clamp(math.floor(available/48),2,64)
+        return clamp(math.floor(available/capacity),40,58),capacity
+    end
+end
+
 function M.fitRows(state,height,width)
     if state.confirm or not state.model.rows then return end
+    local pitch,capacity=M.goalPitch(state.model,height)
+    if pitch then
+        if capacity~=state.pageCapacity then
+            state.pageCapacity=capacity
+            M.page(state,state.selected)
+        end
+        return
+    end
     if adaptive(state.model) then
         -- The page, not a nested scroll area, owns every row in the viewport.
         local m=state.measuredList
@@ -109,8 +136,10 @@ function M.measurePairs(state,height,width,available,hasPager)
     -- If removing the pager would only just make every pair fit, keep all
     -- rows together. Otherwise account for the pager the next render adds.
     local _,_,n=M.page(state)
-    if hasPager and n*pitch<=available+32 then count=math.max(1,math.min(n,64))
-    elseif not hasPager and n>count then count=math.max(1,math.floor((available-32)/pitch)) end
+    if not M.fixedPager(state.model) then
+        if hasPager and not state.model.roomyPairs and n*pitch<=available+32 then count=math.max(1,math.min(n,64))
+        elseif not hasPager and n>count then count=math.max(1,math.floor((available-32)/pitch)) end
+    end
     local previous=state.pageCapacity
     -- Growing a page after the first navigation could skip the items between
     -- the old and new boundaries. Keep that page size until the next reflow.
@@ -226,6 +255,13 @@ function M.saveRules(s,now,flush)
     return true
 end
 
+local function listMark(state)
+    return {query=state.query,rank=state.rank,selected=state.selected,page=state.page,facet=state.facet}
+end
+local function restoreList(state,mark)
+    state.query,state.rank,state.page,state.selected=mark.query,mark.rank,mark.page,mark.selected
+end
+
 function M.bind(previous, model, dispatch)
     assert(type(model) == "table" and type(dispatch) == "function")
     local key = model.key or model.screen or "preview"
@@ -243,6 +279,41 @@ function M.bind(previous, model, dispatch)
         state.measuredList=old.measuredList
     end
     if not find(model.rows, state.selected) then state.selected=nil end
+    -- The goal list is a browser. Adding a goal removes it from the current
+    -- filter, but should never send the player to the first row or a new tab.
+    if model.screen=="wanted" and model.queryable then
+        if previous and previous.model.screen=="routeReserves" then state.reserveReturn=listMark(previous)
+        elseif old then state.reserveReturn=old.reserveReturn end
+        if old then
+            state.goalMarks=old.goalMarks
+            local row=find(model.rows,state.selected)
+            if old.selected and not (row and row.facets and row.facets[state.facet]) then
+                local index=1
+                local prior=old.selected
+                for i,r in ipairs(M.page(old)) do if r.id==prior then index=i; break end end
+                local rows=M.page(state)
+                local nearest=rows[math.min(index,#rows)]
+                state.selected=nearest and nearest.id
+            end
+        elseif previous and previous.goalReturn and previous.goalReturn.key==key then
+            local saved=previous.goalReturn
+            restoreList(state,saved.mark)
+            state.facet,state.goalMarks,state.pageCapacity=saved.mark.facet,saved.marks,saved.capacity
+            M.page(state,state.selected)
+        end
+        local focus=find(model.rows,model.focusGoal)
+        if focus and focus.facets and focus.facets.selected then
+            state.goalMarks=state.goalMarks or {}
+            state.goalMarks[state.facet]=listMark(state)
+            state.facet,state.query,state.rank,state.selected="selected","","all",focus.id
+            M.page(state,focus.id)
+        end
+    elseif model.screen=="routeReserves" and previous then
+        if previous.model.screen=="wanted" and previous.model.queryable then
+            state.goalReturn={key=previous.key,mark=listMark(previous),marks=previous.goalMarks,capacity=previous.pageCapacity}
+            if previous.reserveReturn then restoreList(state,previous.reserveReturn) end
+        elseif old then state.goalReturn=old.goalReturn end
+    end
     if model.priorityOrder then
         local carry=old and old.priorityOrder and model.generation==old.model.generation
         state.priorityOrder=priorities.normalize(carry and old.priorityOrder or model.priorityOrder)
@@ -252,13 +323,14 @@ function M.bind(previous, model, dispatch)
     -- has a new base table, even when the same parent IDs appear again.
     if model.screen=="preview" and model.planKey then
         local mark=previous and previous.pairBookmark
-        if mark and mark.key==model.planKey and not old and find(model.rows,mark.id) then
+        if mark and mark.key==model.planKey and not old and (not mark.id or find(model.rows,mark.id)) then
+            if find(model.facets,mark.facet) then state.facet=mark.facet end
             state.selected=mark.id
             state.listPosition=mark.offset
             M.page(state,mark.id)
         end
     elseif previous and previous.model.screen=="preview" and previous.model.planKey then
-        state.pairBookmark={key=previous.model.planKey,id=previous.selected,offset=previous.listPosition}
+        state.pairBookmark={key=previous.model.planKey,id=previous.selected,offset=previous.listPosition,facet=previous.facet}
     elseif previous then
         state.pairBookmark=previous.pairBookmark
     end
@@ -307,16 +379,26 @@ function M.bind(previous, model, dispatch)
 end
 
 function M.filter(state, query)
-    state.measuredList,state.pageTurn=nil,nil
+    if not state.model.skillCostFilter then state.measuredList=nil end
+    state.pageTurn=nil
     state.query = text(query):match("^%s*(.-)%s*$")
     state.page = 1
+    if state.model.screen=="wanted" then state.selected=nil end
 end
 
 function M.facet(state,id)
     if not find(state.model.facets,id) then return end
-    state.measuredList,state.pageTurn=nil,nil
+    if not M.fixedPager(state.model) then state.measuredList=nil end
+    state.pageTurn=nil
+    if state.model.screen=="wanted" and state.model.queryable then
+        state.goalMarks=state.goalMarks or {}
+        state.goalMarks[state.facet]=listMark(state)
+        state.facet=id
+        restoreList(state,state.goalMarks[id] or {query="",rank="all",page=1})
+        M.page(state,state.selected)
+        return
+    end
     state.facet=id
-    state.showGoalSearch=nil
     state.page=1
 end
 

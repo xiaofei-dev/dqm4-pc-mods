@@ -100,6 +100,20 @@ class WantedEntryTests(unittest.TestCase):
             keys[8](); assert(ui and ui.model.screen=='status')
         """)
 
+    def test_tree_lock_reopens_the_right_goal_and_updates_after_restart(self):
+        self.vm.execute("""
+            toggle(true); clickGoal('t3'); clickGoal('t1')
+            ui.dispatch('treeLock','t3')
+            planning('wanted')
+            P.page(ui)
+            assert(ui.selected=='t3' and store:read().treeLocks.t3 and not store:read().treeLocks.t1)
+            leaveRoom(); keys[6](); P.action(ui,tab('monsters')); planning('wanted')
+            local report=ui.model.planTree(row('t3'))
+            assert(report.actions[2].label=='Unlock tree' and report.treeGoal=='t3')
+            ui.dispatch('treeLock','t3')
+            assert(not store:read().treeLocks.t3)
+        """)
+
     def test_opt_in_and_catalog_are_enforced_for_clicks_and_stale_rows(self):
         self.vm.execute("""
             assert(not store:read().wantedEnabled and ui.model.rows==nil and not ui.model.queryable)
@@ -181,7 +195,13 @@ class WantedEntryTests(unittest.TestCase):
             local function open(id) P.action(ui,tab(id)); planning(id) end
             local function empty(fragment)
                 open('routeReserves')
-                assert(not ui.model.rows and not ui.model.fields and not ui.model.actions)
+                assert(not ui.model.rows and ui.model.fields[1].id=='wantedEnabled')
+                if ui.model.fields[2] then
+                    assert(ui.model.fields[2].id=='wantedIgnoreLimits')
+                    assert(#ui.model.actions==1 and ui.model.actions[1].id=='search')
+                else
+                    assert(not ui.model.actions)
+                end
                 assert(ui.model.description:find(fragment,1,true),ui.model.description)
                 open('wanted')
             end

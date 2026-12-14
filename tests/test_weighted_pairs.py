@@ -16,7 +16,7 @@ class WeightedPairTests(unittest.TestCase):
         cls.run_solver = vm.execute("""
             package.path=folder..'/?.lua;'..package.path
             local weighted=require('weighted_pairs')
-            return function(n,rows,countFirst,order)
+            return function(n,rows,countFirst,order,cache)
                 local vs,g,lookup,mates={},{},{},{}
                 for i=1,n do vs[i],g[i],lookup[i],mates[i]=i,{},{},0 end
                 for _,r in ipairs(rows) do
@@ -27,7 +27,7 @@ class WeightedPairTests(unittest.TestCase):
                         retainedPlus=r[11],usablePlus=r[12]}
                 end
                 local pulses=0
-                assert(weighted.solve(vs,g,lookup,{known=true},mates,function() pulses=pulses+1 end,countFirst,nil,order))
+                assert(weighted.solve(vs,g,lookup,{known=true},mates,function() pulses=pulses+1 end,countFirst,nil,order,cache))
                 return mates,pulses
             end
         """)
@@ -140,6 +140,34 @@ class WeightedPairTests(unittest.TestCase):
             for edge in self.matched(9,edges,False,order):
                 actual=add(actual,weights[edge])
             self.assertEqual(actual,best(511),order)
+
+    def test_numeric_index_rechecks_weights_order_and_topology(self):
+        cache=self.vm.eval('{bank={entries={},order={},bytes=0},hits=0}')
+
+        def verify(edges,hit):
+            before=cache.hits
+            raw=self.vm.table_from(edges,recursive=True)
+            run=type(self).run_solver
+            fresh,_=run(14,raw,False,None)
+            got,_=run(14,raw,False,None,cache)
+            self.assertEqual(list(got.values()),list(fresh.values()))
+            self.assertEqual(cache.hits,before+int(hit))
+            self.assertLessEqual(len(cache.bank.order),12)
+            self.assertLessEqual(cache.bank.bytes,4*1024*1024)
+            got[1]=999
+
+        narrow=[(a,b,0,(a+b)%3,0,3,0,0) for a in range(1,15) for b in range(a+1,15)]
+        verify(narrow,False)
+        verify(narrow,True)
+        verify(narrow[::-1],False)
+        verify(narrow[1:],False)
+        for score in range(15):
+            wide=[(a,b,(a+b)%2,a*b*1000,b*9999,a%8,0,a*10000,b,b-a,-b,a)
+                  for a,b,*_ in narrow]
+            wide[0]=(1,2,score+2,*wide[0][3:])
+            verify(wide,False)
+            verify(wide,True)
+        verify(narrow,False)
 
     def test_hundred_contested_parents_keep_fifty_combos(self):
         n=100

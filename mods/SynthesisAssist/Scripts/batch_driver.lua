@@ -107,11 +107,12 @@ function M.tick(d, api, root, room, visible, now)
             if not current or not current.ready or current.screen~="parents_and_child" or
                 current.parentA or current.parentB or current.child then d.stable=0; return "waiting" end
         end
+        if d.returnRoom~=room then d.returnRoom,d.stable=room,0 end
         d.stable=d.stable+1
         if d.stable<2 then return "waiting" end
         -- The game's Continue Synthesis rebuilds its menu in this same world.
         job.room=room
-        d.afterBirth=nil
+        d.afterBirth,d.returnRoom=nil,nil
     end
     if job.room~=room or not root then return stop(d,tr("已离开这次配种界面", "You left the current synthesis screen.")) end
     if visible=="no_screen" or visible=="overlap" or visible=="unconfirmed" then return "waiting" end

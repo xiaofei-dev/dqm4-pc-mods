@@ -234,7 +234,7 @@ class EntryTest(unittest.TestCase):
                 end} end
             end
             local function gesture()
-                for _,value in ipairs({0,0xc0,0}) do
+                for _,value in ipairs({0,0x40,0}) do
                     mask=value
                     for _=1,8 do ms=ms+16; tick() end
                 end

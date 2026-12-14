@@ -1,6 +1,7 @@
 -- Positions come only from game actors, spawners and previously observed coordinates.
 local mapNames = require("field_map_names")
 local sources = require("field_sources")
+local checks = require("medal_checks")
 local positionCache=require("field_chest_cache").new()
 local M = {}
 local tables, mapClass, chestClass
@@ -121,11 +122,16 @@ local function initialize()
     end
     local sheets, placements, chests=0,0,0
     for _ in pairs(result.sheets) do sheets=sheets+1 end
-    for _ in pairs(result.info) do placements=placements+1 end
+    local fixedMedals,randomMedals=0,0
+    for _,info in pairs(result.info) do
+        placements=placements+1
+        if info.medal then fixedMedals=fixedMedals+1 end
+        if info.medalIndices then randomMedals=randomMedals+1 end
+    end
     for _, area in pairs(result.areas) do for _, group in pairs(area) do
         for _ in pairs(group) do chests=chests+1 end
     end end
-    sources.report("field-tables",("sheets=%d placements=%d chests=%d"):format(sheets,placements,chests))
+    sources.report("field-tables",("sheets=%d placements=%d tracked=%d fixedMedals=%d randomPools=%d"):format(sheets,placements,chests,fixedMedals,randomMedals))
     tables = result
     return tables
 end
@@ -144,20 +150,16 @@ function M.sheetForMap(mapId)
     return db and db.sheets[area]
 end
 
-local function isMedal(key,ctx,choice,alreadyRead)
+function M.isMedal(key,ctx)
     local info=M.collectibleInfo(key)
     if not info then return end
     if not info.dynamic then return info.medal end
-    if info.medalIndices then
-        if choice==nil and not alreadyRead and ctx then
-            if ctx.currentChestChoice then choice=ctx.currentChestChoice(key)
-            elseif ctx.isOpened then local opened; opened,choice=ctx.isOpened("random",key) end
-        end
-        if choice~=nil then return info.medalIndices[choice] end
-    end
+    if not info.medalIndices or not ctx then return end
+    local opened,choice,raw
+    if ctx.currentChestChoice then choice=ctx.currentChestChoice(key)
+    elseif ctx.isOpened then opened,choice,raw=ctx.isOpened("random",key) end
+    return checks.confirmed(info,opened,choice,raw)
 end
-
-function M.isMedal(key,ctx) return isMedal(key,ctx) end
 
 function M.isMimic(key,ctx,rawChoice)
     local info=M.collectibleInfo(key)
@@ -394,6 +396,7 @@ end
 
 
 local function render(ctx, area, sheet, entries, active)
+    ctx.medalChecks={}
     local out, known, emitted = {}, designPoints[area] or {}, {}
     local rect = rectFor(ctx, sheet)
     local otherArt=ctx.physicalSheetKey and ctx.sheetKey and sheet:lower()~=ctx.sheetKey:lower()
@@ -422,9 +425,9 @@ local function render(ctx, area, sheet, entries, active)
             if active[key] == false then opened = true
             elseif opened == nil and active[key] == true then opened = false end
             local info=tables.info[key]
+            local visible
             if info.mimicIndices then
                 local mimic=info.mimicIndices[rawChoice]
-                local visible
                 local target=info.mimicTargets and info.mimicTargets[rawChoice]
                 if ctx.forgetMimic and (recordedTaken or (type(rawChoice)=="number" and not mimic)) then
                     ctx.forgetMimic(key)
@@ -437,16 +440,17 @@ local function render(ctx, area, sheet, entries, active)
             end
             if recordedTaken then suppressed[key]="save"
             elseif hiddenMimics[key] then suppressed[key]="mimic" end
+            local confirmed,pending=checks.record(ctx,key,info,opened,choice,rawChoice,suppressed[key],visible)
             states[key] = opened
             total=total+1
             if opened then openedCount=openedCount+1 elseif opened==nil then unknown=unknown+1 end
             if opened == false and not hiddenMimics[key] then
-                medals[key]=isMedal(key,ctx,choice,true)
+                medals[key]=confirmed
                 local chest=info.chest or (info.mixedChestIndices and info.mixedChestIndices[choice])
                 if info.mimicIndices and info.mimicIndices[rawChoice] then
                     chest=info.mimicChests and info.mimicChests[rawChoice]
                 end
-                if known[key] and (chest or medals[key]) then
+                if known[key] and (chest or medals[key] or (ctx.medalFilter and pending)) then
                     append(key, known[key], chest and kind=="random", medals[key],chest and "chest" or "gather")
                 end
             end
@@ -474,7 +478,7 @@ local function render(ctx, area, sheet, entries, active)
 end
 
 function M.snapshot(ctx)
-    if ctx then ctx.chestSuppressed={} end
+    if ctx then ctx.chestSuppressed={}; ctx.medalChecks=nil end
     if not ctx or type(ctx.mapId) ~= "number" then return {} end
     ctx.explorerSource="full-source"
     local area = mapNames[ctx.mapId]
@@ -522,7 +526,7 @@ function M.areaFor(ctx)
 end
 
 function M.nearby(ctx)
-    if ctx then ctx.chestSuppressed={} end
+    if ctx then ctx.chestSuppressed={}; ctx.medalChecks=nil end
     if not ctx or not ctx.sheetKey or not valid(ctx.world) then return {} end
     ctx.explorerSource="nearby-source"
     local db = initialize()

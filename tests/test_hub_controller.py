@@ -126,7 +126,7 @@ class HubController(unittest.TestCase):
 
     def test_shared_pad_only_drives_the_front_menu(self):
         synth, hub, tap = self.shared_pad()
-        tap(0xc0)  # Both thumbsticks
+        tap(0x40)  # L3
         tap(0x1000)  # A opens Game Pace
         tap(0x1000)  # A toggles Game Pace in the temporary store
         self.assertFalse(hub.active())
@@ -134,7 +134,7 @@ class HubController(unittest.TestCase):
         tap(0x2000)  # B returns to the list
         tap(0x2000)  # B closes the Hub
         self.assertFalse(hub.open())
-        tap(0xc0)
+        tap(0x40)
         self.assertTrue(synth.vm.eval("starts==2 and ui.model.screen=='preview' and #events==0 and backupGates==0"))
 
     def test_hub_back_release_does_not_stop_an_underlying_batch(self):

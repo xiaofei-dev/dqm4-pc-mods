@@ -243,7 +243,10 @@ return function(c,goals,best,schedule,leaf,join,old,resume)
         local candidate=schedule(order)
         reset()
         local n=coverage(candidate)
-        if n>high then
+        local preference=c.preference and c.preference(candidate,best) or 0
+        if preference>0 then
+            best,high=candidate,n
+        elseif preference==0 and n>high then
             for id,d in pairs(best.goals) do
                 local nextGoal=candidate.goals[id]
                 if d.missing==0 and (not nextGoal or nextGoal.missing>0 or (not d.manual and nextGoal.manual)) then return end

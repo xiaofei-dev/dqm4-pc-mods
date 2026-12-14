@@ -1,7 +1,8 @@
--- One completed search per workshop session. Compare the actual inputs, not a
+-- Index recent settings for ONE verified ranch. Compare actual values, not a
 -- hash. Each hit binds the saved result to a fresh roster and selection scope.
 local M={}
 local pairCache=require("pair_cache")
+local maxVariants=3
 local function encode(value)
     local kind=type(value)
     if kind=="table" then
@@ -21,10 +22,14 @@ local function signature(s)
     if #s.wanted>0 and not s.raw.pedigree then
         s.raw.pedigree=require("species_pedigree").known(s.raw)
     end
-    local options=encode({save=s.raw.saveKey,session=s.raw.pairSession,registered=s.raw.registered,
-        pedigree=s.raw.pedigree,policy=filter.policy,locks=filter.blocked,stock=filter.stock,
-        goal=s.goal and {s.goal.target,s.goal.copies},wanted=s.wanted,
-        resume=s.resume==true,onlyPairs=s.onlyPairs})
+    local scope=encode({save=s.raw.saveKey,session=s.raw.pairSession,registered=s.raw.registered,
+        pedigree=s.raw.pedigree,locks=filter.blocked,stock=filter.stock})
+    -- Tree locks and scouting sources are applied AFTER checking the route.
+    -- All other rules, including reserve claims and order, affect its search.
+    local policy={}
+    for k,v in pairs(filter.policy) do if k~="treeLocks" then policy[k]=v end end
+    local plan=encode({policy=policy,goal=s.goal and {s.goal.target,s.goal.copies},wanted=s.wanted})
+    local options=plan..encode({treeLocks=filter.policy.treeLocks,moleDlc=s.moleDlc~=false})
     local parts={}
     for i,m in ipairs(s.raw.monsters) do
         -- Even screened-out carriers contribute to species and talent stock.
@@ -41,7 +46,9 @@ local function signature(s)
         parts[#parts+1]=encode(data)
     end
     table.sort(parts)
-    return options..table.concat(parts)
+    local order={}
+    for i,m in ipairs(s.queryParents or s.eligible) do order[i]=encode(m.id) end
+    return scope..table.concat(parts),options,plan..table.concat(order)
 end
 
 local function copy(value,seen)
@@ -53,11 +60,16 @@ local function copy(value,seen)
     return result
 end
 
+function M.clear(cache)
+    cache.last,cache.variants,cache.matches=nil,nil,nil
+end
+
 function M.lookup(s,cache,roomKey)
     cache.serial=(cache.serial or 0)+1
     -- F5 verifies saved individual pairs against the game every time.
     if s.resume or s.onlyPairs or not roomKey or (s.raw.nativeRoster and not s.raw.pairSession) then
-        cache.last,cache.edges=nil,nil
+        M.clear(cache)
+        cache.edges=nil
         return false
     end
     -- An unreadable native identity never authorises an unchanged full replay.
@@ -68,17 +80,33 @@ function M.lookup(s,cache,roomKey)
             if not m.pairIdentity then complete=false;break end
         end
     end
-    local key=signature(s)
-    local saved=cache.last
-    if not complete or not saved or saved.room~=roomKey or saved.db~=s.db or saved.index~=s.index or saved.key~=key
-        or saved.children~=s.children or saved.childrenBatch~=s.childrenBatch or saved.readSkills~=s.readSkills then
+    local scope,key,routeKey=signature(s)
+    local bank=cache.variants
+    if not complete or not bank or bank.room~=roomKey or bank.db~=s.db or bank.index~=s.index or bank.scope~=scope
+        or bank.children~=s.children or bank.childrenBatch~=s.childrenBatch or bank.readSkills~=s.readSkills then
+        cache.last,cache.variants=nil,nil
+        bank={scope=scope,room=roomKey,db=s.db,index=s.index,children=s.children,
+            childrenBatch=s.childrenBatch,readSkills=s.readSkills,entries={},size=0}
+    end
+    local saved=bank.entries[key]
+    if not saved then
         cache.last=nil
-        s.savePreview={cache=cache,serial=cache.serial,key=key,room=roomKey,complete=complete}
+        if complete then
+            if not cache.matches or cache.matches.room~=roomKey or cache.matches.save~=s.raw.saveKey
+                or cache.matches.session~=s.raw.pairSession or cache.matches.db~=s.db then
+                cache.matches={room=roomKey,save=s.raw.saveKey,session=s.raw.pairSession,db=s.db,entries={},order={},bytes=0}
+            end
+            s.input.matchIndex={bank=cache.matches,hits=0}
+        end
+        s.savePreview={cache=cache,serial=cache.serial,key=key,bank=bank,complete=complete,routeKey=routeKey}
         s.edgeWork=pairCache.begin(s,cache,roomKey)
         return false
     end
+    cache.last,saved.used=saved,cache.serial
     local data=copy(saved.data,{})
     s.wantedRoute,s.withheld,s.exchange,s.discovery=data.route,data.withheld,data.exchange,data.discovery
+    if data.hint then require("species_routes").rememberHint(s,data.hint) end
+    s.materialReuse,s.refill=data.materialReuse,data.refill
     if s.filterCounts then s.filterCounts.pairStats=data.stats end
     if s.goal then
         s.goal.reportOffers=saved.goalOffers
@@ -90,6 +118,26 @@ function M.lookup(s,cache,roomKey)
     return true
 end
 
+-- Only the verified pre-lock plan is shared. Never replay a sparse
+-- shortlist's scoredEdge or the mutable reservations of another variant.
+function M.checkedRoute(s,routes,planner)
+    local req=s.savePreview
+    if not req or not req.complete or s.goal or s.input.sparseCleanup then
+        return routes.checked(s,planner)
+    end
+    for _,v in pairs(req.bank.entries) do
+        if v.routeKey==req.routeKey and v.checked then
+            req.checked,req.hint=v.checked,v.hint
+            if v.hint then routes.rememberHint(s,copy(v.hint,{})) end
+            s.routeReused=true
+            return copy(v.checked,{})
+        end
+    end
+    local route,err=routes.checked(s,planner)
+    if route then req.checked,req.hint=copy(route,{}),copy(s.routeHint,{}) end
+    return route,err
+end
+
 function M.store(s)
     local request,scope=s.savePreview,s.preparedScope
     s.savePreview=nil
@@ -99,17 +147,27 @@ function M.store(s)
         return
     end
     local g=s.goal
-    local data={base=scope.base,selected=scope.rows,route=s.wantedRoute,
+    local data={base=scope.base,selected=scope.rows,route=s.wantedRoute,hint=s.routeHint,
+        materialReuse=s.materialReuse,refill=s.refill,
         withheld=s.withheld,exchange=s.exchange,discovery=s.discovery,
         stats=s.filterCounts and s.filterCounts.pairStats,inherited={},
         goal=g and {materialPaths=g.materialPaths,route=g.route,reserved=g.reserved,withheld=g.withheld}}
     for _,row in ipairs(scope.base) do data.inherited[row.a]=s.inherited[row.a] end
     local goalOffers=g and require("goal_planner").reportOffers(g,s.input.pulse)
     if request.cache.serial~=request.serial then return end
-    local saved={room=request.room,key=request.key,db=s.db,index=s.index,
-        children=s.children,childrenBatch=s.childrenBatch,readSkills=s.readSkills,
+    local saved={used=request.serial,routeKey=request.routeKey,checked=request.checked,hint=request.hint,
         data=copy(data,{}),goalOffers=goalOffers}
     pairCache.finish(s,request.cache)
-    request.cache.last=saved
+    local bank=request.bank
+    if bank.size>=maxVariants then
+        local oldest
+        for k,v in pairs(bank.entries) do
+            if not oldest or v.used<bank.entries[oldest].used then oldest=k end
+        end
+        bank.entries[oldest]=nil
+        bank.size=bank.size-1
+    end
+    bank.entries[request.key],bank.size=saved,bank.size+1
+    request.cache.variants,request.cache.last=bank,saved
 end
 return M

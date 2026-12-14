@@ -262,6 +262,7 @@ local function closePanel()
     saveWindow()
     active=nil
     rememberPress(old)
+    if old.textureLayer then skin.reset(old.textureLayer) end
     remove(old.widget)
 end
 
@@ -391,7 +392,8 @@ local function buttonFace(pc,b,role)
         paint("Pressed",blend(base,theme.header,.46),edge,1.8)
         paint("Disabled",blend(base,theme.header,.50),theme.rule,.7)
         st.NormalPadding={Left=2,Top=1,Right=2,Bottom=1}
-        st.PressedPadding={Left=2,Top=3,Right=2,Bottom=0}
+        -- Press feedback comes from the brush, not a shift in the caption.
+        st.PressedPadding={Left=2,Top=1,Right=2,Bottom=1}
         b.w:SetStyle(st)
     end)
     b.mouseBase,b.mouseEdge=base,edge
@@ -827,7 +829,7 @@ local function buildFields(ui,parent)
         attach(parent,deck,6)
     end
     for i,f in ipairs(ui.state.model.fields or {}) do
-        pf.row(ui,"field:"..f.id,not ui.state.model.goalSections and ui.listScroll or nil,
+        pf.row(ui,"field:"..f.id,ui.state.model.goalSections and ui.detailScroll or ui.listScroll,
             f.help and {text=f.help} or (f.onToggle and f.onToggle.id) or f.id)
         if f.section and f.section~=section then
             local protect=f.sectionRole=="green"
@@ -863,7 +865,8 @@ local function buildFields(ui,parent)
         hints.bind(ui,band,f.help and {text=f.help} or (f.onToggle and f.onToggle.id) or f.id)
         local line=U.construct("HorizontalBox")
         local caption=f.caption
-        local text=d.label(f.label or f.id,deck and 14 or 15,deck and "title" or "text")
+        local compactCopies=f.id=="copies" and ui.state.model.screen=="goals" and ui.height<510
+        local text=d.label(f.label or f.id,deck and 14 or compactCopies and 12 or 15,deck and "title" or "text")
         if deck then
             d.strong(text)
             local block=U.construct("VerticalBox")
@@ -947,27 +950,39 @@ local function buildSearch(ui,parent)
     pf.add(ui,{w=ui.query.w,edit=true,query=true,outline=outline},"searchQuery")
     U.fill(horizontal(line,U.sized(outline,nil,34),6))
     local search,clear=tr("搜索","Search"),tr("清空","Clear")
+    if ui.goalDeck then search,clear=tr("筛选名称","Filter names"),tr("重置筛选","Reset filters") end
     horizontal(line,button(ui,search,function() change(ui,function()
         panel.filter(ui.state,ui.queryText)
-    end) end,"primary",false,panel.buttonWidth(search,72),nil,"searchQuery"),5)
+    end) end,ui.goalDeck and "quiet" or "primary",false,panel.buttonWidth(search,72)+(ui.goalDeck and 14 or 0),nil,"searchQuery",
+        ui.goalDeck and {glyph="search",size=12,tint="title",strong=true}),5)
     horizontal(line,button(ui,clear,function() change(ui,function()
         ui.queryText=""
         ui.state.rank,ui.state.minSkillCost="all",0
         if not ui.state.model.defaultFacet then ui.state.facet="all" end
         panel.filter(ui.state,"")
-    end) end,nil,false,panel.buttonWidth(clear,72),nil,"clearQuery"))
+    end) end,nil,false,panel.buttonWidth(clear,72),nil,"clearQuery",ui.goalDeck and {size=12,tint="sky"}))
     local state=ui.state
-    if state.model.screen=="wanted" then
+    if state.model.screen=="wanted" or ui.goalDeck then
         local all=tr("全部评级","All ranks")
-        if 242+panel.buttonWidth(search,72)+panel.buttonWidth(clear,72)+panel.buttonWidth(all)>ui.width-36 then
+        if not ui.goalDeck and 242+panel.buttonWidth(search,72)+panel.buttonWidth(clear,72)+panel.buttonWidth(all)>ui.width-36 then
             line=U.construct("HorizontalBox"); attach(parent,line,4)
             pf.row(ui,"rank")
         end
         horizontal(line,U.sized(U.construct("Spacer"),8,1))
+        if state.model.reserveCards then
+            -- Same slots as the rank controls on the goal list. Reserved
+            -- individuals can be any grade, so a rare-rank filter is wrong.
+            local count=state.model.title.."  "..#(state.model.rows or {})
+            U.vcenter(horizontal(line,U.sized(label(count,12,"sky",true).w,panel.buttonWidth(all,43)+98,30)))
+            return
+        end
         for _,opt in ipairs({{"all",all},{8,"S"},{9,"X"}}) do
             horizontal(line,button(ui,opt[2],function() change(ui,function()
                 state.rank,state.page,state.measuredList,state.pageTurn=opt[1],1,nil,nil
-            end) end,state.rank==opt[1] and "selected" or "tab",false,panel.buttonWidth(opt[2],43),30,"rankFilter"),4)
+                state.selected=nil
+            end) end,state.rank==opt[1] and (ui.goalDeck and "facetActive" or "selected") or "tab",false,
+                panel.buttonWidth(opt[2],43),30,"rankFilter",ui.goalDeck and
+                {size=12,tint=state.rank==opt[1] and "accent" or "sky",strong=true}),4)
         end
     end
     if ui.state.model.skillCostFilter then
@@ -982,7 +997,7 @@ local function buildSearch(ui,parent)
         U.vcenter(horizontal(line,label(full,12,"hint",true).w,7))
         for _,choice in ipairs(choices) do
             horizontal(line,button(ui,choice.label,function() change(ui,function()
-                ui.state.minSkillCost,ui.state.page,ui.state.measuredList,ui.state.pageTurn=choice.min,1,nil,nil
+                ui.state.minSkillCost,ui.state.page,ui.state.pageTurn=choice.min,1,nil
             end) end,choice.min==ui.state.minSkillCost and "selected" or "tab",false,panel.buttonWidth(choice.label,76),nil,"costFilter"),2)
         end
     end
@@ -1050,7 +1065,7 @@ local function segments(ui,parent,choices,role)
             decor={glyph=symbols[a.id],tint=chosen and "gold" or "sky",strong=true,iconSize=17,size=14}
         elseif navigation then
             face=chosen and "facetActive" or "nav"
-            decor={glyph=subArt and symbols[a.id] or nil,tint=chosen and "accent" or "sky",strong=chosen,size=13}
+            decor={glyph=subArt and symbols[a.id] or nil,tint=chosen and "accent" or "sky",strong=true,size=13}
         end
         attach(stack,button(ui,a.label,function()
             if a.disabled or (chosen and not navigation) then return end
@@ -1152,7 +1167,7 @@ local function buildRows(ui,parent)
     end
     if not s.model.fitPairs and s.model.filters and #s.model.filters>0 then segments(ui,parent,s.model.filters,"filters") end
     local scroll
-    ui.hasPager=total>1
+    ui.hasPager=total>1 or panel.fixedPager(s.model)
     ui.shownList={page=s.page,query=s.query,facet=s.facet,cost=s.minSkillCost}
     local list=U.construct("VerticalBox")
     if s.model.queryable or s.model.fitPairs or (total>1 and not s.model.fields) then
@@ -1341,10 +1356,29 @@ local function pairFooter(ui,parent,actions)
     end
     for _,a in ipairs(left) do add(a) end
     for i,a in ipairs(right) do add(a,i==1) end
-    if total>ui.width-40 then return false end
+    local tight=total>ui.width-40
+    if tight then
+        -- Keep the footer on one line even when longer translations and a
+        -- route notice would leave less than one selectable row.
+        for _,cell in ipairs(cells) do
+            local id=cell.a.id
+            local short=id=="goals" and tr("技能","Talents")
+                or id=="search" and tr("搜索","Search")
+                or id=="all" and tr("核对批量合成","Review batch")
+            if short and panel.buttonWidth(short)<panel.buttonWidth(cell.label) then
+                local saved=panel.buttonWidth(cell.label)-panel.buttonWidth(short)
+                cell.label,cell.width,total=short,cell.width-saved,total-saved
+            end
+        end
+    end
     divider(parent,ui.height>=600 and 10 or 6)
     local line=U.construct("HorizontalBox")
-    attach(parent,line,2)
+    if total>ui.width-40 then
+        local fit=U.construct("ScaleBox")
+        fit:SetStretch(2)
+        fit:SetContent(U.sized(line,total,36))
+        attach(parent,U.sized(fit,nil,34),2)
+    else attach(parent,line,2) end
     if total+104<=ui.width-40 then
         U.vcenter(horizontal(line,ui.art.key("Ins"),6))
         U.vcenter(horizontal(line,label(tr("勾选","Toggle"),12,"hint").w,11))
@@ -1363,7 +1397,9 @@ local function buildActions(ui,parent)
     pf.row(ui,"footer")
     local actions=ui.state.model.actions or {}
     if #actions==0 then return end
-    if ui.pairToolbar and pairFooter(ui,parent,actions) then return end
+    if ui.state.model.roomyPairs and ui.state.model.facets and ui.state.model.filters then
+        return pairFooter(ui,parent,actions)
+    end
     divider(parent,5)
     local footer=ui.art.card("strip",7,4,9)
     attach(parent,footer)
@@ -1419,30 +1455,52 @@ local function header(ui,parent,title)
     attach(parent,head,ornate and (ui.height>=600 and 10 or 6) or 3)
     local crest=ui.art.crest()
     if crest then U.vcenter(horizontal(head,crest,8)) end
-    local caption=U.construct("VerticalBox")
+    local workspace=ui.state.model.tabs and not ui.state.confirm
+    local stacked=workspace and ui.width<1000
+    local caption=U.construct((workspace and not stacked) and "HorizontalBox" or "VerticalBox")
     U.fill(U.vcenter(horizontal(head,caption,8)))
-    local heading=label(title,ornate and 20 or 21,ui.state.model.tabs and "gold" or "title")
+    local heading=label(title,stacked and 16 or ornate and 20 or 21,ui.state.model.tabs and "gold" or "title")
     if ornate then ui.art.strong(heading) end
-    attach(caption,wrap(heading),ornate and 0 or 3)
-    ui.padLegend=label("",12,"value")
-    attach(caption,wrap(ui.padLegend))
+    ui.padLegend=label("",stacked and 10 or 12,"value")
+    ui.shortLegend=workspace
+    if workspace then
+        -- Controller hints occupy the gap next to the title. They must not
+        -- grow the title bar when focus changes or the mouse is moved.
+        local fit=U.construct("ScaleBox")
+        fit:SetStretch(2)
+        pcall(function() fit:SetStretchDirection(1) end)
+        fit:SetContent(ui.padLegend.w)
+        if stacked then
+            -- The allocated height stays the same when the input device
+            -- changes. Long translations get the full width of this column.
+            local name=U.construct("ScaleBox")
+            name:SetStretch(2)
+            pcall(function() name:SetStretchDirection(1) end)
+            name:SetContent(heading.w)
+            attach(caption,U.sized(name,nil,21))
+            attach(caption,U.sized(fit,nil,13))
+        else
+            U.vcenter(horizontal(caption,heading.w,9))
+            U.fill(U.vcenter(horizontal(caption,U.sized(fit,nil,30))))
+        end
+    else
+        attach(caption,wrap(heading),ornate and 0 or 3)
+        attach(caption,wrap(ui.padLegend))
+    end
     ui.padLegend.w:SetVisibility(U.COLLAPSED)
-    local screen=ui.state.model.screen
-    local choosingRules=screen=="settings" and ui.splitRules and
-        (ui.state.rulePage~="priorities" or (ui.width>=980 and ui.height>=580))
-    if review or (not ui.state.confirm and (choosingRules or screen=="preview" or screen=="wanted"
-        or screen=="routeReserves" or screen=="goals" or screen=="quotas")) then
+    if review or workspace then
         local switch=glass.dark and tr("浅色","Light") or tr("深色","Dark")
+        local switchWidth=math.max(panel.buttonWidth(tr("浅色","Light")),panel.buttonWidth(tr("深色","Dark")))
         horizontal(head,button(ui,switch,function()
             change(ui,function() glass.dark=not glass.dark end)
-        end,ornate and "ghost" or "quiet",false,panel.buttonWidth(switch)+(ornate and 20 or 0),30,"detailTheme",
+        end,ornate and "ghost" or "quiet",false,switchWidth+(ornate and 20 or 0),30,"detailTheme",
             ornate and {glyph=glass.dark and "day" or "moon",iconTint="gold",tint="title",size=13,strong=true}),7)
     end
     local last=ui.state.model.lastBatch
     if last and not ui.state.confirm then
         local title=last.label
         local key
-        if ornate and (ui.state.model.roomyPairs or ui.state.model.screen=="wanted") then
+        if ornate then
             key=locale.keys("F5")
             title=tr("上次批次","Last batch")
         end
@@ -1537,44 +1595,88 @@ local function routeKey(d,line,node)
     if later then sample(true,tr("后续合成计划","Planned later steps")) end
 end
 
+-- A native button wraps the existing measured skill row. Its transparent
+-- face leaves the scroll layout, level, badges, SP and tooltips intact.
+local function skillHit(ui,widget,part)
+    if not (part.skill and ui.state.model.tabs) then return widget end
+    ui.skillIndex=(ui.skillIndex or 0)+1
+    pf.row(ui,"skill"..ui.skillIndex,ui.detailScroll)
+    local hint={skill=part.skill,text=part.text}
+    local b,box=U.button(ui.group,part.name or part.text or "",nil,30,function()
+        local data=ui.state.model.hintData
+        M.openGuide(require("talent_report").get(data and data.db,part.skill,part.name))
+    end,12)
+    pf.add(ui,b,hint)
+    buttonFace(ui.pc,b,"ghost")
+    local slot=b.w:SetContent(widget)
+    b.mouseBase=rgba(0,0,0,0)
+    b.w:SetBackgroundColor(b.mouseBase)
+    pcall(function() slot:SetHorizontalAlignment(0) end)
+    pcall(function() box:ClearHeightOverride() end)
+    b.pointerSafe=true
+    local frame=clickLayer(ui,b,box)
+    hints.bind(ui,b.latch or b.w,hint)
+    return frame
+end
+
 local function details(ui,middle,selected)
     local model=ui.state.model
-    if model.screen=="wanted" and not model.detail and
+    if not ui.goalDeck and model.screen=="wanted" and not model.detail and
         not (selected and (selected.sections or selected.detail or selected.detailActions)) then return end
-    local text=selected and (selected.detail or selected.label) or model.detail
-    if not selected and not text and not model.detailTitle then return end
+    local emptyPreview=model.roomyPairs and model.facets and not selected
+    local text=selected and (selected.detail or selected.label) or ui.goalEmpty or model.detail
+    if emptyPreview then
+        text=tr("本分类没有配对。切回「全部」可查看本批配对，已勾选的项目保持不变。",
+            "No pairs in this category. Select All to see the batch. Your selections are unchanged.")
+    end
     local skillList=model.screen=="goals" or model.screen=="quotas"
-    local light=not glass.dark and (skillList or model.screen=="preview" or model.screen=="wanted" or model.screen=="routeReserves")
+    if skillList and not selected then text=model.emptyText or tr("没有匹配项","No matches") end
+    if not selected and not text and not model.detailTitle then return end
+    local light=not glass.dark and (model.treeGoal or skillList or model.screen=="preview" or model.screen=="wanted" or model.screen=="routeReserves")
     local d=ui.art.details(light)
     local child=model.screen=="preview" and selected and selected.name and selected.grade and selected.parents
         and selected.parentNames and selected.sections and not selected.detailActions
     local reserve=selected and selected.reserveTarget
     local route=selected and selected.routePicture
-    local spacious=(child or reserve) and ui.width>=980 and ui.height>=600
-    local right=ui.art.card(light and "cream" or "night",spacious and 20 or 12,spacious and 16 or 9,12)
-    local width=model.screen=="guide" and 590 or (model.screen=="goals" and 330 or (model.queryable and 265 or (model.screen=="preview" and 398 or 334)))
-    if model.screen=="wanted" then width=ui.goalDeck and 578 or 484
-    elseif child or (reserve and ui.width>=920) then width=383
-    elseif skillList and ui.width>=980 then width=353 end
+    local spacious=(child or emptyPreview or (reserve and not ui.goalDeck)) and ui.width>=980 and ui.height>=600
+    local compactSkill=skillList and ui.height<510
+    local right=ui.art.card(light and "cream" or "night",spacious and 20 or compactSkill and 8 or 12,spacious and 16 or compactSkill and 6 or 9,12)
+    local width=model.screen=="guide" and 590 or (model.queryable and 265 or (model.screen=="preview" and 398 or 334))
+    if model.treeGoal then width=578
+    elseif ui.goalDeck or model.screen=="wanted" then width=ui.goalDeck and 578 or 484
+    elseif model.roomyPairs or child or (reserve and ui.width>=920) then width=383
+    elseif skillList then width=353 end
     ui.detailBase=width
     ui.detailBox=U.sized(right,width,nil)
     horizontal(middle,ui.detailBox)
     local contents=U.construct("VerticalBox")
-    right:SetContent(contents)
+    -- A wrapped title and the copy controls can together exceed the entire
+    -- card on short windows. Keep all talent controls in one scroll surface.
+    local talentScroll
+    if skillList then
+        talentScroll=U.construct("ScrollBox")
+        ui.detailScroll=talentScroll
+        right:SetContent(talentScroll)
+        talentScroll:AddChild(contents)
+    else right:SetContent(contents) end
     if child then
+        ui.skillHit=skillHit
         return require("offspring_card").mount(ui,contents,selected,d,button,change)
     end
     local title=(selected and selected.heading) or model.detailTitle or (selected and selected.label) or tr("详情","Details")
+    if emptyPreview then
+        for _,a in ipairs(model.facets) do if a.id==ui.state.facet then title=a.label end end
+    elseif ui.goalEmpty or (skillList and not selected) then title=model.title or title end
     local heading=U.construct("HorizontalBox")
-    attach(contents,heading,6)
+    attach(contents,heading,compactSkill and 3 or 6)
     local symbol=route and d.glyph("path",18,"gold") or (reserve and d.glyph("lock",17,"gold"))
     if skillList and selected then
-        symbol=selected.id=="@cleanup" and d.glyph("pair",20,"gold") or ui.art.glyph(require("offspring_card").iconName(selected.id),26)
+        symbol=selected.id=="@cleanup" and d.glyph("pair",20,"gold") or ui.art.glyph(require("offspring_card").iconName(selected.id),compactSkill and 20 or 26)
     end
     U.vcenter(horizontal(heading,symbol or U.sized(d.surface("accent",0,0,1),3,16),7))
     local words=U.construct("VerticalBox")
     U.fill(U.vcenter(horizontal(heading,words,3)))
-    local name=d.label(title,spacious and 19 or 17,"title")
+    local name=d.label(title,spacious and 19 or compactSkill and 14 or 17,"title")
     if route or skillList or reserve then ui.art.strong(name) end
     if reserve then attach(words,d.label(model.title,11,"gold").w,3) end
     if route and (selected.rank=="S" or selected.rank=="X") then
@@ -1603,21 +1705,57 @@ local function details(ui,middle,selected)
     if selected and not selected.routePicture then
         ui.art.icon(heading,selected.portraitKind,spacious and 78 or (ui.height<510 and 38 or 56),1)
     end
-    attach(contents,U.sized(d.surface("rule",0,0,0),nil,1),7)
+    attach(contents,U.sized(d.surface("rule",0,0,0),nil,1),compactSkill and 4 or 7)
     if selected and selected.editCopies then buildFields(ui,contents) end
-    local scroll=U.construct("ScrollBox")
+    local scroll=talentScroll or U.construct("ScrollBox")
     ui.detailScroll=scroll
-    pf.row(ui,"details")
-    U.fill(attach(contents,scroll))
+    pf.row(ui,"details",talentScroll)
+    if not talentScroll then U.fill(attach(contents,scroll)) end
     for _,a in ipairs(selected and selected.detailActions or {}) do
         local goal=model.screen=="goals" and ui.width>=890
         attach(contents,button(ui,a.label,rowAction(ui,a,selected.id),"primary",a.disabled,nil,32,a.id,
             goal and {after="right",tint="ink",strong=true,size=13}),2)
     end
+    local unlocks
+    if skillList and selected and selected.id~="@cleanup" then
+        local data=model.hintData
+        local report=require("talent_report").get(data and data.db,selected.id,selected.label)
+        unlocks=report.sections
+        attach(contents,button(ui,tr("查看完整技能","View talent details"),function() M.openGuide(report) end,
+            "quiet",false,nil,30,{skill=selected.id},{glyph="book",tint="title",size=12,strong=true}),4)
+    end
     local sections=selected and (model.goalSections and model.goalSections(selected,ui.state.draft.copies) or selected.sections)
+    if unlocks and #unlocks>1 then
+        local combined={}
+        for _,item in ipairs(sections or {}) do combined[#combined+1]=item end
+        for _,item in ipairs(unlocks) do combined[#combined+1]=item end
+        sections=combined
+    end
+    -- Before a scan the diagram already shows the direct parents and
+    -- inventory counts. Keep the text as a fallback for text-only views.
+    if route and ui.goalDeck and sections and #sections==2 and sections[2].previewOnly then
+        sections={sections[1]}
+    end
     local list=U.construct("VerticalBox")
-    scroll:AddChild(list)
-    if selected and selected.routePicture then require("route_picture").mount(ui,list,selected,d) end
+    if talentScroll then
+        attach(contents,list)
+        -- Both talent tabs keep the search and SP filters at the same Y.
+        -- The current plan remains available even with an empty result set.
+        if model.metrics then
+            attach(contents,U.sized(d.surface("rule",0,0,0),nil,1),6)
+            for _,m in ipairs(model.metrics) do
+                local pair=U.construct("HorizontalBox")
+                attach(contents,pair,4)
+                U.fill(horizontal(pair,wrap(d.label(m.label,12,"hint")),8))
+                U.fill(horizontal(pair,wrap(d.label(tostring(m.value),13,"value"))))
+            end
+        end
+        if model.description and model.description~="" then
+            attach(contents,wrap(d.label(tostringDetail(model.description),12,"hint")),4)
+        end
+    else scroll:AddChild(list) end
+    local firstStep=ui.goalDeck and sections and sections[1] and sections[1].nextStep
+    if selected and selected.routePicture and not firstStep then require("route_picture").mount(ui,list,selected,d) end
     if not sections or #sections==0 then
         if selected and selected.members and #selected.members>0 then
             for _,m in ipairs(selected.members) do
@@ -1634,17 +1772,18 @@ local function details(ui,middle,selected)
         local role=theme[item.role] and item.role or "value"
         local heading=U.construct("HorizontalBox")
         local polished=skillList or reserve or route or ui.goalDeck
-        local inline=route and ui.goalDeck and not item.talents and not item.portraitKind and ui.width>=980
+        local inline=route and ui.goalDeck and not item.nextStep and not item.talents and not item.portraitKind and ui.width>=980
             and panel.buttonWidth(item.label,0)<=188 and panel.buttonWidth(tostringDetail(item.text),0)<=328
             and not tostringDetail(item.text):find("\n",1,true)
-        if polished and (i>1 or route) then attach(list,U.sized(d.surface("rule",0,0,0),nil,1),6) end
+        if polished and (i>1 or (route and not firstStep)) then attach(list,U.sized(d.surface("rule",0,0,0),nil,1),6) end
         attach(list,heading,inline and 6 or 3)
         ui.art.icon(heading,item.portraitKind,24)
         local title=d.label(item.label,polished and 12 or 13,polished and (theme[item.role] and item.role or "gold") or role)
         if polished then
             d.strong(title)
-            local mark=reserve and (i==1 and "target" or i==2 and "paw" or i==3 and "lock") or nil
-            if item.role=="warn" then mark="warning" end
+            local mark=item.mark
+            if item.nextStep then mark="target"
+            elseif item.role=="warn" then mark="warning" end
             local symbol=mark and d.glyph(mark,14,item.role or "gold")
             if symbol then U.vcenter(horizontal(heading,symbol,6)) end
         end
@@ -1662,15 +1801,16 @@ local function details(ui,middle,selected)
                     U.vcenter(horizontal(line,d.label(tostring(part.points).." SP",14,"value").w))
                 else line=wrap(d.label(part.text,14)) end
                 line:SetVisibility(U.VISIBLE)
-                attach(list,line,j==#item.talents and 6 or 1)
+                attach(list,skillHit(ui,line,part),j==#item.talents and 6 or 1)
                 hints.bind(ui,line,{skill=part.skill})
             end
         else
             if not inline then
-                paragraphs[i]=d.label(tostringDetail(item.text),polished and 13 or 14)
+                paragraphs[i]=d.label(tostringDetail(item.text),item.nextStep and 14 or (polished and 13 or 14))
                 attach(list,wrap(paragraphs[i]),polished and 9 or 6)
             end
         end
+        if firstStep and i==1 and route then require("route_picture").mount(ui,list,selected,d) end
     end
     if model.goalSections and selected and selected.editCopies then
         ui.updateGoal=function()
@@ -1753,7 +1893,7 @@ local function reviewTab(ui,d,row,title,current,fn,hint)
     local role=current and "green" or (d.light and "ledger" or "ghost")
     local tint=current and "title" or (d.light and "dayhint" or "sky")
     horizontal(row,button(ui,title,fn,role,false,panel.buttonWidth(title,48),27,hint,
-        {size=12,strong=current,tint=tint}),3)
+        {size=12,strong=true,tint=tint}),3)
 end
 
 local function reviewSpecies(ui,body,d,offspring)
@@ -1968,6 +2108,27 @@ local function reviewSkill(ui,box,item)
             end
         end
     end
+    -- Keep the reference in this ledger. Opening a separate guide would
+    -- replace the batch review and its pending selection.
+    local preview=tr("技能预览","Talent preview")
+    local data=ui.state.model.hintData
+    local report=require("talent_report").get(data and data.db,item.id,item.name)
+    local heading=U.construct("HorizontalBox")
+    attach(list,heading,compact and 3 or 6)
+    local book=d.glyph("book",18,"gold")
+    if book then U.vcenter(horizontal(heading,book,7)) end
+    U.vcenter(horizontal(heading,d.strong(d.label(preview,14,"gold")).w,9))
+    U.fill(U.vcenter(horizontal(heading,U.sized(d.surface("rule",0,0),nil,1))))
+    local width=math.min(330,math.floor((ui.width-90)*.36))
+    for i,node in ipairs(report.sections) do
+        local row=d.surface(i%2==1 and "even" or "odd",12,compact and 4 or 6,5)
+        attach(list,row,2)
+        local line=U.construct("HorizontalBox")
+        row:SetContent(line)
+        local title=d.strong(d.label(node.label,13,"title"))
+        U.vcenter(horizontal(line,U.sized(wrap(title),width,nil),12))
+        U.fill(U.vcenter(horizontal(line,wrap(d.label(node.text,13,node.role or "hint")))))
+    end
     local offsets=ui.state.confirm.offsets
     if offsets and offsets.detail then pcall(function() scroll:SetScrollOffset(offsets.detail) end) end
     local controls=U.construct("HorizontalBox")
@@ -1975,6 +2136,10 @@ local function reviewSkill(ui,box,item)
     U.spacer(controls)
     local back=tr("返回变化汇总","Back to totals")
     pf.row(ui,"totals")
+    horizontal(controls,button(ui,preview,function()
+        scroll:ScrollWidgetIntoView(heading,false,1,0)
+    end,"quiet",false,panel.buttonWidth(preview,96)+24,nil,{skill=item.id},
+        {glyph="book",iconTint="gold",tint="title",size=13,strong=true}),8)
     horizontal(controls,button(ui,back,function() change(ui,function()
         ui.state.confirm.skill=nil
     end) end,"primary",false,panel.buttonWidth(back,128)+24,nil,"backToTotals",
@@ -2003,7 +2168,7 @@ local function reportBody(ui,box,sections)
                 U.fill(U.vcenter(horizontal(heading,wrap(label(section.label,14,role)))))
             else attach(stack,wrap(label(section.label,14,role)),4) end
         end
-        if section.members and #section.members>0 and #section.members<=24 then
+        if section.members and #section.members>0 and (section.scouting or #section.members<=24) then
             if section.reason then attach(stack,wrap(label(tostringDetail(section.reason),14,"warn")),6) end
             for _,member in ipairs(section.members) do
                 local line=U.construct("HorizontalBox")
@@ -2039,55 +2204,57 @@ local function goalNote(row,width)
     return note,full
 end
 
--- A selected goals list contains at most four rows. Reserve the wide pane
--- for the actual family tree. Search, all other facets and small windows
--- continue to use the paged catalogue with its full set of controls.
+-- One layout for every facet, including an empty list and a filtered list.
+-- Switching tabs changes only the cards, the current action and its details.
 local function goalDeck(ui,box)
     local s=ui.state
     local m=s.model
-    if m.screen~="wanted" or not m.queryable or s.facet~="selected" or s.query~="" or s.rank~="all"
-        or ui.width<920 or ui.height<555 or s.showGoalSearch or (ui.queryText or "")~=""
-        or not (m.subtabs and m.facets and m.fields and #m.fields==2 and m.fields[2].id=="wantedIgnoreLimits") then return false end
-    local selected={}
-    for _,r in ipairs(m.rows or {}) do
-        if r.facets and r.facets.selected then selected[#selected+1]=r end
-    end
-    if #selected<1 or #selected>4 then return false end
-    local needed=90
-    for _,a in ipairs(m.subtabs) do needed=needed+panel.buttonWidth(a.label)+25 end
-    for _,f in ipairs(m.fields) do
-        if not f.onToggle or f.disabled then return false end
-        needed=needed+panel.buttonWidth(f.label)+70
-    end
-    if needed>ui.width then return false end
-    s.pageCapacity=4
-    s.measuredList=nil
-    local rows=panel.page(s,s.selected)
+    local pitch=panel.goalPitch(m,ui.height)
+    if not pitch and not (m.subtabs and m.fields and m.fields[1] and m.fields[1].id=="wantedEnabled") then return false end
+    local rows,total,count=panel.page(s,s.selected)
     ui.goalDeck=true
     local bar=U.construct("HorizontalBox")
-    attach(box,bar,8)
-    pf.row(ui,"subtabs")
-    for _,a in ipairs(m.subtabs) do
-        horizontal(bar,button(ui,a.label,rowAction(ui,a,s.selected),a.active and "facetActive" or "nav",
-            a.disabled and not a.active,panel.buttonWidth(a.label)+25,32,a.id,
-            {glyph=a.id=="wanted" and "book" or "lock",tint=a.active and "accent" or "sky",size=12,strong=true}),5)
+    attach(box,bar,6)
+    local nav=pf.row(ui,"subtabs")
+    local compact=ui.width<920
+    for i,a in ipairs(m.subtabs) do
+        if a.active then nav.active=i end
+        local width=math.floor(panel.buttonWidth(a.label)*.79)+(compact and 6 or 26)
+        horizontal(bar,button(ui,a.label,a.active and function() end or rowAction(ui,a,s.selected),a.active and "facetActive" or "nav",
+            a.disabled and not a.active,width,30,a.id,
+            {glyph=not compact and (a.id=="wanted" and "book" or "lock") or nil,tint=a.active and "accent" or "sky",size=12,strong=true}),4)
     end
-    U.spacer(bar)
-    for i=2,1,-1 do
+    -- Keep the two toggles right-aligned. Long localized labels can shrink
+    -- as a group without displacing the navigation or wrapping this bar.
+    local switches=U.construct("HorizontalBox")
+    local fit=U.construct("ScaleBox")
+    fit:SetStretch(2)
+    pcall(function() fit:SetStretchDirection(1) end)
+    local alignment=fit:SetContent(switches)
+    pcall(function() alignment:SetHorizontalAlignment(2) end)
+    U.fill(horizontal(bar,U.sized(fit,nil,30)))
+    local onText,offText=tr("已开启","On"),tr("已关闭","Off")
+    local switchWidth=math.max(62,math.floor(math.max(panel.buttonWidth(onText),panel.buttonWidth(offText))*.83))
+    for i=#m.fields,1,-1 do
         local f=m.fields[i]
         local enabled=s.draft[f.id]==true
         local hint={title=f.label,text=f.caption or m.description or f.label}
         pf.row(ui,"field:"..f.id,nil,hint)
-        local name=label(f.label,11,"sky")
+        local title=i==2 and tr("忽略强化与技能点差","Ignore plus and SP gap") or tr("稀有图鉴","Rare entries")
+        local name=label(title,11,"sky")
         hints.bind(ui,name.w,hint)
-        U.vcenter(horizontal(bar,name.w,7))
-        U.vcenter(horizontal(bar,button(ui,enabled and tr("已开启","On") or tr("已关闭","Off"),
-            rowAction(ui,f.onToggle),enabled and "green" or "protectOff",false,62,25,hint,
+        U.vcenter(horizontal(switches,name.w,7))
+        U.vcenter(horizontal(switches,button(ui,enabled and onText or offText,
+            rowAction(ui,f.onToggle),enabled and "green" or "protectOff",f.disabled,switchWidth,25,hint,
             {tint=enabled and "title" or "sky",size=11,strong=true}),i==2 and 15 or 0))
     end
-    divider(box,9)
+    if not pitch then
+        attach(box,wrap(label(m.description or "",14,"hint")),7)
+        return true
+    end
+    buildSearch(ui,box)
     local middle=U.construct("HorizontalBox")
-    U.fill(attach(box,middle,10))
+    U.fill(attach(box,middle,7))
     local card=ui.art.card("night",7,8,12)
     pcall(function() card:SetClipping(1) end)
     U.fill(horizontal(middle,card,14))
@@ -2095,28 +2262,42 @@ local function goalDeck(ui,box)
     card:SetContent(left)
     local bar=U.construct("HorizontalBox")
     attach(left,bar,6)
-    local group=pf.row(ui,"facets")
-    for i,a in ipairs(m.facets) do
-        local on=a.id=="selected"
+    local group
+    if m.reserveCards then
+        local title=tr("怪物","Monster").."  ·  "..tr("目标","Target")
+        U.fill(U.vcenter(horizontal(bar,U.sized(label(title,12,"sky",true).w,nil,26))))
+    else group=pf.row(ui,"facets") end
+    for i,a in ipairs(m.facets or {}) do
+        local on=a.id==s.facet
         if on then group.active=i end
         local slot=horizontal(bar,button(ui,a.label,function()
-            if not on then change(ui,function() panel.facet(s,a.id) end) end
+            if not on then change(ui,function()
+                panel.facet(s,a.id)
+                ui.queryText=s.query
+            end) end
         end,on and "facetActive" or "facet",false,nil,26,"facet_"..a.id,
-            {tint=on and "accent" or "sky",size=11,strong=true}),2)
+            {tint=on and "accent" or "sky",size=panel.buttonWidth(a.label,0)>108 and 10 or 11,strong=true}),2)
         slot:SetSize({SizeRule=1,Value=panel.buttonWidth(a.label,0)})
     end
-    horizontal(bar,button(ui,tr("搜索","Search"),function()
-        change(ui,function() s.showGoalSearch=true; s.measuredList=nil end)
-    end,"ghost",false,30,26,"searchQuery",{glyph="search",iconOnly=true,tint="sky",size=10}))
     divider(left,2)
-    local pitch=ui.height>=625 and 74 or 56
+    if count==0 then
+        ui.goalEmpty=s.facet=="selected" and s.query=="" and s.rank=="all" and
+            tr("还没有目标，去「未选取」中添加。","No goals yet. Add one from Unselected.")
+            or (s.query~="" and tr("没有匹配项","No matches")) or m.emptyText or m.reserveHint
+        attach(left,wrap(label(ui.goalEmpty or "",12,"hint")),4)
+    end
     for _,r in ipairs(rows) do
         local chosen=s.selected==r.id
         pf.row(ui,"row:"..tostring(r.id))
         local summary=r.sections and r.sections[1]
-        local note,full=goalNote(r,ui.width)
+        local note,full
+        if s.facet=="selected" then note,full=goalNote(r,ui.width) end
+        if r.reserveTarget then
+            note="#"..r.id.."  ·  Lv. "..r.level.."  ·  "..r.reserveTarget
+            full=note
+        end
         local ctl=button(ui,r.label,function() change(ui,function() panel.select(s,r) end) end,
-            chosen and "rowSelected" or "pairRow",r.disabled,nil,pitch,note and {title=r.label,text=full} or nil)
+            chosen and "rowSelected" or "pairRow",r.disabled,nil,pitch-3,note and {title=r.label,text=full} or nil)
         local b=ui.group.buttons[#ui.group.buttons]
         b.listItem=true
         if chosen then ui.focusRow=b.w end
@@ -2124,21 +2305,24 @@ local function goalDeck(ui,box)
         local slot=b.w:SetContent(line)
         pcall(function() slot:SetHorizontalAlignment(0) end)
         horizontal(line,U.sized(U.construct("Spacer"),9,nil))
-        ui.art.icon(line,r.portraitKind,pitch>=74 and 46 or 38,10)
+        ui.art.icon(line,r.portraitKind,pitch-13,8)
         local words=U.construct("VerticalBox")
         pcall(function() line:SetClipping(1) end)
         pcall(function() words:SetClipping(1) end)
         U.fill(U.vcenter(horizontal(line,words,5)))
         local head=U.construct("HorizontalBox")
-        attach(words,head,note and 3 or 0)
+        attach(words,head,note and pitch>=48 and 2 or 0)
+        if pitch<48 then styleText(b.label.w,12) end
         ui.art.strong(b.label)
         pcall(function() b.label.w:SetClipping(1) end)
         pcall(function() b.label.w:SetTextOverflowPolicy(1) end)
         pcall(function() b.label.w:SetJustification(0) end)
         U.fill(U.vcenter(horizontal(head,b.label.w,4)))
         if r.rank=="S" or r.rank=="X" then ui.art.tag(head,r.rank,"rank"..r.rank,"badge"..r.rank) end
+        if r.reserveGrade then ui.art.tag(head,r.reserveGrade,"title","badge"..r.reserveGrade) end
+        if r.plus then U.vcenter(horizontal(head,label("+"..r.plus,11,"hint").w)) end
         if note then
-            local text=label(note,11,summary.role=="warn" and "rankX" or "hint")
+            local text=label(note,pitch<48 and 10 or 11,summary and summary.role=="warn" and "rankX" or "hint")
             pcall(function() text.w:SetClipping(1) end)
             pcall(function() text.w:SetTextOverflowPolicy(1) end)
             attach(words,text.w)
@@ -2149,26 +2333,59 @@ local function goalDeck(ui,box)
         divider(left,1)
     end
     U.fill(attach(left,U.construct("Spacer")))
+    -- Keep the pager in place on one-page lists too. A removal can shrink
+    -- the page count without moving the filters or the add/remove button.
+    pf.row(ui,"pager")
+    local pager=U.construct("HorizontalBox")
+    attach(left,pager,4)
+    local previous,nextPage=tr("上一页","Previous"),tr("下一页","Next")
+    local pageWidth=math.min(98,math.floor(math.max(panel.buttonWidth(previous),panel.buttonWidth(nextPage))*.75)+14)
+    horizontal(pager,button(ui,previous,function() change(ui,function() panel.turnPage(s,-1) end) end,"quiet",
+        s.page<=1,pageWidth,25,nil,{glyph="left",size=11,tint="sky"}))
+    U.fill(U.vcenter(horizontal(pager,label(s.page.." / "..total,12,"hint",true).w)))
+    horizontal(pager,button(ui,nextPage,function() change(ui,function() panel.turnPage(s,1) end) end,"quiet",
+        s.page>=total,pageWidth,25,nil,{after="right",size=11,tint="sky"}))
     local hint=U.construct("HorizontalBox")
     attach(left,hint,1)
     local flag=ui.art.glyph("flag",15,"gold")
     if flag then U.vcenter(horizontal(hint,flag,7)) end
-    U.fill(U.vcenter(horizontal(hint,wrap(label(m.description,11,"sky")))))
+    local hintText=m.reserveCards and tr("这些亲本留给图鉴目标，不参加普通配对。","These parents are reserved for goals and skip ordinary pairs.") or m.description
+    U.fill(U.vcenter(horizontal(hint,U.sized(wrap(label(hintText,11,"sky")),nil,ui.height<510 and 30 or 34))))
     local goal=panel.selected(s)
     details(ui,middle,goal)
     if s.error then attach(box,wrap(label(s.error,15,"warn")),4) end
-    divider(box,9)
+    divider(box,6)
     pf.row(ui,"footer")
     local foot=U.construct("HorizontalBox")
     attach(box,foot)
     local caption=m.fields[2].caption
-    if caption then U.fill(U.vcenter(horizontal(foot,wrap(label(caption,11,"hint")),12)))
+    if caption then
+        ui.goalCaption,ui.padLegend=caption,label(caption,11,"hint")
+        U.fill(U.vcenter(horizontal(foot,U.sized(wrap(ui.padLegend),nil,34),12)))
     else U.spacer(foot) end
-    for _,a in ipairs(goal and goal.actions or {}) do
-        if a.id=="removeWanted" then
-            horizontal(foot,button(ui,a.label,rowAction(ui,a,goal.id),"quiet",a.disabled,panel.buttonWidth(a.label)+12,
-                34,a.id,{glyph="minus",tint="title",size=12,strong=true}),8)
-        end
+    local a=goal and goal.actions and goal.actions[1]
+    local add,remove,full=tr("加入目标","Add goal"),tr("移除目标","Remove goal"),tr("目标已满","Goal limit reached")
+    local collected=tr("已获得","Collected")
+    local adding=s.facet=="unselected"
+    local actionLabel=adding and (a and a.disabled and full or add) or (s.facet=="collected" and collected or remove)
+    local inspect=tr("查看目标","View goal")
+    if m.reserveCards then
+        a={id="viewReserveGoal",discardEdits=true,disabled=not (goal and goal.reserveGoalId)}
+        actionLabel=inspect
+    end
+    if m.planTree then
+        local name=tr("方案树","Plan tree")
+        horizontal(foot,button(ui,name,function()
+            local report=m.planTree(goal)
+            if report then M.openGuide(report) end
+        end,"quiet",not goal or s.facet=="collected",panel.buttonWidth(name)+24,34,"planTree",
+            {glyph="book",tint="title",size=12,strong=true}),8)
+    end
+    local actionWidth=math.max(panel.buttonWidth(add),panel.buttonWidth(remove),panel.buttonWidth(full),panel.buttonWidth(collected),panel.buttonWidth(inspect))+14
+    horizontal(foot,button(ui,actionLabel,a and rowAction(ui,a,goal and (goal.reserveGoalId or goal.id)) or function() end,"quiet",not a or a.disabled,actionWidth,
+        34,m.reserveCards and "wanted" or (a and a.id),{glyph=m.reserveCards and "book" or (adding and "plus" or (s.facet=="collected" and "tick" or "minus")),tint="title",size=12,strong=true}),8)
+    if a and not a.disabled then
+        ui.goalAction,ui.goalActionLabel=ui.group.buttons[#ui.group.buttons],actionLabel
     end
     for _,a in ipairs(m.actions or {}) do
         horizontal(foot,button(ui,a.label,rowAction(ui,a,s.selected),"primary",a.disabled,panel.buttonWidth(a.label)+60,
@@ -2218,12 +2435,35 @@ local function buildContents(ui,box)
     if goalDeck(ui,box) then return end
     if model.subtabs then segments(ui,box,model.subtabs,"subtabs") end
     if model.rulePages then segments(ui,box,model.rulePages,"rules") end
-    if model.metrics and #model.metrics>0 then
+    local talentPage=model.screen=="goals" or model.screen=="quotas"
+    if not talentPage and model.metrics and #model.metrics>0 then
         local items=model.metrics
         if model.roomyPairs and model.newCount and ui.width>=970 and #items==4 then
             items={items[1],items[2],{label=tr("新图鉴","New entry"),value=model.newCount},items[4],items[3]}
         end
         metrics(ui,box,items)
+    end
+    if model.routeNotice then
+        -- Keep acquisition and rule warnings separate. Both reports return
+        -- to the same selection, including an empty display filter.
+        local notice=model.routeNotice
+        local line=U.construct("HorizontalBox")
+        attach(box,line,7)
+        pf.row(ui,"routeNotice")
+        horizontal(line,button(ui,notice.title,function() M.openGuide(notice) end,"facetActive",
+            false,panel.buttonWidth(notice.title)+35,28,{title=notice.title,text=notice.brief},
+            {glyph=notice.scouting and "paw" or "path",after="right",size=12,strong=true,tint="accent"}),9)
+        local details=notice.details
+        if details then
+            horizontal(line,button(ui,details.title,function() M.openGuide(details) end,"quiet",
+                false,panel.buttonWidth(details.title)+23,28,{title=details.title,text=details.brief},
+                {glyph="path",size=12,strong=true,tint="sky"}),9)
+        end
+        local summary=label(notice.brief:gsub("[\r\n]+"," "),12,"sky")
+        pcall(function() summary.w:SetClipping(1) end)
+        pcall(function() summary.w:SetTextOverflowPolicy(1) end)
+        U.fill(U.vcenter(horizontal(line,summary.w)))
+        hints.bind(ui,summary.w,{title=notice.title,text=notice.brief})
     end
     if model.emptyReport and #model.rows==0 then
         reportBody(ui,box,model.emptyReport)
@@ -2244,8 +2484,8 @@ local function buildContents(ui,box)
     ui.pairToolbar=model.roomyPairs and model.facets and model.filters and #model.filters==3 and ui.width>=900 and ui.height>=550
     -- The compact toolbar exposes the full summary when expanded. Do not
     -- collapse route warnings, resume notices or active targeted searches.
-    local compactSummary=ui.pairToolbar and not s.pairOptions and not model.previewNotice
-    if model.queryable and model.description and model.description~="" then
+    local compactSummary=talentPage or model.routeNotice or (ui.pairToolbar and not s.pairOptions and not model.previewNotice)
+    if not talentPage and model.queryable and model.description and model.description~="" then
         -- Keep a page usable at the smallest size. The spoiler warning on
         -- the disabled page and the enable confirmation are never collapsed.
         if ui.height>=510 then attach(box,wrap(label(tostringDetail(model.description),13,"hint")),5) end
@@ -2264,7 +2504,7 @@ local function buildContents(ui,box)
     ui.listMiddle=middle
     U.fill(attach(box,middle,8))
     local left=U.construct("VerticalBox")
-    if model.fitPairs or model.screen=="routeReserves" or model.screen=="goals" or model.screen=="quotas" then
+    if model.treeGoal or model.fitPairs or model.screen=="routeReserves" or model.screen=="goals" or model.screen=="quotas" then
         local card=ui.art.card("night",6,6,12)
         card:SetContent(left)
         ui.listPadding=12
@@ -2309,7 +2549,8 @@ local function placeWindow(ui,r)
         local screen=ui.state.model.screen
         local ratio=screen=="guide" and 1 or .5
         local width=math.floor(ui.detailBase+(r.width-base)*ratio)
-        if screen=="wanted" then width=math.min(width,r.width-(ui.goalDeck and 368 or 426)) end
+        if ui.state.model.treeGoal then width=math.min(r.width-288,math.floor(578+(r.width-base)*.65))
+        elseif ui.goalDeck or screen=="wanted" then width=math.min(width,r.width-(ui.goalDeck and 368 or 426)) end
         ui.detailBox:SetWidthOverride(width)
     end
     ui.layout,ui.width,ui.height=r,r.width,r.height
@@ -2464,6 +2705,9 @@ local function render(ui,previous)
     local oldTree=U.tree
     U.tree=tree
     local ok,err=pcall(function()
+        if not reuse or previous.textureLayer then
+            ui.textureLayer=skin.beginWindow(U,reuse and previous.textureLayer)
+        end
         local body=roundedPanel("panel",16,12,19)
         ui.listOuter=body
         ui.art=glass.new(ui,label,roundedPanel,theme)
@@ -2494,6 +2738,10 @@ local function render(ui,previous)
             ui.slot:SetAlignment({X=.5,Y=.5})
             ui.slot:SetAutoSize(false)
             addHandles(canvas,ui)
+            if ui.textureLayer and not pcall(function() assert(U.valid(canvas:AddChildToCanvas(ui.textureLayer))) end) then
+                skin.reset(ui.textureLayer)
+                ui.textureLayer=nil
+            end
         end
         if ui.state.model.screen~="guide" then
             for _,handle in ipairs(ui.handles) do
@@ -2521,7 +2769,10 @@ local function render(ui,previous)
                     slot:SetPosition({X=previous.slotX,Y=previous.slotY})
                 end
             end)
-        elseif not reuse then remove(w) end
+        elseif not reuse then
+            if ui.textureLayer then skin.reset(ui.textureLayer) end
+            remove(w)
+        end
         error(err)
     end
     ui.widget=w
@@ -2541,7 +2792,10 @@ local function present(pc,state,queryText)
     local interactive=state.model.screen~="status"
     local ok,err=pcall(takeInput,pc,ui.widget,ui.shield,interactive and requestedParentRoot or nil)
     if not ok then
-        if not previous or previous.widget~=ui.widget then remove(ui.widget) end
+        if not previous or previous.widget~=ui.widget then
+            if ui.textureLayer then skin.reset(ui.textureLayer) end
+            remove(ui.widget)
+        end
         error(err)
     end
     if previous and not sameController(previous.pc,pc) then closePanel()
@@ -2566,7 +2820,7 @@ local function reflow(ui,rect,dragging)
     local resized=rect.width~=ui.width or rect.height~=ui.height
     placeWindow(ui,rect)
     -- A DPI/position change only moves the existing slots. Re-fitting a
-    -- fixed four-card goal deck as a plain list used to replace the whole
+    -- goal deck as a plain list used to replace the whole
     -- widget tree at every idle viewport poll, even at a constant size.
     if not resized then return end
     if dragging then
@@ -2629,7 +2883,7 @@ function M.panel(pc,model,dispatch)
 end
 
 -- Keep the original draft and selection intact without retaining a second
--- live widget tree. No command from the guide reaches the synthesis driver.
+-- live widget tree. A tree toggle edits preferences only, never a batch.
 function M.openGuide(report)
     local ui=active
     if not ui or ui.state.confirm or not ui.state.model.tabs then return false end
@@ -2640,7 +2894,11 @@ function M.openGuide(report)
     local guide=report or require("workshop_guide").model(origin)
     local state
     state=panel.bind(nil,guide,function(id)
-        if id=="back" and active and active.state==state then present(active.pc,source,query) end
+        if not active or active.state~=state then return end
+        if id=="back" then present(active.pc,source,query)
+        elseif id=="treeLock" and guide.treeGoal and source.model.screen=="wanted" then
+            source.dispatch("treeLock",guide.treeGoal)
+        end
     end)
     present(ui.pc,state)
     return true
@@ -2817,8 +3075,14 @@ paintPad=function(ui,on)
     if ui.padLegend then
         local mode=ui.padNumber and "number" or ui.padEdit and "edit" or
             ui.state.confirm and "review" or ui.state.model.screen
-        if on then U.setText(ui.padLegend,padCopy.legend(mode)) end
-        ui.padLegend.w:SetVisibility(on and U.HIT_TEST_INVISIBLE or U.COLLAPSED)
+        if on then
+            local message=padCopy.legend(mode,ui.shortLegend and not ui.goalCaption)
+            if ui.goalCaption and ui.goalDeck and focus and focus.listItem and ui.goalAction then
+                message="X  "..ui.goalActionLabel.."   "..padCopy.legend("review")
+            end
+            U.setText(ui.padLegend,message)
+        elseif ui.goalCaption then U.setText(ui.padLegend,ui.goalCaption) end
+        ui.padLegend.w:SetVisibility((on or ui.goalCaption) and U.HIT_TEST_INVISIBLE or U.COLLAPSED)
     end
 end
 
@@ -2887,7 +3151,7 @@ function M.coverForHub(covered)
         modal.pc.bShowMouseCursor=true
         if active and active.keyLabels~=locale.keys("F5/F6") then
             capture(active)
-            if active.state.model.screen=="guide" then
+            if active.state.model.screen=="guide" and not active.state.model.treeGoal then
                 active.state.model.rows=require("workshop_guide").model("preview").rows
             end
             draw(active)
@@ -2963,6 +3227,8 @@ function M.handlePad(event,pad)
         if not ok then fontWarning("padTip","Gamepad tip unavailable: "..tostring(why)) end
     elseif event=="prevTab" or event=="nextTab" or event=="prevSub" or event=="nextSub" then
         action=pf.tab(n,event)
+    elseif event=="toggle" and ui.goalDeck and b.listItem and not ui.state.confirm then
+        action=ui.goalAction
     elseif event=="toggle" and ui.state.model.screen=="preview" and not ui.state.confirm then
         local row=b.padRow[1].listItem and b.padRow or n.keys["row:"..tostring(ui.state.selected)]
         for _,item in ipairs(row or {}) do if item.padHint=="toggle" then action=item end end

@@ -79,6 +79,35 @@ class PagedLayoutTests(unittest.TestCase):
             end
         """)
 
+    def test_talent_filters_keep_row_pitch_until_window_resize(self):
+        self.vm.execute("""
+            for _,screen in ipairs({'goals','quotas'}) do
+                local s=make(screen,319)
+                s.model.facets={{id='all'},{id='owned'}}
+                for i,row in ipairs(s.model.rows) do row.facets={owned=i<=237} end
+                local pitch=s.model.columns and 31 or 40
+                P.fitRows(s,812,1120)
+                assert(P.fixedPager(s.model))
+                -- Measuring a single search hit must not cap later lists to one row.
+                P.filter(s,'Item 319')
+                P.measurePairs(s,812,1120,474,true)
+                local size=math.floor(474/pitch)
+                assert(#P.page(s)==1 and s.pageCapacity==size)
+                P.filter(s,'')
+                P.facet(s,'owned')
+                P.fitRows(s,812,1120)
+                local rows,total,n=P.page(s)
+                assert(#rows==size and n==237 and total==math.ceil(n/size))
+                assert(not P.measurePairs(s,812,1120,474,true))
+                P.fitRows(s,560,920)
+                assert(not s.measuredList)
+                P.measurePairs(s,560,920,231,true)
+                assert(s.pageCapacity==math.floor(231/pitch))
+                P.facet(s,'all')
+                roundTrip(s)
+            end
+        """)
+
     def test_click_before_measurement_never_rebounds_or_skips_following_rows(self):
         self.vm.execute("""
             for _,available in ipairs({227,351}) do
