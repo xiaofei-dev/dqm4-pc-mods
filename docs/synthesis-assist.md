@@ -1,15 +1,23 @@
 # Synthesis Assist
 
-**Beta · 1.0.0 build 029.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
+**1.2.4 build 047.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
 
 Save manually before each batch. Confirming synthesis consumes the selected parents and spends the listed SP, so check the preview and [batch totals](#batch-review) first. [How to restore a save](#restore-a-save)
 
 Open standard synthesis and leave both parent slots empty. Press **F6** or click and release both sticks together (**L3+R3**) to search. The preview opens automatically when results are ready and both slots are empty. Searching and previewing spend no points or parents.
 
+If a pair cannot pass on a protected talent, the assistant can try another route. During route planning the display shows the pass and the total number of checks across passes. The number of possible alternatives is unknown. Press **F8** or **L3+R3** to cancel the search.
+
+Use the arrow beside **Select all** for the evolution and endgame selection actions. The category tabs change only the visible list. **Parents & SP** shows both parents, spending and inheritance sources. In the selected goal view, use the magnifier to open the full catalogue. Compact windows keep the expanded controls.
+
+The glass preview shows the two parents under each offspring. Click the check mark to include or exclude a pair. Select the row to inspect its inherited talents and SP. Open the parent breakdown to see how the planned spending splits between the parents. **Dark** and **Light** switch the cards for this game session.
+
+In the route diagram, solid lines show this batch and dashed lines show later steps. A lock identifies a parent reserved for a goal. Scroll down for the full recipe. If a portrait or blur effect is unavailable, the labels and controls still work.
+
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-1.0.0.zip` here, alongside the existing `DragonQuestMonsters4` folder.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-1.2.4.zip` here, alongside the existing `DragonQuestMonsters4` folder.
 3. Check that `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/SynthesisAssist/Scripts/main.lua` exists. Start the game and press **F4** outside battle to check that **Synthesis Assist** appears in Mod Hub.
 
 ### Update or remove
@@ -49,13 +57,17 @@ The two shortcuts work only on the standard parent selection screen. In the fiel
 | **Pairs** | Review parents, offspring and inheritance. Exclude individual pairs and inspect batch totals. |
 | **Pairing rules** | Set parent filters and reorder synthesis priorities. |
 | **Talents** | Choose a talent goal, inspect breeding steps, set copy reserves and manage locked parents. |
-| **Monsters** | Plan new Monsterpedia entries and review your goal pool. |
+| **Monsters** | Choose rare entries to unlock and see the individual parents held for their routes. |
 
 Choose **Guide** or press **View** to open the guide. Select a topic with the D-pad or **PgUp/PgDn**. The eighth topic, **Gamepad**, covers controls and text entry. Press **B** or **F8** to return with your selection and unsaved edits intact.
 
 Progress appears at the top center. You can browse monsters and inspect parents while the search runs. **B** still belongs to the game. If you have a parent selected or Mod Hub open when the search finishes, return to empty parent selection and close Mod Hub to see the preview. Press **F8** to cancel a search, or use **L3+R3** at empty parent selection while searching. Leaving synthesis discards the search. A changed roster, Monsterpedia or pairing configuration requires a fresh search.
 
 Use **Previous** and **Next** below a paged list. Drag a window edge to fit more rows. The details pane scrolls separately.
+
+If a scan finds no pairs, the **Pairs** tab shows why. **Eligible parents** counts monsters that passed the filters. **Route reserves** covers the entire roster, including monsters still in training. The report shows the overlap, reasons for unpaired parents and any blocked goals. Adjust your filters or add missing ingredients, then choose **Search again**.
+
+**Previous scan reused** appears when the current roster, goals and other planning inputs still match the last completed search in this session. You can review the pairs again immediately. Changes to parents, talent stock, Monsterpedia entries, protection rules or priorities can trigger a new search. Confirm the selected pairs as usual.
 
 The **Last batch** button (default **F5**) opens the [recovery review](#last-batch-f5). Opening it never starts synthesis.
 
@@ -96,15 +108,15 @@ Open **Pairing rules → Parent filters** to check which monsters can breed. The
 | Setting | First use | How it affects the search |
 | --- | --- | --- |
 | Minimum parent level | **30** | Both parents must be level 30 or higher. |
-| Max plus value | **+50** | Each parent can have up to +50 enhancement. This limit applies only to parents. |
+| Max plus value | **+50** | Set the highest enhancement allowed for either parent, from +0 to +99. At +99 you can also check **Allow +100 synthesis**. |
 | Max SP difference | **100** | The two parents' SP totals can differ by at most 100. Each total includes spent and unspent SP. |
 | Exactly two talent trees | **Off** | Parents with one, two or three trees can participate. |
-| Protect favourites, Protect party and reserves, Protect +100 monsters | **On** | Each switch independently excludes the corresponding monsters. |
+| Protect favourites, Protect party and reserves | **On** | Each switch independently excludes the corresponding monsters. |
 
 **Auto backup before synthesis** also starts on. Check it in Mod Hub before confirming a batch.
 
 - Green means protection is on and grey means it is off. When a controller highlights a switch, read its **On** or **Off** label.
-- To allow +100 parents, switch off **Protect +100 monsters** and set **Max plus value** to **100**. Rank alone never protects a parent. If you used the old rank X switch, mark any individual you want to keep as a favourite before confirming a batch. Leave **Protect favourites** on.
+- Lowering **Max plus value** below +99 clears and disables **Allow +100 synthesis**. Returning to +99 makes it available to check again. To use +100 parents only for selected [rare entries](#unlock-rare-entries), enable the exception on the rare-entry page.
 - Open **Pairs → Eligible parents → Details**. If the minimum is 40, the first count includes everyone at level 40 or higher, including protected monsters. Each excluded parent appears under the first rule it failed. The SP gap applies to a pair, so it never lowers the eligible parent count.
 - In paddock cleanup, the report shows how many parents the plan uses and why the others were left out. Each unused parent counts once. Possible reasons include a future recipe, the SP gap, no suitable result, a partner already committed, a loss of endgame talents or a batch constraint. These counts describe the original plan before manual exclusions.
 - Many combinations can involve the same parent. Four offers that all need one monster can produce only one pair. The planner also checks the whole batch against reserves. The pair counter shows selected pairs out of planned pairs. It does not claim a maximum.
@@ -181,35 +193,57 @@ Manual values, including zero, take precedence. You can restore a suggested mini
 
 ## Monsters
 
-**Monsters** opens the planning page directly. The former species list no longer restricts pairings. To keep a particular individual, mark it as a favourite and leave **Protect favourites** on. **Protect party and reserves** covers all four active and four reserve slots. **Protect +100 monsters** applies to every individual at +100. Each switch works independently.
+To keep a particular individual, mark it as a favourite and leave **Protect favourites** on. **Protect party and reserves** covers all four active and four reserve slots. These protections also apply to rare-entry routes.
 
 Use **Previous** and **Next** to browse pairs, monsters and talents. Page controls appear only when needed. The details pane scrolls independently. Filter monsters by **S** or **X** and search by name. **Clear** resets both the search and filters. Battle-only copies of a species are excluded.
 
 In **Talents**, combine a name and a minimum mastery cost of **100**, **150** or **200 SP** with **Owned**, **Missing** or **Fusion**. The goal page checks the exact talent. On the reserves page, **In stock** includes its earlier upgrade stages. **Fusion** looks for two distinct ingredients. These filters change what you see, leaving your plan intact.
 
-### Monster planning
+### Unlock Rare Entries
 
-Open **Monsters** and turn on **Enable monster goals**. Confirm the spoiler prompt to reveal S- and X-rank species missing from this save's Monsterpedia. Choose up to eight. Each goal ends with a single new entry. The planner gives priority to complete routes it can supply from the current roster. Other goals can still advance with the ingredients left over. Switching the feature off hides these names and pauses the saved goals.
+Open **Monsters → Unlock Rare Entries**. Each time you turn the feature on, confirm the spoiler warning to see monster names. Turning it off hides the names and clears all selected targets. Closing the window keeps your selection.
 
-The list requires a known synthesis recipe for a first acquisition. A goal stays available if you still need ingredients, including grandparents for a four-monster recipe. Old selections without a supported recipe stay out of the list and use no slots. The next goal edit saves the cleaned list.
+Choose up to four targets under **Unselected**. **Selected** lists your active targets. Turn off **Exactly two talent trees** to enable rare entries. Each target needs a known synthesis recipe.
 
-Open **Goal pool** to review all eight slots, including completed goals. **Remove goal** saves immediately and frees a slot. It leaves the monster itself untouched. **Back to list** restores the previous search, rank filter and page.
+**Ignore enhancement and SP gap for rare routes** starts off. Turn it on to waive the parent enhancement cap, +100 protection and the maximum difference in total SP for a selected target and its intermediate ingredients. Cleanup and independent talent pairs keep the normal limits. Minimum level, enabled team and favourite protections, locked parents and talent reserves still apply.
 
-Each search uses the current roster and the game's current offspring offers. The assistant looks ahead across intermediate species, considers alternate recipes, and reserves the individual ingredients on its chosen route. A pair marked **Ingredient** advances that route. **Goal** marks the final offspring. Ordinary priorities apply after the route requirements are met. With New species first, the planner can try equivalent parents for the same route result. Favorites, party protection, parent limits and talent reserves still apply. Excluded pairs stay excluded when you confirm.
+With the option off, the planner checks the enhancement of future parents where it can predict the result. It checks total SP once both parents are in your paddock, so a later scan can reveal a gap after training.
+
+Some recipes need an offspring enhancement that the parents can only reach after training. The scan preview flags these routes before you spend parents on the first intermediate. Check the required level beside the affected step. If a parent is already in your paddock, **Route reserves** shows its individual ID and its current and required levels. Train it and scan again. A pair becomes executable when the game offers that offspring.
+
+**Collected** lists rare species you have already recruited, including those you later used as parents. These entries are read-only and free their goal slots. Once every eligible species is registered, you can still browse your collection and ordinary synthesis continues.
+
+Each search uses the current roster and the game's offspring offers. The assistant considers alternate recipes and reserves individual ingredients. **Ingredient** marks an intermediate offspring and **Goal** marks the target itself. Excluded pairs stay excluded when you confirm.
+
+In the preview, select the reserve count or press **Tab** to see which individuals are kept out of cleanup. You can also open **Monsters → Route reserves**. A monster counts once even when more than one goal needs its species. The parent report shows how many reserved monsters passed your filters. Each row identifies a monster and the selected entry it serves. Search by monster, individual ID or target. Registering or removing a target releases its claim. After training, recruiting or breeding manually, scan again to calculate the current route.
 
 Wanted monsters take precedence even when a specific talent goal is active. The remaining pairs pursue that talent. Highlight a monster to see its recipe and current stock. After searching, the details show missing species and quantities, level requirements, unavailable ingredients and the estimated syntheses left on the chosen route. The unlock notice reflects the pairs you have included. For four-grandparent recipes the assistant remembers the parent species of births it verifies while goals are enabled. The game confirms which offspring the current parents can actually produce.
 
-**Breed this batch** lists selected pairs that the game can currently offer. **Planned later steps** follows the chosen recipe from its ingredients to your goal. You can start one branch while the other still lacks a parent. If two branches need the same individual, the assistant compares alternative ways to make their ingredients. It favors complete routes and fewer syntheses. When a quick search finds a shortage, the assistant can backtrack through earlier recipes and assign scarce parents first. It checks competing goals against the same inventory. In a group of goals, each incomplete route can start up to two pairs per search. Later ingredients stay reserved even when those pairs are deferred.
+**Breed this batch** lists pairs the game can currently offer. **Planned later steps** shows the route from ingredients to target. If the search finds a blocker and no usable alternative, the preview explains why the goal is paused. Check **Route reserves** before approving cleanup. Other independent goals and ordinary pairs can still run. Complete the blocked step manually, supply a missing parent or adjust the indicated rule, then scan again.
 
-While a route is advancing, the planner also checks up to five recipe levels below missing ingredients before ordinary cleanup. It can temporarily set aside one available copy of each named input. A family requirement alone never reserves every member of that family. The next search recomputes these holds. If there is no route pair to advance, cleanup gets the spare inputs back.
+On a stalled route, the planner also checks which ingredients every known route still requires. It credits existing holds before reserving additional copies. A registration can count toward two goals. For example, if one target is an ingredient for another, the planner can register it on the way and keep going. It assigns named ingredients before choosing flexible family members and can breed an extra copy when two paths need the same species.
 
-The planner uses the projected plus value to check recipe requirements. It can choose a +100 offspring even with **Protect +100 monsters** on. On the next search that individual stays protected. If a later step needs it, the planner looks for another copy or a way to breed one. A replacement needs enough available parents. A goal already registered stays complete.
+A proven shortage shows how many starting monsters or copies are missing when the count is known. In that case the planner keeps named ingredients on clear branches and releases speculative family slots for ordinary pairing. A search limit means the planner still has combinations left to check. Enhancement forecasts assume you train offspring to the level shown. If a long route risks exceeding the enhancement cap, breed new offspring near your minimum parent level when possible. The suggested ceiling is an optimistic estimate. Keep training low even if it rises on a later scan. Follow any specific promotion requirement shown for a pair. The assistant never changes your settings.
 
-During the same game session, the assistant tries to continue the last route using the actual offspring in your paddock. A missing or protected parent, a different save or a change to the available offspring can change the plan. A four-grandparent route may still depend on a pairing the game has yet to confirm. If the current parents cannot produce the required result, check the route details before spending them elsewhere.
+Some recipes accept a family in place of a named parent. **Parent reserves by family** shows the number needed, eligible and reserved for the route. Candidates can include monsters still training to the minimum level. If one dragon is needed and three qualify, the planner sets aside one. Another goal can claim a specific dragon first. Cleanup can use the remaining dragons under your pairing rules. The planner checks these reservations again when the roster or your goals change.
 
-The search limits recipe alternatives and inheritance retries. A warning appears when backtracking reaches its limit on an incomplete plan. Valid routes may still exist. In smart cleanup with more than 240 eligible parents, the assistant checks all eligible pair results for monster goals before it selects a smaller set of partners for detailed cleanup scoring. The parent details show how many pairs made that shortlist. All proposed pairs still have to pass inheritance and reserve checks.
+The planner uses projected enhancement to check recipe requirements. The rare-entry exception changes which parents you may spend. The game's own recipe and pedigree requirements still apply.
 
-Train the offspring to the required level, then search again. Each search recalculates the route from the current paddock. Later steps never run automatically. If you recruit an ingredient, spend one elsewhere or unlock a target manually, search again. Completed entries stop receiving priority. The assistant offers to remove them the next time you open it in the synthesis room. Removing a completed goal frees one of the eight slots.
+When several goals compete for parents, the planner compares alternative routes together. A monster bred on the way to another selected goal can unlock its own entry along the way.
+
+If a paused route needs a species outside your known breeding options, open the goal details. Each line under **Supply** is one way to provide the indicated ingredient. For example, one Metal King Slime can be supplied directly or bred from four Metal Slimes. Rescan after adding parents to see which steps your roster can now perform.
+
+Rescan after recruiting, breeding, training or favouriting a monster yourself. The assistant checks the old route against your current paddock and compares it with newly available routes. A better plan takes over. An equally good route keeps its previous pairing when those parents are still available. Review the new preview before starting the batch.
+
+When two targets need the same scarce parent, the assistant checks what each choice leaves for the next batch. It favours plans that can finish more targets. With the same coverage, it switches only if it can account for every target within two batches, bring one forward and keep all the others on schedule. The game confirms the next generation when you rescan.
+
+For a missing four-grandparent ingredient, the supply list accounts for eligible ancestors you already have, including known pedigrees. It shows how many more you need and reserves the available material for that route. Favouriting a carrier or spending it elsewhere changes the list on your next scan. The game checks each proposed offspring when its parents become available.
+
+In the same synthesis room and save session, a rescan can reuse offspring options for unchanged pairs. After a roster change the assistant recalculates routes, inheritance and reservations. A new session starts with a fresh search.
+
+The search limits recipe alternatives and inheritance retries. On an unfinished goal, its route details identify the ingredient branch or the scan that stopped early. A route may still exist. In smart cleanup with more than 240 eligible parents, the assistant checks all eligible pair results for monster goals before it selects a smaller set of partners for detailed cleanup scoring. The parent details show how many pairs made that shortlist. All proposed pairs still have to pass inheritance and reserve checks.
+
+Train the offspring to the required level, then search again to plan the next batch. After recruiting an ingredient, spending one elsewhere or unlocking a target manually, search again to use the current roster and Monsterpedia.
 
 ## Batch review
 
@@ -263,4 +297,4 @@ Keep a separate copy of `latest.zip` if you want to keep that backup beyond the 
 
 ## Language
 
-Synthesis Assist starts in English. Open **F4 → Mod Hub → Synthesis Assist** and change **Language** directly below **Mod active**. Mod Hub remembers the language separately for each mod. Options are English, French, Italian, German, Spanish (Spain), Simplified Chinese, Traditional Chinese, Japanese and Korean. Changing the language during a batch takes effect after the batch finishes. The talent and species catalog follows the mod language, independently of the game language. Roster identity and talent investment use stable game IDs.
+Synthesis Assist follows the game's text language. To choose another language for the assistant, open **F4 → Mod Hub → Synthesis Assist → Language**. Your choice survives restarts until you change the game's text language again. For example, if you play in Japanese and choose English for the assistant, it stays in English until you switch the game to another language. The assistant's menus, talents and species names switch together. A running batch finishes in its original language.

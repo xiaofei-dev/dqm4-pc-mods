@@ -59,6 +59,37 @@ class BatchReviewTests(TestCase):
             assert(not ui.batchConfirmation(search,{first}).confirmText:find('图鉴',1,true))
         """)
 
+    def test_preview_and_review_surface_conditional_training_for_the_relevant_goals(self):
+        self.vm.execute("""
+            local status=require('rare_route_status')
+            local locale=require('synth_locale')
+            search.db.species.X={name='Goal X'}; search.db.species.Y={name='Goal Y'}
+            search.db.species.Z={name='Goal Z'}
+            search.db.species.A={name='Slime'}; search.db.species.B={name='Dragon'}
+            search.wanted={'X','Y','Z'}
+            search.wantedRoute={goals={X={gateTraining={A=45}},Y={gateTraining={B=68}},
+                Z={manual=true,blockers={missing=true}}},rows={}}
+            first.species,first.wantedTarget='p','X'
+            second.species,second.wantedTarget='p','Y'
+            for _,code in ipairs(locale.option('').values) do
+                locale.set(code)
+                local train=locale.t('需练到 %d 级','Train to level %d')
+                local preview=ui.preview({scope={mode='all',base={first},byParent={a=first}},
+                    rows={first},actionable=true,search=search}).description
+                assert(preview:find('Goal X · '..status.gateLabel(),1,true) and
+                    preview:find('Slime · '..train:format(45),1,true) and
+                    preview:find('Dragon · '..train:format(68),1,true) and preview:find('Goal Z',1,true),code)
+                local review=ui.batchConfirmation(search,{first}).confirmText
+                assert(review:find('Slime · '..train:format(45),1,true) and
+                    not review:find('Goal Y',1,true) and not review:find('Goal Z',1,true),code)
+                assert(ui.batchConfirmation(search,{second}).confirmText:find('Dragon · '..train:format(68),1,true))
+                first.alsoTargets={Y=true}
+                assert(ui.batchConfirmation(search,{first}).confirmText:find('Goal Y',1,true))
+                first.alsoTargets=nil
+                assert(status.summary(search,{})=='',code)
+            end
+        """)
+
     def test_offspring_grouped_by_species_id_with_fresh_checks_and_localized_names(self):
         self.vm.execute("""
             search.raw={registered={a=true}}

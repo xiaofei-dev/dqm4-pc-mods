@@ -43,8 +43,8 @@ class MaxPlusProtectionTests(unittest.TestCase):
             assert(f:write(body..('%08x\n'):format(n))); f:close()
             local old=assert(store:read())
             assert(old.protectMaxPlus and old.minLevel==30 and old.maxPointGap==150)
-            assert(old.maxPlus==100 and safety.effectiveMax(old)==99)
-            old.protectMaxPlus=false
+            assert(old.maxPlus==99 and safety.effectiveMax(old)==99)
+            old.allowMaxPlus=true
             assert(store:filters(old))
             assert(store:quota('another-tree',2))
             local saved=assert(settings.open(stem):read())
@@ -53,14 +53,60 @@ class MaxPlusProtectionTests(unittest.TestCase):
             assert(saved.overrides['@settings.allowMaxPlus']==nil)
             local policy=settings.policy(saved,db,{})
             assert(policy.protectMaxPlus==false and safety.effectiveMax(policy)==100)
-            saved.protectMaxPlus=true
+            saved.maxPlus,saved.allowMaxPlus=99,false
             assert(store:filters(saved))
             local back=assert(settings.open(stem):read())
-            assert(back.protectMaxPlus and back.maxPlus==100 and safety.effectiveMax(back)==99)
+            assert(back.protectMaxPlus and back.maxPlus==99 and safety.effectiveMax(back)==99)
             assert(not store:quota('@settings.allowMaxPlus',1))
             back.protectMaxPlus=0
             assert(not store:filters(back) and not safety.copy(back))
             assert(settings.open(stem):read().protectMaxPlus)
+        """)
+
+    def test_old_slider_and_protection_combinations_preserve_eligible_parents(self):
+        self.vm.execute(r"""
+            for _,cap in ipairs({0,50,98,99,100}) do
+                for _,marker in ipairs({false,true}) do
+                    local path=stem..'-'..cap..'-'..tostring(marker)
+                    local body=('DQMSET1 1 %d 150 1 1\n'):format(cap)
+                    if marker then body=body..'1\t@settings.allowMaxPlus\n' end
+                    local hash=2166136261
+                    for i=1,#body do hash=((hash~body:byte(i))*16777619)&0xffffffff end
+                    local f=assert(io.open(path..'.1','wb'))
+                    assert(f:write(body..('%08x\n'):format(hash))); f:close()
+                    local store=settings.open(path)
+                    local effective=marker and cap or math.min(cap,99)
+                    for _,saved in ipairs({assert(store:read()),assert(store:quota('preserved',2)),assert(settings.open(path):read())}) do
+                        assert(saved.maxPlus==effective and saved.protectMaxPlus==(effective<100))
+                        assert(safety.effectiveMax(settings.policy(saved,db,{}))==effective)
+                    end
+                end
+            end
+        """)
+
+    def test_lowering_cap_clears_permission_through_save_search_and_resume(self):
+        self.vm.execute("""
+            local store=settings.open(stem)
+            local job=assert(batch.prepare({row},raw,'room',allow))
+            assert(batch.confirm(job,raw,'room'))
+            local journal=require('resume_journal').open(stem..'-job')
+            assert(journal:begin(job,raw))
+            local input={protectFavorite=true,protectTeam=true,maxPointGap=50}
+            for _,step in ipairs({{99,false,99},{99,true,100},{98,true,98},{99,false,99},{99,true,100},{0,false,0}}) do
+                input.maxPlus,input.allowMaxPlus=step[1],step[2]
+                local saved=assert(store:filters(input))
+                local reopened=assert(settings.open(stem):read())
+                assert(saved.maxPlus==step[3] and reopened.maxPlus==step[3])
+                assert(reopened.protectMaxPlus==(step[3]<100))
+                local p=settings.policy(reopened,db,{})
+                assert(#search.prepare(raw,p).eligible==(step[3]==100 and 2 or 1))
+                assert(#assert(journal:inspect(raw,p)).pairs==(step[3]==100 and 1 or 0))
+            end
+            input.maxPlus=100
+            assert(not store:filters(input))
+            input.maxPlus,input.allowMaxPlus=99,1
+            assert(not store:filters(input))
+            assert(store:read().maxPlus==0)
         """)
 
     def test_opt_out_reaches_real_planner_subset_and_batch(self):

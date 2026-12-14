@@ -322,7 +322,7 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
         if not pos or (key and scene.chestKeys[key]) then return end
     end
     if nativeFloor(pos.X,pos.Y,pos.Z,boxes,current)~=false then
-        if kind == "chest" and key then scene.chestKeys[key] = true end
+        if kind == "chest" and key and not scene.deferFloor then scene.chestKeys[key] = true end
         result[#result + 1] = { id = key or registryId or ("actor/" .. addr), placementId = key,
             kind = kind, sprite = sprite, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
     end
@@ -386,11 +386,12 @@ function M.snapshot(world, showChests, showGather, ctx)
             floorError={reason=reason,retryAt=os.time()+2}
         end
     end
-    if ctx and (ctx.isMinimap or ctx.isFullMap) then
+    scene.deferFloor=ctx and (ctx.isMinimap or ctx.isFullMap)
+    if scene.deferFloor then
         if ctx.isMinimap then ctx.onMinimapFloor=minimapFloor(ctx,scene,boxes,current) end
         if ctx.isFullMap then ctx.onFieldFloor=minimapFloor(ctx,scene,boxes,current) end
-        -- The caller applies the physical floor check to live rows. Other
-        -- floors can still display authored records for the viewed sheet.
+        -- A streamed copy on another floor may be registered first. Keep
+        -- distinct actors until visibleRows deduplicates the filtered rows.
         boxes,current=nil,nil
     end
     for _, map in ipairs(maps) do

@@ -65,7 +65,7 @@ class KeptSpeciesSearchTests(unittest.TestCase):
             local ac=G.carrier('A','C')
             local rules={Goal={{ac,'Held'}},[ac]={{'A','C'}}}
             local keep={A=true,C=true,Held=true,Carrier=true}
-            local monsters={mon('1','A'),mon('2','C'),mon('3','Held',1)}
+            local monsters={mon('1','A'),mon('2','C'),mon('3','Held',20)}
             local s,g=keptSource(monsters,rules,{['12']={'Carrier'}},{'Goal'},keep)
             g.carriers[ac]={'A','C'}; g.rank[ac]=nil
             local rows=run(s)

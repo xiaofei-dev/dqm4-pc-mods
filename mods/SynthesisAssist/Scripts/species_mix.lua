@@ -69,55 +69,132 @@ local function gainOrder(layout)
     end
     return order
 end
-local function compareVector(a,b,order)
-    if not b then return 1 end
-    for _,i in ipairs(order) do if a[i]~=b[i] then return a[i]>b[i] and 1 or -1 end end
-    return 0
-end
-local function adjusted(base,e,c,sign)
+local function betterGain(base,e,c,sign,incumbent,order)
+    if incumbent then
+        local improves=false
+        for _,i in ipairs(order) do
+            local v=base[i]+sign*value(e,c,additive[i])
+            if v~=incumbent[i] then
+                if v<incumbent[i] then return end
+                improves=true
+                break
+            end
+        end
+        if not improves then return end
+    end
     local total={}
     for i,f in ipairs(additive) do total[i]=base[i]+sign*value(e,c,f) end
     return total
 end
 
--- Each augmentation adds exactly one species to the batch totals. Moving an
--- earlier assignment along the alternating path preserves every intermediate
--- species count (and its rank). This lets a constrained pair displace a
--- flexible pair without sacrificing either a discovery or an extra species.
-local function assign(edges,known,stock,prior,pulse,priorities,order)
-    local chosen,holders,counts={},{},copyCounts(prior)
-    for i,start in ipairs(edges) do
-        if pulse then pulse("offspring",i-1,#edges) end
-        local queue,offeredBy,arrival={start},{},{[start]=zero}
-        local best,head=nil,1
-        local queued={[start]=true}
-        while head<=#queue do
-            local edge=queue[head]
-            head=head+1
-            queued[edge]=nil
-            if pulse and head%64==0 then pulse() end
-            for _,child in ipairs(edge.children) do
-                local id=child.species
-                if chosen[edge]~=child then
-                    local gain=adjusted(arrival[edge],edge,child,1)
-                    if compareVector(gain,offeredBy[id] and offeredBy[id].gain,order)>0 then
-                        offeredBy[id]={edge=edge,child=child,gain=gain}
-                        for _,holder in ipairs(holders[id] or {}) do
-                            local net=adjusted(gain,holder,chosen[holder],-1)
-                            if compareVector(net,arrival[holder],order)>0 then
-                                arrival[holder]=net
-                                if not queued[holder] then queue[#queue+1]=holder; queued[holder]=true end
-                            end
+local function bestOffer(start,chosen,holders,counts,known,stock,pulse,priorities,order)
+    local queue,offeredBy,arrival={start},{},{[start]=zero}
+    local best,head=nil,1
+    local queued={[start]=true}
+    while head<=#queue do
+        local edge=queue[head]
+        head=head+1
+        queued[edge]=nil
+        if pulse and head%64==0 then pulse() end
+        for _,child in ipairs(edge.children) do
+            local id=child.species
+            if chosen[edge]~=child then
+                local gain=betterGain(arrival[edge],edge,child,1,offeredBy[id] and offeredBy[id].gain,order)
+                if gain then
+                    offeredBy[id]={edge=edge,child=child,gain=gain}
+                    for _,holder in ipairs(holders[id] or {}) do
+                        local net=betterGain(gain,holder,chosen[holder],-1,arrival[holder],order)
+                        if net then
+                            arrival[holder]=net
+                            if not queued[holder] then queue[#queue+1]=holder; queued[holder]=true end
                         end
                     end
                 end
             end
         end
-        -- Intermediate reassignments preserve species totals but may exchange
-        -- innate talents or shift a rank downgrade to higher-plus parents.
-        for id,offer in pairs(offeredBy) do
-            if not best or compareSpecies(offer.child,best,counts,known,stock,offer.edge,priorities,
-                offeredBy[best.species].edge,offer.gain,offeredBy[best.species].gain) then best=offer.child end
+    end
+    -- Intermediate reassignments preserve species totals but may exchange
+    -- innate talents or shift a rank downgrade to higher-plus parents.
+    for id,offer in pairs(offeredBy) do
+        if not best or compareSpecies(offer.child,best,counts,known,stock,offer.edge,priorities,
+            offeredBy[best.species].edge,offer.gain,offeredBy[best.species].gain) then best=offer.child end
+    end
+    return best,offeredBy
+end
+
+-- The alternating search can reach an older pair only through a species
+-- it offered. Replaying the same path requires the same prior counts and
+-- ordered holders for every species it reached, including the losing offers.
+local function sameInputs(inputs,chosen,holders,counts,snapshots)
+    for _,old in ipairs(inputs) do
+        local id=old.id
+        if snapshots[id]~=old then
+            local list=holders[id]
+            if old.count~=(counts[id] or 0) or #old~=(list and #list*2 or 0) then return false end
+            for i=1,#old,2 do
+                local edge=list[(i+1)//2]
+                if edge~=old[i] or chosen[edge]~=old[i+1] then return false end
+            end
+            snapshots[id]=old
+        end
+    end
+    return true
+end
+
+-- Charge the entire exchange, including entries superseded by later trials.
+-- Each new record, path step and holder snapshot pays for table overhead as
+-- well as references. On exhaustion the caller drops all cached records.
+local exchangeBudget=524288
+local function remember(memo,start,best,offers,chosen,holders,counts,snapshots)
+    local remaining=memo.remaining-12
+    local inputs,path={},{}
+    local id=best.species
+    while id do
+        remaining=remaining-6
+        if remaining<0 then return false end
+        local offer=offers[id]
+        path[id]={edge=offer.edge,child=offer.child}
+        id=chosen[offer.edge] and chosen[offer.edge].species
+    end
+    for id in pairs(offers) do
+        local snap=snapshots[id]
+        local list=holders[id]
+        remaining=remaining-1
+        if not snap then remaining=remaining-6-2*(list and #list or 0) end
+        if remaining<0 then return false end
+        if not snap then
+            snap={id=id,count=counts[id] or 0}
+            for _,edge in ipairs(list or {}) do
+                snap[#snap+1]=edge
+                snap[#snap+1]=chosen[edge]
+            end
+            snapshots[id]=snap
+        end
+        inputs[#inputs+1]=snap
+    end
+    memo.remaining=remaining
+    memo.records[start]={best=best,path=path,inputs=inputs}
+    return true
+end
+
+-- Each augmentation adds exactly one species to the batch totals. Moving an
+-- earlier assignment along the alternating path preserves every intermediate
+-- species count (and its rank).
+local function assign(edges,known,stock,prior,pulse,priorities,order,memo)
+    local chosen,holders,counts={},{},copyCounts(prior)
+    local records=memo and memo.records
+    local snapshots=records and {}
+    for i,start in ipairs(edges) do
+        if pulse then pulse("offspring",i-1,#edges) end
+        local best,offeredBy
+        local saved=records and records[start]
+        if saved and sameInputs(saved.inputs,chosen,holders,counts,snapshots) then
+            best,offeredBy=saved.best,saved.path
+        else
+            best,offeredBy=bestOffer(start,chosen,holders,counts,known,stock,pulse,priorities,order)
+            if records and not remember(memo,start,best,offeredBy,chosen,holders,counts,snapshots) then
+                memo.records,records,snapshots=nil,nil,nil
+            end
         end
         counts[best.species]=(counts[best.species] or 0)+1
         local id=best.species
@@ -125,6 +202,7 @@ local function assign(edges,known,stock,prior,pulse,priorities,order)
             local offer=offeredBy[id]
             local edge=offer.edge
             local old=chosen[edge] and chosen[edge].species
+            if snapshots then snapshots[id]=nil end
             if old then
                 local list=holders[old]
                 for i=1,#list do
@@ -144,6 +222,16 @@ end
 -- excluded fixed recipe pairs whose offspring already count in prior.
 function M.assignBirths(edges,known,stock,prior,pulse,priorities,layout)
     return assign(edges,known,stock,prior,pulse,priorities,gainOrder(layout))
+end
+
+-- Trial matchings within one exchange use the same scored edge objects,
+-- preferences, bestiary and stock. Each call still starts with its own fixed
+-- births and produces a fresh assignment, ready for full inheritance review.
+function M.exchangeAssigner(known,stock,pulse,priorities,layout)
+    local memo,order={records={},remaining=exchangeBudget},gainOrder(layout)
+    return function(edges,prior)
+        return assign(edges,known,stock,prior,pulse,priorities,order,memo)
+    end
 end
 
 local function bestTwo(edge,counts,known,stock,priorities)

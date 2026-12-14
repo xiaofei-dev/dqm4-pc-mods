@@ -1109,7 +1109,7 @@ function M.subset(snapshot,requested)
             if source.a==source.b or used[source.a] or used[source.b] then return nil,tr("勾选的配对含有重复亲本", "The selected pairs reuse a parent.") end
             used[source.a],used[source.b]=true,true
             rows[#rows+1]={a=source.a,b=source.b,goalSkill=source.goalSkill,skills={},
-                wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,
+                wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,alsoTargets=source.alsoTargets,
                 child={species=source.species,name=source.name,rank=source.rank}}
         end
         local result,err=selectSkills(snapshot,rows,used)

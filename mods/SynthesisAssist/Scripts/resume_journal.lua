@@ -56,7 +56,7 @@ local function makeBase(state)
     for id,value in pairs(state.anchors) do lines[#lines+1]=line("M",id,value) end
     for id in pairs(state.registered) do lines[#lines+1]=line("K",id) end
     for _,r in ipairs(state.rows) do
-        lines[#lines+1]=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity)
+        lines[#lines+1]=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
     end
     local body=table.concat(lines,"\n").."\n"
     return body.."END\t"..checksum(body).."\n"
@@ -77,9 +77,9 @@ local function parse(blob)
         elseif v[1]=="O" and #v==3 and s.original and not s.original[v[2]] then s.original[v[2]]=v[3]
         elseif v[1]=="M" and #v==3 and not s.anchors[v[2]] then s.anchors[v[2]]=v[3]
         elseif v[1]=="K" and #v==2 then s.registered[v[2]]=true
-        elseif v[1]=="R" and #v==11 and phases[v[9]] and v[2]~=v[3] then
+        elseif v[1]=="R" and (#v==11 or #v==12) and phases[v[9]] and v[2]~=v[3] then
             s.rows[#s.rows+1]={a=v[2],b=v[3],beforeA=v[4],beforeB=v[5],afterA=v[6],afterB=v[7],
-                signature=v[8],phase=v[9],child=v[10],identity=v[11]}
+                signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil}
         else return nil end
     end
     if not s.gen then return nil end
@@ -276,6 +276,7 @@ local function inspect(state,raw,policy)
     end
     for _,r in ipairs(state.rows) do
         local a,b=by[r.a],by[r.b]
+        local rowPolicy=safety.forRow(policy,r)
         local phase=r.phase
         local safe=false
         if phase=="born" then
@@ -294,7 +295,7 @@ local function inspect(state,raw,policy)
                 report.spentIds[r.a],report.spentIds[r.b]=true,true
                 safe=true
             elseif phase=="pending" then
-                if safety.pair(a,b,policy,quota) then
+                if safety.pair(a,b,rowPolicy,quota) then
                     report.pending=report.pending+1
                     if fa~=r.beforeA or fb~=r.beforeB then report.changed=report.changed+1 end
                     safe=true
@@ -304,8 +305,9 @@ local function inspect(state,raw,policy)
                 report.held[r.a],report.held[r.b]=true,true
             end
         else report.changed=report.changed+1 end
-        if safe and safety.pair(a,b,policy,quota) then
-            report.pairs[#report.pairs+1]={a=r.a,b=r.b,spent=phase~="pending"}
+        if safe and safety.pair(a,b,rowPolicy,quota) then
+            report.pairs[#report.pairs+1]={a=r.a,b=r.b,spent=phase~="pending",wantedTarget=r.wantedTarget,
+                species=r.wantedTarget and fields(r.signature)[1] or nil}
         elseif phase~="born" and not report.receipts[r.a] and not report.held[r.a] then
             -- A changed fingerprint alone does not disqualify a pair. Count
             -- only parents that actually failed the current eligibility check.
@@ -401,7 +403,7 @@ function J:begin(job,raw,opts)
         s.rows[#s.rows+1]={a=r.a,b=r.b,beforeA=job.expected[r.a],beforeB=job.expected[r.b],
             afterA=paid and job.expected[r.a] or (r.after and r.after[r.a] or ""),
             afterB=paid and job.expected[r.b] or (r.after and r.after[r.b] or ""),
-            signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity=""}
+            signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity="",wantedTarget=r.wantedTarget}
     end
     if reuse then
         for _,r in ipairs(previous.rows) do

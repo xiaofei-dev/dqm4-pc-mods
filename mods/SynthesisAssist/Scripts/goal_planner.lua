@@ -245,17 +245,53 @@ local function holders(g,byTree,id,quota,alreadyHeld)
     return n
 end
 
+-- The post-search report can change when a player checks or unchecks a
+-- pair. Keep just the endpoints needed to test the remaining alternatives.
+-- The native roster reader supports at most 8192 members.
+function M.reportOffers(g,pulse)
+    if #g.routes<=1 then return end
+    local ids,position,trees={},{},{}
+    for i,m in ipairs(g.raw.monsters) do ids[i],position[m.id]=m.id,i end
+    for id,edges in pairs(g.offers) do
+        local chunks,block={},{}
+        for _,edge in ipairs(edges) do
+            block[#block+1]=string.pack("<I2I2",position[edge.a],position[edge.b])
+            if #block==256 then
+                chunks[#chunks+1]=table.concat(block)
+                block={}
+                if pulse then pulse() end
+            end
+        end
+        chunks[#chunks+1]=table.concat(block)
+        trees[id]=table.concat(chunks)
+    end
+    return {ids=ids,trees=trees}
+end
+
+local function hasFreeOffer(edges,used,ids)
+    if ids then
+        for pos=1,#edges,4 do
+            local a,b=string.unpack("<I2I2",edges,pos)
+            if not used[ids[a]] and not used[ids[b]] then return true end
+        end
+    else
+        for _,edge in ipairs(edges) do
+            if not used[edge.a] and not used[edge.b] then return true end
+        end
+    end
+    return false
+end
+
 local function chooseRoute(g,byTree,used,routes,quota,alreadyHeld)
     routes=routes or g.routes
     if #routes<=1 then return routes[1] end
     -- When two ingredient choices are equally far from being made directly,
     -- prefer the branch on which a real pair can produce an earlier tier.
     local depth,queue={},{}
-    for id,edges in pairs(g.offers) do
-        for _,edge in ipairs(edges) do
-            if not used[edge.a] and not used[edge.b] then
-                depth[id]=1; queue[#queue+1]=id; break
-            end
+    local compact=g.reportOffers
+    for id,edges in pairs(compact and compact.trees or g.offers) do
+        if hasFreeOffer(edges,used,compact and compact.ids) then
+            depth[id]=1; queue[#queue+1]=id
         end
     end
     local i=1

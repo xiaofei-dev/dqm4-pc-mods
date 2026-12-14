@@ -20,14 +20,13 @@ class HoverActionTests(unittest.TestCase):
         self.vm.execute("""
             local screens={
                 preview='tabPreview settings skills monsters guide recovery toggle all filter_all filter_upgrades filter_graduates',
-                settings='parents priorities minLevel maxPlus maxPointGap onlyTwoSkills protectFavorite protectTeam protectMaxPlus unlimited applySettings discovery enhancement diversity talents rank raise lower reset',
+                settings='parents priorities minLevel maxPlus maxPointGap onlyTwoSkills protectFavorite protectTeam allowMaxPlus unlimited applySettings discovery enhancement diversity talents rank raise lower reset',
                 goals='goals route quotas locks copies target cleanup browseCleanup searchQuery clearQuery costFilter',
                 route='reserve unreserve',
                 locks='unlock',
                 quotas='editQuota toggleQuotas facet_all facet_owned facet_reserved',
                 ['quota-123']='copies applyQuota defaultQuota',
-                wanted='wantedEnabled enableWanted disableWanted addWanted removeWanted facet_selected wantedDone search',
-                wantedDone='continueWanted removeWanted',
+                wanted='wanted routeReserves wantedEnabled enableWanted disableWanted toggleWantedLimits addWanted removeWanted facet_selected facet_unselected facet_collected search',
                 review='talents offspring skillDetail excludePair excludeReviewPair backToTotals confirmBatch costFilter',
                 recovery='resume discard',
                 running='stop',
@@ -75,6 +74,10 @@ class HoverActionTests(unittest.TestCase):
                 local settings=ui.settings({maxPlus=0})
                 for _,field in ipairs(settings.fields) do
                     assert(H.action(field.id,'settings')==field.help,code..'/'..field.id)
+                    if field.checkboxAtMax then
+                        local check=field.checkboxAtMax
+                        assert(H.action(check.id,'settings')==check.help,code)
+                    end
                 end
                 for id,option in pairs(settings.priorityOptions) do
                     assert(H.action(id,'settings')==option.help,code..'/'..id)

@@ -33,15 +33,21 @@ glyph('mini-medal','M24 5a19 19 0 1 0 .01 0Z',gold,
   dot(24,24,15.4,'#b86507')+dot(24,24.8,13.9,'#f59c09')+
   shape('M24 10 28.3 19 38 20.5 31 27.2 32.8 37 24 32.2 15.2 37 17 27.2 10 20.5 19.7 19Z','#fff890',1.8,'#9a490d')+
   line('M10 16Q15 7 25 7','#ffffda',2.6)+line('M24 14 21 21 14 22','#fff',1.6))
-for (const isWood of [false,true]) {
-  const trim = isWood ? '#ffd58a' : gold
-  glyph(isWood?'crate':'chest','M6 22Q6 10 15 10H33Q42 10 42 22V36Q42 39 39 39H9Q6 39 6 36Z',isWood?wood:red,
-    line('M9 17Q10 12 16 12H32Q38 12 39 17',isWood?'#ffebaa':'#ffc488',2.4)+
-    (isWood?line('M7 17H41M6 30H42','#844122',1.6):'')+
-    shape('M10 23V20Q10 12 14 10H19Q15 14 15 21V38H10ZM38 23V20Q38 12 34 10H29Q33 14 33 21V38H38Z',trim,1.4,'#773222')+
-    line('M6 23H42M7 37H41','#592334',3.5)+line('M7 21H41M9 37H39',isWood?'#ffcc84':'#ffcb40',2.1)+
-    shape('M18 20H30V28Q24 35 18 28Z',gold,2.1)+dot(24,24.5,2,ink)+line('M24 25V28',ink,2.5))
-}
+glyph('chest','M6 22Q6 10 15 10H33Q42 10 42 22V36Q42 39 39 39H9Q6 39 6 36Z',red,
+  line('M9 17Q10 12 16 12H32Q38 12 39 17','#ffc488',2.4)+
+  shape('M10 23V20Q10 12 14 10H19Q15 14 15 21V38H10ZM38 23V20Q38 12 34 10H29Q33 14 33 21V38H38Z',gold,1.4,'#773222')+
+  line('M6 23H42M7 37H41','#592334',3.5)+line('M7 21H41M9 37H39','#ffcb40',2.1)+
+  shape('M18 20H30V28Q24 35 18 28Z',gold,2.1)+dot(24,24.5,2,ink)+line('M24 25V28',ink,2.5))
+
+// Square silhouette and pale cross-braces stay distinct at 18 px and in grayscale.
+const braces = 'M12 12 36 36M12 36 36 12'
+glyph('crate','M8 8H40V40H8Z',wood,
+  shape('M12 12H36V36H12Z','#763e26',2.4,ink)+
+  line('M24 13V35M13 24H35','#512d24',1.8)+
+  line(braces,ink,7.8)+line(braces,'#ffc06a',5.1)+
+  line('M12 11 36 35M12 35 36 11','#fff0b5',1.8)+
+  line('M9 9H39M9 10V38','#ffe3a8',1.8)+line('M10 39H39V10','#a5552c',1.8)+
+  [10,38].map(x => dot(x,10,1.3,ink)+dot(x,38,1.3,ink)).join(''))
 glyph('lifebud','M8 31Q4 22 13 19Q9 10 19 13Q24 0 30 13Q39 9 36 19Q46 22 39 31L42 34Q35 42 24 40Q13 42 6 34Z',leaf,
   shape('M24 35Q13 38 14 31C4 30 5 20 13 19Q9 8 19 13Q24 0 30 13Q40 10 36 19C44 18 45 30 34 31Q35 38 24 35Z','url(#pink)',2,'#88365c')+
   line('M12 23Q20 23 24 32Q27 24 37 23M18 16 24 24 30 16','#d44280',2.5)+dot(24,24,6,'#ffcd36')+dot(23,22,3,'#fff599'))

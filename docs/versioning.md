@@ -48,7 +48,28 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 027 | 1.0.0 | Synthesis Assist. Add the default-on F4 save backup option, keep history in both modes and reconsider routes as ingredients become available. |
 | 028 | 1.0.0 | Synthesis Assist. Start new profiles at level 50, +20 and a 100 SP gap. Preserve saved filters. |
 | 029 | 1.0.0 | Synthesis Assist. New profiles start at level 30, up to +50 enhancement and a 100 SP gap. Existing preferences are preserved. |
+| 030 | 1.0.0 | Synthesis Assist. Reserve interchangeable family ingredients across goals, show the quantities in Monster planning and reuse matching completed scans. |
+| 031 | 1.0.0 | Synthesis Assist. Browse selected, unselected and obtained rare entries after a spoiler warning. Turning this feature off clears the selection. Obtained entries free their slots automatically. |
+| 032 | 1.0.0 | Synthesis Assist. Select up to four rare entries, allow route-specific enhancement and SP exceptions, and see why a blocked goal needs manual attention. |
+| 033 | 1.0.0 | Synthesis Assist. Set the parent enhancement cap from +0 to +99 and optionally allow +100 parents at the top of the slider. |
+| 034 | 1.0.0 | Synthesis Assist. Compare routes that compete for the same parents and show options for supplying missing ingredients. |
+| 035 | 1.0.0 | Synthesis Assist. Compare fresh options after manual roster changes, search for alternative intermediate parents, account for four-grandparent stock and reuse verified pair results on rescans. |
+| 036 | 1.0.0 | Synthesis Assist. Compare the next generation when rare targets compete for a parent, reuse verified stretches of large scans and recalculate skill reserves after preview edits. |
+| 037 | 1.1.0 | Synthesis Assist. Show individual parents held for unregistered targets, protect scarce parents in competing routes and identify which parents need training to meet an enhancement threshold. |
+| 038 | 1.1.1 | Synthesis Assist. Follow the game's text language and keep manual language choices until the game language changes again. |
+| 039 | 1.1.2 | Synthesis Assist. Preserve search text through layout changes, require a visible confirmation before discarding batch history by keyboard, and identify rare routes that reached the search limit. |
+| 040 | 1.1.3 | Synthesis Assist. Reuse repeated route searches, preserve alternative parents for competing entries, and identify the unfinished search for each goal. |
+| 041 | 1.1.4 | Synthesis Assist. Allocate named parents across goals, reuse intermediate registrations and explain shortages and projected enhancement limits. |
+| 042 | 1.1.5 | Synthesis Assist. Show reserved parents in the preview, protect required stock on stalled routes and suggest training levels for long chains. |
+| 043 | 1.2.0 | Synthesis Assist. Glass workshop, light and dark details, native monster portraits and a visual family tree. |
+| 044 | 1.2.1 | Synthesis Assist. Illustrated tabs and badges, a separate parent breakdown, compact selection controls and a wider family tree for selected goals. |
+| 045 | 1.2.2 | Synthesis Assist. Show spending per parent, label reserved monsters and route steps, and compare talent gains and losses in the batch review. |
+| 046 | 1.2.3 | Synthesis Assist. Keep goal cards stable on idle, constrain long labels, restore glass edges and frame portraits. Explain empty scans, filter overlap and blocked routes. |
+| 047 | 1.2.4 | Synthesis Assist. Show the current route pass and cumulative checks during retries. Clear stale inheritance counts when checking ingredients. |
 | 013 | 1.0.0 | Minimap Explorer. Use build-specific positions observed in game and newly discovered objects for the area map. |
+| 014 | 1.0.1 | Minimap Explorer. Resolve duplicate chest actors and prevent cached field markers from restoring opened chests on either map. |
+| 015 | 1.0.2 | Minimap Explorer. Distinguish refillable wooden chests with square cross-braced crates on both maps, including the fallback markers. |
+| 016 | 1.0.3 | Minimap Explorer. Check the displayed floor before merging duplicate chest markers when two floors are loaded. |
 
 Builds 000 and 001 were numbered retrospectively. A copy of the original 1.0.0 archive can share a filename with a newer build. The [release audit](release-audit.md) identifies the current downloads.
 
@@ -105,7 +126,12 @@ Builds 000 and 001 were numbered retrospectively. A copy of the original 1.0.0 a
 | 026 | Synthesis Assist | `f5dd977c8dc4303ee7c79026fedb5c66bb2bc0695d68e8e82236475407de2489` |
 | 027 | Synthesis Assist | `4a8d1616399cb549e0e6997fbda661ccd07086e654400612bfdee21131b0bf61` |
 | 028 | Synthesis Assist | `7fd4c216b90448421c0d0afd088f3fff13e3d767d3fea7fbafd6b2db73a8f1c7` |
+| 029 | Synthesis Assist | `c2b27c2265742312b24712008037836ec60055791b854d3d6bc5887b8c700bce` |
+| 033 | Synthesis Assist | `a5e5ad9155bbb1c1c2694af1d8848f5dc479642a5460fef4f5069e5dbe428c31` |
+| 034 | Synthesis Assist | `dff02496126417f8a22c35305dcb0b891bbecefb8772ad890913cd2ef74cadc1` |
+| 035 | Synthesis Assist | `a8b3e31583df5c50c1608d1a9bf3cf50f3a0d489dc15e6d38ab47cdd270a8630` |
 | 012 | Minimap Explorer | `2e28df317a0f4d3961246cca5c8dca7dcc68bce5c625b23bb4b2a6361f4a4c07` |
+| 036 | Synthesis Assist | `231f7967a44413c73f7418b5482ecff5d821f496a8fb7a680a9d2c21c6512e91` |
 | 008 | Game Pace (prior guide) | `261539532be29eef1ec1216d24febd1cdd89851a60904be72f53e5dc7b614653` |
 
 ## Building a revision

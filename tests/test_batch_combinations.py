@@ -31,12 +31,18 @@ class CombinationPairingTests(unittest.TestCase):
             function inherits(row,tree)
                 for i,id in ipairs(row.skills) do if id==tree then return row.skillPoints[i] end end
             end
-            function search(roster,children,policy,goal,extraSpecies)
+            function search(roster,children,policy,goal,extraSpecies,identified)
                 local idx=assert(require('upgrade_plan').new(db))
                 local raw={monsters=roster,registered={parent=true,rare=true,child=true}}
+                if identified then
+                    raw.pairSession='fixture'
+                    for _,m in ipairs(roster) do m.pairIdentity='member'..m.id end
+                end
                 for _,id in ipairs(extraSpecies or {}) do raw.registered[id]=true end
                 local filtered=assert(Search.prepare(raw,policy))
+                local nativeReads=0
                 local function preview(a,b,species,allocation)
+                    nativeReads=nativeReads+1
                     local points,options={},{[db.species[species].innate]=0}
                     for _,id in ipairs({a,b}) do
                         for i,tree in ipairs(filtered.byId[id].skills) do
@@ -69,6 +75,7 @@ class CombinationPairingTests(unittest.TestCase):
                     return results
                 end
                 local scan=assert(Search.begin(raw,db,idx,query,preview,queryBatch,filtered,goal))
+                scan.nativeReads=function() return nativeReads end
                 scan.filterCounts=require('parent_policy').explain(roster,filtered.policy)
                 local done,rows
                 repeat done,rows=Search.step(scan,2000,1); assert(done~=nil,rows) until done
@@ -89,6 +96,52 @@ class CombinationPairingTests(unittest.TestCase):
             assert(p.checked==15 and p.offers==4 and #rows==1)
             assert(u.total==4 and u.busy==3 and u.none==1)
             assert(u.total+2*p.planned==#scan.eligible)
+        """)
+
+    def test_raw_preview_reuse_preserves_batch_decisions_after_manual_edits_and_reserves(self):
+        self.vm.execute("""
+            local Scope=require('selection_scope')
+            local Batch=require('batch')
+            local function campaign(identified,minimum)
+                local mons={mon('1',100,{{'Left',0},{'F1',0},{'F2',0}}),
+                            mon('2',0,{{'Right',100},{'F3',100}}),
+                            mon('3',0,{{'S',100},{'F4',0},{'F5',0}}),
+                            mon('4',0,{{'Plain',0}})}
+                db.evolutions.U,db.evolutions.V='F4','F5'
+                for _,id in ipairs({'U','V','F4','F5'}) do db.skills[id]={name=id};db.maxPoints[id]=100 end
+                local function choices(a,b)
+                    if a=='1' and b=='2' or a=='3' and b=='4' then return {'child'} end
+                    return {}
+                end
+                local policy=minimum>0 and {thresholds={F3=minimum}} or {}
+                local scan,rows=search(mons,choices,policy,nil,nil,identified)
+                local sel=assert(Scope.new(scan,rows))
+                local facts={}
+                for step=1,3 do
+                    if step>1 then
+                        for i,r in ipairs(sel.base) do if r.a=='3' then sel.cursor=i end end
+                        assert(sel.base[sel.cursor].a=='3' and Scope.change(sel,'toggle'))
+                    end
+                    local job=assert(Batch.prepare(sel.rows,scan.raw,'room',policy))
+                    assert(Batch.confirm(job,scan.raw,'room'))
+                    local entries={}
+                    for _,r in ipairs(sel.rows) do
+                        local allocation=r.allocation and assert(require('roster').allocationWire(r.a,r.b,r.allocation)) or '-'
+                        entries[#entries+1]=table.concat({r.a,r.b,r.species,table.concat(r.skills,','),
+                            table.concat(r.skillPoints,','),r.spend,allocation},' | ')
+                    end
+                    facts[step]=table.concat(entries,' / ')
+                end
+                return facts,scan.nativeReads()
+            end
+            for _,floor in ipairs({0,1}) do
+                local baseline,before=campaign(false,floor)
+                local optimized,after=campaign(true,floor)
+                for i=1,3 do assert(baseline[i]==optimized[i],baseline[i]..' versus '..optimized[i]) end
+                if floor==0 then assert(optimized[1]:find('Z_Duo',1,true)) end
+                assert(optimized[2]:find('F3',1,true) and not optimized[2]:find('Z_Duo',1,true))
+                assert(optimized[1]==optimized[3] and after<before,after..' versus '..before)
+            end
         """)
 
     def test_two_reserved_trees_can_share_a_child_and_batch_rechecks_actual_returns(self):

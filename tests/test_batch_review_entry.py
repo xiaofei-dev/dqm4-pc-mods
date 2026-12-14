@@ -10,7 +10,7 @@ class BatchReviewEntryTests(unittest.TestCase):
         vm.globals().mouse = mouse
         vm.globals().initialAutoBackup = auto_backup
         vm.execute(r"""
-            keys={}; Key={F2=2,F3=3,F5=5,F6=6,F7=7,F8=8,F9=9,F10=10,INS=45,ENTER=13,HOME=36,END=35,PAGE_UP=33,PAGE_DOWN=34}
+            keys={}; Key={F2=2,F3=3,F5=5,F6=6,F7=7,F8=8,F9=9,F10=10,INS=45,ENTER=13,HOME=36,END=35,PAGE_UP=33,PAGE_DOWN=34,TAB=109}
             RegisterKeyBind=function(k,f) keys[k]=f end
             ExecuteInGameThread=function(f) f() end
             RegisterLoadMapPreHook=function(f) unload=f end
@@ -43,6 +43,26 @@ class BatchReviewEntryTests(unittest.TestCase):
             local raw={monsters={mon('a','hp2'),mon('b','hp1'),mon('c','hp3'),mon('d','fire')},
                 registered={p=true,done=true}}
             local live=raw
+            function identifyPreview()
+                raw.nativeRoster,raw.pairSession=true,'session'
+                for _,m in ipairs(raw.monsters) do m.pairIdentity='individual-'..m.id end
+            end
+            function replaceIdentity(change)
+                live={registered=raw.registered,monsters={table.unpack(raw.monsters)},pairSession=raw.pairSession}
+                if change=='save' then
+                    live.pairSession='other active save'
+                elseif change=='points' then
+                    live.monsters[1]=mon('a','hp2')
+                    live.monsters[1].pairIdentity=raw.monsters[1].pairIdentity
+                    live.monsters[1].skills[1].points=1
+                else
+                    local previous=raw.monsters[1]
+                    local copy={}
+                    for k,v in pairs(previous) do copy[k]=v end
+                    copy.pairIdentity='other individual with same stats'
+                    live.monsters[1]=copy
+                end
+            end
             function changeRanch()
                 live={registered=raw.registered,monsters={table.unpack(raw.monsters)}}
                 live.monsters[1]=mon('a','fire')
@@ -61,12 +81,13 @@ class BatchReviewEntryTests(unittest.TestCase):
                 step=function(s) return true,s.restricted and {second} or {first,second} end,
                 subset=function(_,rows) return rows end,
                 firstOnly=function() return first end}
-            started=0; recoveryEnabled=false
+            started=0; discarded=0; recoveryEnabled=false
             local journal={inspect=function() if foreignHistory then
                     return {enabled=true,foreign=true,total=71,text='旧名单有变化',mismatch={missing=1},pairs={}}
                 end
                 return {enabled=recoveryEnabled,text='续做',
                 pairs=recoveryEnabled and {{a='c',b='d'}} or {}} end,
+                discard=function() discarded=discarded+1; recoveryEnabled=false; return true end,
                 begin=function(_,job,_,opts) started=started+1; consumed=job.rows; resumed=opts.resuming; return true end}
             package.loaded.resume_journal={open=function() return journal end}
             local backup=require('batch_backup')
@@ -218,11 +239,79 @@ class BatchReviewEntryTests(unittest.TestCase):
                 error('missing navigation '..id)
             end
             navigate('monsters',ui.model.tabs)
-            assert(ui.model.screen=='wanted' and #(ui.model.subtabs or {})==0)
+            assert(ui.model.screen=='wanted' and #ui.model.subtabs==2)
+            navigate('routeReserves',ui.model.subtabs)
+            assert(ui.model.screen=='routeReserves' and not ui.model.rows)
             keys[8]()
             assert(ui.model.screen=='preview' and started==0)
             local selected=action('all').reviewRows
             assert(#selected==1 and selected[1].a=='c')
+        """)
+
+    def test_route_reserves_reject_changed_individuals_even_with_same_id_and_species(self):
+        self.fixture(mouse=True).execute("""
+            identifyPreview()
+            local raw=require('roster').snapshot()
+            raw.registered.done=nil
+            local db=require('catalog').load()
+            local store=require('synthesis_settings').open()
+            local prefs=assert(store:enableWanted(true,store:read().generation))
+            assert(store:setWanted('done','add',prefs.generation,db,raw.registered))
+            local search=require('pair_search')
+            local step=search.step
+            search.step=function(s)
+                s.wantedRoute={goals={done={held={a='done'},ready=0,remaining=1,missing=1}},rows={},held={a=true}}
+                return step(s)
+            end
+            keys[6](); retrieve()
+            ui.dispatch('routeReserves')
+            assert(#ui.model.rows==1 and ui.model.rows[1].id=='a')
+            ui.dispatch('wanted')
+            replaceIdentity('individual'); ui.dispatch('routeReserves')
+            assert(not ui.model.rows and ui.model.description:find('重新搜索',1,true))
+            assert(started==0 and backupGates==0)
+        """)
+
+    def test_preview_reserve_shortcut_guards_and_selected_rows_on_return(self):
+        self.fixture(mouse=True).execute("""
+            local initial=snapshots
+            keys[Key.TAB]()
+            assert(ui.model.screen=='preview' and snapshots==initial)
+            local raw=require('roster').snapshot()
+            raw.registered.done=nil
+            raw.monsters[5]={id='e',kind='p',nickname='',level=50,plus=0,unspent=0,
+                protected=false,skills={{id='hp1',points=0}}}
+            local db=require('catalog').load()
+            local store=require('synthesis_settings').open()
+            local prefs=assert(store:enableWanted(true,store:read().generation))
+            assert(store:setWanted('done','add',prefs.generation,db,raw.registered))
+            local search=require('pair_search')
+            local step=search.step
+            search.step=function(s)
+                s.wanted={'done'}
+                s.wantedRoute={goals={done={held={e='done'},ready=0,remaining=1,missing=1}},rows={},held={e=true}}
+                return step(s)
+            end
+            keys[6](); retrieve()
+            assert(action('routeReserves').label:find('Tab',1,true))
+            ui.dispatch('toggle','a')
+            assert(#action('all').reviewRows==1 and ui.model.routeReserveCount==1)
+            keys[9](); keys[Key.TAB]()
+            assert(ui.confirm and ui.model.screen=='preview')
+            keys[8]()
+            local v=require('search_view')
+            v.typing=function() return true end
+            keys[Key.TAB]()
+            assert(not ui.confirm and ui.model.screen=='preview')
+            v.typing=nil
+            keys[Key.TAB]()
+            assert(ui.model.screen=='routeReserves' and #ui.model.rows==1 and ui.model.rows[1].id=='e')
+            assert(ui.model.reserveCards and ui.model.rows[1].reserveTarget==ui.model.rows[1].cells[1].text)
+            assert(ui.model.rows[1].level and ui.model.rows[1].plus)
+            keys[8]()
+            assert(ui.model.screen=='preview' and #action('all').reviewRows==1 and action('all').reviewRows[1].a=='c')
+            P.action(ui,action('routeReserves'))
+            assert(ui.model.screen=='routeReserves' and started==0 and backupGates==0)
         """)
 
     def test_mouse_review_cancel_stale_selection_and_accepted_subset(self):
@@ -392,12 +481,11 @@ class BatchReviewEntryTests(unittest.TestCase):
             local prefs=require('synthesis_settings').open()
             assert(prefs:enableWanted(true,prefs:read().generation))
             assert(prefs:setWanted('done','add'))
-            for _,back in ipairs({true,false}) do
-                ui.dispatch('wanted'); ui.dispatch('wantedDone')
-                assert(ui.model.screen=='wantedDone')
-                if back then keys[8]() else P.action(ui,action('continueWanted')) end
-                remaining()
-            end
+            ui.dispatch('wanted')
+            assert(ui.model.screen=='wanted' and ui.model.defaultFacet=='collected')
+            local rows=P.page(ui)
+            assert(#rows==1 and rows[1].id=='done' and #rows[1].actions==0)
+            keys[6](); remaining()
             local reserve=require('goal_reserve').open()
             local locked=true
             reserve.inspect=function() return {targets=locked and {'hp1'} or {},held={}} end
@@ -406,9 +494,17 @@ class BatchReviewEntryTests(unittest.TestCase):
             P.action(ui,ui.model.rows[1].detailActions[1],'hp1')
             assert(ui.confirm and locked)
             P.confirm(ui,true); assert(not locked); remaining()
+            local driver=require('batch_driver')
+            local start=driver.start
+            local running
+            driver.start=function(...)
+                running=start(...)
+                return running
+            end
             P.action(ui,action('all')); assert(ui.confirm and started==0)
             P.confirm(ui,true)
             assert(started==1 and resumed and #consumed==1 and consumed[1].a=='c')
+            assert(running and not running.trackPedigree and next(running.wantedGoals)==nil)
         """)
 
     def test_direct_history_keeps_scope_until_explicit_new_goal_or_close(self):
@@ -449,6 +545,61 @@ class BatchReviewEntryTests(unittest.TestCase):
             foreignHistory=false; recoveryEnabled=true; keys[5]()
             ui.dispatch('freshPreview')
             assert(ui.model.screen=='recovery' and started==0)
+        """)
+
+    def test_history_discard_requires_a_visible_review_and_f8_returns_to_history(self):
+        for outcome in ("cancel", "failed", "declined", "detached", "confirm"):
+            with self.subTest(outcome=outcome):
+                vm = self.fixture()
+                vm.globals().outcome = outcome
+                vm.execute("""
+                    recoveryEnabled=true
+                    keys[8](); keys[5]()
+                    local history=text
+                    local view=require('search_view')
+                    local show=view.show
+                    view.show=function(owner,lines,page,passThrough)
+                        if outcome=='failed' then error('widget unavailable') end
+                        if outcome=='declined' then return false end
+                        if lines[1]:find('再次按 End',1,true) then
+                            blocking=not passThrough
+                        end
+                        return show(owner,lines,page,passThrough)
+                    end
+                    keys[35]()
+                    assert(discarded==0 and started==0 and #backupCalls==0)
+                    if outcome=='failed' or outcome=='declined' then
+                        keys[35]()
+                        assert(discarded==0)
+                    else
+                        assert(blocking,'discard prompt must own input')
+                        keys[6](); keys[9](); keys[13]()
+                        assert(text:find('再次按 End',1,true) and started==0)
+                        if outcome=='cancel' then
+                            keys[8]()
+                            assert(text==history and discarded==0)
+                            keys[35]()
+                            assert(text:find('再次按 End',1,true) and discarded==0)
+                        elseif outcome=='detached' then
+                            view.canConfirm=function() return false end
+                            keys[35]()
+                            assert(discarded==0)
+                        else
+                            keys[35]()
+                            assert(discarded==1 and started==0 and #backupCalls==0)
+                        end
+                    end
+                """)
+
+    def test_history_keyboard_discard_returns_to_the_mouse_history_page(self):
+        self.fixture(mouse=True).execute("""
+            recoveryEnabled=true
+            ui.dispatch('close'); keys[5]()
+            assert(ui.model.screen=='recovery')
+            keys[35](); keys[8]()
+            assert(ui and ui.model.screen=='recovery' and discarded==0 and started==0)
+            keys[35](); keys[35]()
+            assert(discarded==1 and started==0 and #backupCalls==0)
         """)
 
     def test_backup_gate_blocks_batch_before_parent_use_and_allows_retry(self):
@@ -530,6 +681,41 @@ class BatchReviewEntryTests(unittest.TestCase):
                         keys[8]()
                         assert(#backupCalls==4 and backupCalls[4]=='finish\nhistory-id\nend\tcancelled\t')
                     """)
+
+    def test_manual_save_or_parent_replacement_expires_confirmation(self):
+        for change in ("save", "individual"):
+            with self.subTest(change=change):
+                vm=self.fixture(mouse=True)
+                vm.globals().change=change
+                vm.execute("""
+                    keys[9]()
+                    replaceIdentity(change)
+                    P.confirm(ui,true)
+                    assert(started==0 and #backupCalls==0 and text:find('重新搜索',1,true),text)
+                """)
+
+    def test_editing_selected_pairs_rechecks_the_live_preview_inputs(self):
+        for change in ("points", "save", "individual", "settings", "screen", "unchanged"):
+            with self.subTest(change=change):
+                vm=self.fixture(mouse=True)
+                vm.globals().change=change
+                vm.execute("""
+                    identifyPreview()
+                    if change=='settings' then
+                        assert(require('synthesis_settings').open():quota('hp2',2))
+                    elseif change=='screen' then
+                        require('room_view').observe=function() return {stage='outside'} end
+                    elseif change~='unchanged' then replaceIdentity(change) end
+                    local before=snapshots
+                    ui.dispatch('toggle','a')
+                    local needsSnapshot=change~='settings' and change~='screen'
+                    assert(snapshots==before+(needsSnapshot and 1 or 0) and started==0)
+                    if change=='unchanged' then
+                        assert(#action('all').reviewRows==1)
+                    else
+                        assert(not ui and text:find('重新搜索',1,true),text)
+                    end
+                """)
 
     def test_backup_off_still_rechecks_parent_settings_roster_and_recovery_write(self):
         self.fixture(mouse=True, auto_backup=False).execute(r"""

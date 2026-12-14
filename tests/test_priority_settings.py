@@ -17,9 +17,12 @@ class PrioritySettingsTests(unittest.TestCase):
             for _,code in ipairs(locale.option('').values) do
                 locale.set(code)
                 local fields={}
-                for _,field in ipairs(workshop.settings(rules).fields) do fields[field.id]=field.value end
+                for _,field in ipairs(workshop.settings(rules).fields) do
+                    fields[field.id]=field.value
+                    if field.checkboxAtMax then fields[field.checkboxAtMax.id]=field.checkboxAtMax.value end
+                end
                 assert(fields.minLevel==30 and fields.maxPlus==50 and fields.maxPointGap==100,code)
-                assert(fields.onlyTwoSkills==false and fields.protectFavorite and fields.protectTeam and fields.protectMaxPlus,code)
+                assert(fields.onlyTwoSkills==false and fields.protectFavorite and fields.protectTeam and fields.allowMaxPlus==false,code)
             end
             local function mon(id,level,plus,points,unspent)
                 return {id=id,kind='s',level=level,plus=plus,skills={{id='x',points=points}},
@@ -79,7 +82,7 @@ class PrioritySettingsTests(unittest.TestCase):
             local function check()
                 local s=assert(store:read())
                 assert(s.minLevel==10 and s.maxPlus==0 and s.maxPointGap==nil)
-                assert(s.onlyTwoSkills and not s.protectTeam and not s.protectFavorite and not s.protectMaxPlus)
+                assert(s.onlyTwoSkills and not s.protectTeam and not s.protectFavorite and s.protectMaxPlus)
                 assert(s.overrides.mine==3)
                 local p=prefs.policy(s,{skills={},species={}},{})
                 assert(p.minLevel==10 and p.maxPlus==0 and p.maxPointGap==nil)
@@ -226,7 +229,7 @@ class PrioritySettingsTests(unittest.TestCase):
             draft.maxPlus=100
             assert(store:filters(draft))
             local settings=assert(store:read())
-            assert(settings.maxPlus==100)
+            assert(settings.maxPlus==99)
             local panel=require('workshop_ui')
             local locale=require('synth_locale')
             local view=require('priority_view')
@@ -234,18 +237,18 @@ class PrioritySettingsTests(unittest.TestCase):
                 locale.set(code)
                 local fields=panel.settings(settings).fields
                 local field=fields[2]
-                assert(field.id=='maxPlus' and field.value==100 and field.max==100 and field.min==0,code)
-                assert(field.caption==locale.t('范围 +0 至 +100','+0 to +100') and field.help==view.plusHelp(),code)
+                assert(field.id=='maxPlus' and field.value==99 and field.max==99 and field.min==0,code)
+                assert(field.caption==locale.t('范围 +0 至 +99','+0 to +99') and field.help==view.plusHelp(),code)
                 assert(fields[5].id=='protectFavorite' and fields[6].id=='protectTeam',code)
-                local toggle=fields[7]
-                assert(toggle.id=='protectMaxPlus' and toggle.value and toggle.type=='toggle',code)
-                assert(toggle.section==fields[6].section and toggle.sectionRole=='green',code)
-                assert(toggle.help==view.plusProtectionHelp() and toggle.label:find('+100',1,true),code)
-                assert(require('workshop_guide').model('settings').rows[2].sections[2].text:find(toggle.help,1,true),code)
+                local toggle=field.checkboxAtMax
+                assert(#fields==6 and toggle.id=='allowMaxPlus' and toggle.value==false,code)
+                assert(toggle.help==view.plusCheckboxHelp() and toggle.label:find('+100',1,true),code)
+                assert(require('workshop_guide').model('settings').rows[2].sections[1].text:find(toggle.help,1,true),code)
                 local pages=require('preview_pages').make({raw={registered={}},eligible={},policy=settings},{})
                 assert(pages[1]:find('99',1,true) and not pages[1]:find('100',1,true),code)
                 local unlocked={maxPlus=100,protectMaxPlus=false}
-                assert(panel.settings(unlocked).fields[7].value==false,code)
+                local allowed=panel.settings(unlocked).fields[2]
+                assert(allowed.value==99 and allowed.checkboxAtMax.value,code)
                 local pagesOff=require('preview_pages').make({raw={registered={}},eligible={},policy=unlocked},{})
                 assert(pagesOff[1]:find('100',1,true),code)
             end
@@ -256,13 +259,13 @@ class PrioritySettingsTests(unittest.TestCase):
         vm.execute("""
             local panel,locale=require('workshop_ui'),require('synth_locale')
             local tips=require('hover_actions')
-            local names={'protectFavorite','protectTeam','protectMaxPlus'}
-            local chinese={'保护喜欢的怪物','保护出战和替补','保护强化 +100'}
+            local names={'protectFavorite','protectTeam'}
+            local chinese={'保护喜欢的怪物','保护出战和替补'}
             local english={}
             for _,code in ipairs(locale.option('').values) do
                 locale.set(code)
                 local fields=panel.settings({maxPlus=100,protectX=true}).fields
-                assert(#fields==7,code)
+                assert(#fields==6,code)
                 local seen={}
                 for i,id in ipairs(names) do
                     local f=fields[i+4]
@@ -274,7 +277,6 @@ class PrioritySettingsTests(unittest.TestCase):
                     if code=='en' then english[i]=f.label else assert(english[i]~=f.label,code) end
                 end
                 local guide=require('workshop_guide').model('settings').rows[2].sections[2].text
-                assert(guide:find(fields[7].help,1,true),code)
                 assert(not guide:find('Protect rank X monsters',1,true) and not guide:find('保护 X 级怪物',1,true),code)
             end
         """)

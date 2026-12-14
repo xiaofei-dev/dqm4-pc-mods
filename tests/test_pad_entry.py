@@ -296,6 +296,39 @@ class PadEntryTests(unittest.TestCase):
             assert(ui.confirm and #events==1 and events[1]=='review' and backupGates==0)
         """)
 
+    def test_held_direction_survives_its_own_list_redraw_only(self):
+        self.vm.execute("""
+            openPreview()
+            local screenState,widget={},{}
+            local function rendered(screen,index,state)
+                return {state=state or screenState,widget=widget,padActive=true,
+                    nav={screen=screen,focus={listItem=true,padCol=1,padRow={key='row:'..index}}}}
+            end
+            replacement=rendered('preview',1)
+            local moves,accepts=0,0
+            require('search_view').handlePad=function(event)
+                if event=='down' then
+                    moves=moves+1
+                    local dest=rendered('preview',moves+1)
+                    replacement.nav.focus=dest.nav.focus
+                    replacement=dest
+                elseif event=='accept' then accepts=accepts+1 end
+                return true
+            end
+            frame(0,8); frame(2,35)
+            assert(moves>=3,'held D-pad stopped after selecting and redrawing the first row')
+            local before=moves
+            replacement=rendered('review',1,{})
+            frame(2,35); frame(0,8)
+            assert(moves==before and accepts==0 and started==0,'hold crossed into review')
+            frame(A,4); replacement=rendered('review',1,replacement.state)
+            frame(0,8); assert(accepts==0,'A release crossed a redraw')
+            gesture(A); assert(accepts==1 and started==0)
+            frame(2,1); before=moves
+            slot=2; frame(2,35); frame(0,8); assert(moves==before,'hold crossed a slot change')
+            frame(2,1); assert(moves==before+1)
+        """)
+
     def test_pad_handler_failure_does_not_close_keyboard_or_start_a_batch(self):
         self.vm.execute("""
             openPreview()

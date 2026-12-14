@@ -2,6 +2,10 @@ local tr = require("synth_locale").t
 -- Count original living carriers once per individual. A child born in this batch
 -- never creates extra permission to consume another original carrier.
 local M={}
+-- The executable cap is 100 only for the explicitly enabled top setting.
+function M.effectiveMax(p)
+    return math.min(p.maxPlus or 0,p.protectMaxPlus==false and 100 or 99)
+end
 function M.copy(p)
     if p==nil then p={} end
     if type(p)~="table" then return nil,tr("亲本保护设置无效", "Invalid parent protection settings.") end
@@ -14,13 +18,16 @@ function M.copy(p)
     if math.type(max)~="integer" or max<0 or max>100 or
         (gap~=nil and (math.type(gap)~="integer" or gap<0 or gap>9999)) or
         (p.onlyTwoSkills~=nil and type(p.onlyTwoSkills)~="boolean") or
+        (p.wantedIgnoreLimits~=nil and type(p.wantedIgnoreLimits)~="boolean") or
         (p.protectTeam~=nil and type(p.protectTeam)~="boolean") or
         (p.protectMaxPlus~=nil and type(p.protectMaxPlus)~="boolean") or
         (p.protectFavorite~=nil and type(p.protectFavorite)~="boolean") or
         (p.thresholds~=nil and type(p.thresholds)~="table") then return nil,tr("亲本保护设置无效", "Invalid parent protection settings.") end
+    max=M.effectiveMax(p)
     local result={minLevel=minLevel,maxPlus=max,maxPointGap=gap,onlyTwoSkills=p.onlyTwoSkills==true,protectTeam=p.protectTeam~=false,
-        protectFavorite=p.protectFavorite~=false,protectMaxPlus=p.protectMaxPlus~=false,
-        thresholds={},wantedSpecies=p.wantedSpecies or {}}
+        protectFavorite=p.protectFavorite~=false,protectMaxPlus=max<100,
+        thresholds={},wantedSpecies=not p.onlyTwoSkills and p.wantedSpecies or {},
+        wantedIgnoreLimits=p.wantedIgnoreLimits==true and not p.onlyTwoSkills}
     for id,n in pairs(p.thresholds or {}) do
         if type(id)~="string" or id=="" or math.type(n)~="integer" or n<0 then return nil,tr("技能预留设置无效", "Invalid talent reserve settings.") end
         if n>0 then result.thresholds[id]=n end
@@ -70,9 +77,21 @@ function M.flags(m,p)
     if m.protected~=false and not (m.protected==true and (m.party or m.reserve or m.favorite)) then return false end
     return not (p.protectTeam and (m.party or m.reserve)) and not (p.protectFavorite and m.favorite)
 end
--- Only an explicit opt-out can admit +100. Keep the user's own cap intact.
-function M.effectiveMax(p)
-    return math.min(p.maxPlus or 0,p.protectMaxPlus==false and 100 or 99)
+-- Use this wider policy for finding and explaining rare recipes. Only forRow
+-- can authorize executing one, and only for a currently selected target.
+function M.routePolicy(p)
+    local route={}
+    for k,v in pairs(p) do route[k]=v end
+    route.maxPlus,route.protectMaxPlus,route.maxPointGap=100,false,nil
+    return route
+end
+function M.forRow(p,row)
+    if row and row.wantedTarget and p.wantedIgnoreLimits and not p.onlyTwoSkills then
+        for _,id in ipairs(p.wantedSpecies or {}) do
+            if row.wantedTarget==id then return M.routePolicy(p) end
+        end
+    end
+    return p
 end
 function M.structural(m,p)
     return m and math.type(m.level)=="integer" and m.level>=(p.minLevel or 10) and math.type(m.plus)=="integer"
@@ -106,13 +125,38 @@ function M.explain(monsters,p,blocked)
     return c
 end
 local function points(m)
-    if math.type(m.unspent)~="integer" or m.unspent<0 then return end
+    if math.type(m.unspent)~="integer" or m.unspent<0 or type(m.skills)~="table" then return end
     local sum=m.unspent
     for _,s in ipairs(m.skills) do
         if type(s)~="table" or math.type(s.points)~="integer" or s.points<0 then return end
         sum=sum+s.points
     end
     return sum
+end
+
+-- Two distinct parents in the same band always pass the ordinary pair
+-- filter, even if both carry the same talent. All other pairs use M.pair.
+function M.replayBand(m,p,quota)
+    if not M.eligible(m,p,quota) then return end
+    for _,skill in ipairs(m.skills) do
+        local available=quota[tree(skill)]
+        if available and available<2 then return end
+    end
+    if not p.maxPointGap then return 0 end
+    local sp=points(m)
+    if sp then return sp//(p.maxPointGap+1) end
+end
+function M.numericLimits(a,b,p)
+    if not a or not b then return end
+    local cap=M.effectiveMax(p)
+    local plus
+    if p.protectMaxPlus~=false and (a.plus==100 or b.plus==100) then plus="maxed"
+    elseif (a.plus and a.plus>cap) or (b.plus and b.plus>cap) then plus="maxPlus" end
+    if p.maxPointGap then
+        local x,y=points(a),points(b)
+        return plus,x and y and math.abs(x-y)>p.maxPointGap
+    end
+    return plus,false
 end
 function M.pair(a,b,p,quota,debit,selected)
     if not M.eligible(a,p,quota) or not M.eligible(b,p,quota) or a.id==b.id then return false end
@@ -157,7 +201,7 @@ function M.limit(rows,context,provisional)
         local a,b=context.originalById[row.a],context.originalById[row.b]
         local selected
         if not provisional then selected=row.skills or {} end
-        if a and b and M.pair(a,b,context.policy,quota,true,selected) then
+        if a and b and M.pair(a,b,M.forRow(context.policy,row),quota,true,selected) then
             allowed[#allowed+1]=row
         end
     end

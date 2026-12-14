@@ -1,6 +1,6 @@
 # Minimap Explorer
 
-**Beta · 1.0.0 · Build 013.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
+**Beta · 1.0.3 · Build 016.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
 
 Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
 
@@ -14,7 +14,9 @@ Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **Gene
 | Gathering spots | Plants, ore and other available resources. |
 | Searchable objects | Bags, pots, barrels, bottles, dressers and bookshelves. |
 
-A gold star marks a confirmed medal, even inside a wooden chest. Red and brown lids distinguish regular treasure from wooden chests. The Mod Hub status shows how many markers are visible and how many of those are medals. Each medal counts once in the total. Check the floor shown on the area map when comparing the two views. The mod waits for the new floor's coordinates when the map reuses a previous floor's image.
+If the same chest is loaded on two floors during a transition, each map checks its own floor before merging duplicate markers. When the game reports an opened chest while an older copy still appears on the field, both maps hide its marker for that scan. The next scan checks again so a refilled wooden chest or an unopened chest in another save can appear.
+
+A gold star marks a confirmed medal, even inside a wooden chest. Regular treasure chests have a red arched lid and a gold lock. Refillable wooden chests use a square crate with crossed planks. The Mod Hub status shows how many markers are visible and how many of those are medals. Each medal counts once in the total. Check the floor shown on the area map when comparing the two views. The mod waits for the new floor's coordinates when the map reuses a previous floor's image.
 
 **Minimap · Range** defaults to 2× and adjusts from 1× to 2× in 0.1× steps. At 2× you can see twice as far in each direction. The mod uses the same scale for the scrolling map image and its markers. The ring and player arrow keep their original size. If the image cannot fill the circle, the mod restores the native range.
 
@@ -39,7 +41,7 @@ Use the game's normal controls to pan, zoom and switch floors. The temporary F7 
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.0.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.3.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
 3. Start the game and open **Minimap Explorer** in Mod Hub. Check the **Minimap** and **Area map** controls on the same page.
 
 The menu starts in English. Open **General → Language** and use the arrows to switch the menu and its status messages. Mod Hub remembers your choice for Minimap Explorer. Available languages are English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Each appears under its own name.

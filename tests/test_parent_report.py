@@ -38,6 +38,105 @@ class ParentReportTests(unittest.TestCase):
             end
         """)
 
+    def test_full_height_empty_report_tracks_the_same_scan_and_actions(self):
+        self.vm.execute("""
+            local api=require("rare_route_status")
+            local goal={manual=true,minLevel=40,blockers={training=true,missing=true,limited=true},limitScope="branch"}
+            local eligible={{id="one"},{id="two"},{id="three"}}
+            c.eligible=3
+            c.pairStats={unmatched={total=3,route=1,gap=0,loss=2,none=0,busy=0,batch=0},
+                checked=3,gap=0,reserve=1,offers=2,planned=0,withheld=1}
+            local scan={db={species={a={name="Alpha"}}},wantedRoute={goals={a=goal},rows={}},
+                wanted={"a"},filterCounts=c,eligible=eligible}
+            local state={search=scan,scope={base={},mode="all"},rows={}}
+            for _,code in ipairs(locale.option().values) do
+                locale.set(code)
+                local m=ui.preview(state)
+                local r=m.emptyReport
+                assert(#r==4 and r[1].role=="gold" and r[2].kind=="unmatched" and r[3].kind=="checks",code)
+                assert(r[2].text:find("1   ",1,true) and r[2].text:find("2   ",1,true))
+                assert(r[4].label=="Alpha" and r[4].text:find("40",1,true) and r[4].portraitKind=="a")
+                assert(m.actions[#m.actions].id=="search" and not m.actions[#m.actions].destructive)
+                assert(api.brief(goal):find("40",1,true))
+                state.scope.excluded={x=true}
+                assert(not ui.preview(state).emptyReport)
+                state.scope.excluded=nil
+                scan.eligible={}
+                assert(ui.preview(state).emptyReport[2].kind=="exclusions")
+                scan.eligible=eligible
+            end
+        """)
+
+    def test_reserve_count_matches_the_list_and_explains_filter_overlap(self):
+        self.vm.execute("""
+            local db={species={alpha={rank='X',name='Alpha',catalogId='ケイローン'},
+                beta={rank='S',name='Beta',catalogId='竜王'},adult={name='Adult',rank='F'}}}
+            local raw={registered={},monsters={}}
+            for i=1,4 do
+                raw.monsters[i]={id='u'..i,kind='adult',skills={},level=30,plus=1}
+            end
+            local opts={wantedEnabled=true,wantedSpecies={'alpha','beta'}}
+            local route={rows={},held={u1=true,u2=true,u3=true,gone=true},
+                goals={alpha={held={u1='adult',u2='adult',u4='adult',gone='adult'}},
+                       beta={held={u1='adult',u3='adult'}}}}
+            local data={db=db,raw=raw,policy=opts,wanted={'alpha','beta'},wantedRoute=route,
+                filterCounts=c,eligible={raw.monsters[1],raw.monsters[3],raw.monsters[4]}}
+            local function preview()
+                return ui.preview({search=data,scope={mode='all',base={},excluded={u4=true}},rows={}},'Tab')
+            end
+            local function check(n)
+                local m=preview()
+                local rows=require('wanted_view').reserves(raw,db,opts,route).rows
+                assert(m.routeReserveCount==n and #rows==n)
+                local first=m.actions[1]
+                if n>0 then
+                    assert(first.id=='routeReserves' and not first.destructive and first.label:find('Tab',1,true))
+                    assert(m.actions[2].id=='goals' and not m.actions[3])
+                else
+                    assert(first.id=='goals' and not m.actions[2] and m.description:find('0',1,true))
+                end
+                return m.metrics[1].report.sections[2]
+            end
+            local seen={}
+            for _,code in ipairs(locale.option().values) do
+                locale.set(code)
+                local s=check(3)
+                assert(s.label:find('3',1,true) and s.text:find('Alpha × 2',1,true) and s.text:find('Beta × 1',1,true))
+                local note=s.text:match('([^\\n]+)$')
+                assert(note:find('2',1,true) and not seen[note],code)
+                seen[note]=true
+            end
+            raw.registered.alpha=true
+            local beta=check(2)
+            assert(not beta.text:find('Alpha',1,true) and beta.text:find('Beta × 2',1,true))
+            raw.registered.alpha=nil
+            opts.wantedSpecies={'alpha'}
+            route.goals.beta.manual=true
+            assert(not check(2).text:find('Beta',1,true) and not preview().description:find('Beta',1,true))
+            route.held={}
+            assert(check(0).text=='Alpha × 0')
+            route.held={u1=true,u3=true}
+            local function hidden()
+                local model=preview()
+                assert(model.routeReserveCount==nil and model.actions[1].id=='goals')
+                assert(not model.description:find('Alpha',1,true) and not model.description:find('Beta',1,true))
+                for _,s in ipairs(model.metrics[1].report.sections) do
+                    assert(not s.text:find('Alpha',1,true) and not s.text:find('Beta',1,true))
+                end
+            end
+            raw.registered.alpha=true
+            hidden()
+            raw.registered.alpha=nil
+            opts.wantedSpecies={'alpha','beta'}
+            opts.wantedEnabled=false
+            hidden()
+            opts.wantedEnabled,opts.onlyTwoSkills=true,true
+            hidden()
+            opts.onlyTwoSkills=false
+            opts.wantedSpecies={}
+            hidden()
+        """)
+
     def test_pair_stats_separate_from_individual_exclusions_in_all_languages(self):
         self.vm.execute("""
             c.eligible=48

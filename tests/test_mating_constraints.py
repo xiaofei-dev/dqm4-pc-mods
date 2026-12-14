@@ -27,7 +27,7 @@ class MatingConstraintTests(unittest.TestCase):
                 return {id=uid,kind=name(i),nickname='',level=level or 10,plus=plus or 0,
                     protected=false,unspent=0,skills={{id='t',points=0},{id='u',points=0}}}
             end
-            function search(db,target,stock,offers,settings,ancestry,registered)
+            function search(db,target,stock,offers,settings,ancestry,registered,recovery)
                 local raw={monsters=stock,registered=registered or {},pedigree=ancestry or {},saveKey='same-slot'}
                 for _,m in ipairs(stock) do raw.registered[m.kind]=true end
                 settings=settings or {}
@@ -38,15 +38,21 @@ class MatingConstraintTests(unittest.TestCase):
                 local policy=assert(require('synthesis_settings').policy(settings,db,{}))
                 local context=assert(P.prepare(raw,policy))
                 local function choices(a,b)
+                    if recovery then
+                        assert((a==recovery.a and b==recovery.b) or (a==recovery.b and b==recovery.a))
+                    end
                     for _,id in ipairs({a,b}) do
                         local m=context.byId[id]
-                        assert(settings.protectMaxPlus==false or m.plus<100,'queried protected +100 '..id)
                         assert(settings.protectFavorite==false or not m.favorite,'queried favourite '..id)
                     end
                     return offers[a..b] or offers[b..a] or {}
                 end
                 local function skills() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end
                 local s=assert(P.begin(raw,db,nil,choices,skills,nil,context))
+                if recovery then
+                    assert(P.restrict(s,{recovery}))
+                    s.resume=true
+                end
                 for _=1,100 do
                     local done,rows=P.step(s,100,0.10)
                     assert(done~=nil,tostring(rows))
@@ -92,6 +98,54 @@ class MatingConstraintTests(unittest.TestCase):
             assert(G.permits(g,name(317),name(316),name(29),1))
         """)
 
+    def test_train_a_future_killing_machine_then_require_the_live_offer(self):
+        self.vm.execute("""
+            local db=catalogue({29,132,208,307,317,120})
+            local settings={minLevel=30,protectMaxPlus=true}
+            local original=parent('a',29,0,50)
+            local rex=parent('r',307,0,50)
+            local x,y=parent('x',132,0,50),parent('y',208,0,50)
+            local goal,plan,rows=search(db,120,{original,rex,x,y},{xy={name(29)}},settings)
+            assert(not goal.manual and goal.missing==0 and goal.gateTraining[name(29)]==50)
+            assert(#rows==1 and rows[1].species==name(29) and plan.held.a and plan.held.r)
+            local step
+            for _,r in ipairs(goal.branches) do if r.out==name(317) then step=r end end
+            assert(step.gateKind==name(29) and step.gateLevel==50 and not goal.gateTrainingById)
+            local newborn=parent('n',29,10,40)
+            goal,plan,rows=search(db,120,{original,rex,newborn},{},settings)
+            assert(goal.manual and goal.blockers.training and #rows==0)
+            assert(goal.gateTrainingById.n==50 and not goal.gateTrainingById.a)
+            assert(plan.held.a and plan.held.n and plan.held.r and goal.minLevel==30)
+            newborn.level=50
+            goal,plan,rows=search(db,120,{original,rex,newborn},{},settings)
+            assert(#rows==0 and not goal.gateTrainingById)
+            goal,plan,rows=search(db,120,{original,rex,newborn},{an={name(317)}},settings)
+            assert(#rows==1 and rows[1].species==name(317) and not goal.gateTraining)
+            goal,plan,rows=search(db,120,{rex,parent('b',317,20,50)},{rb={name(120)}},settings)
+            assert(#rows==1 and rows[1].wantedFinal)
+        """)
+
+    def test_recover_a_gated_route_only_with_the_confirmed_pair_and_child(self):
+        self.vm.execute("""
+            local db=catalogue({29,132,208,307,317,120})
+            local pair={a='x',b='y',species=name(29),wantedTarget=name(120)}
+            local stock={parent('a',29,0,50),parent('r',307,0,50),parent('x',132,0,50),
+                parent('y',208,0,50),parent('z',208,0,50)}
+            local function recover(offers)
+                local goal,_,rows=search(db,120,stock,offers,{minLevel=30},nil,nil,pair)
+                return rows,goal
+            end
+            local rows,goal=recover({xy={name(208),name(29)},xz={name(29)}})
+            assert(#rows==1 and rows[1].a=='x' and rows[1].b=='y')
+            assert(rows[1].species==name(29) and rows[1].wantedTarget==name(120))
+            assert(goal.gateTraining[name(29)]==50)
+            rows=recover({xy={name(208)},xz={name(29)}})
+            assert(#rows==0)
+            table.remove(stock,4)
+            rows=recover({xz={name(29)}})
+            assert(#rows==0)
+        """)
+
     def test_a_s_x_fill_b_family_slots_in_both_orders_without_promotion(self):
         self.vm.execute("""
             local g=G.build(catalogue({10,11,307,317,120,576}))
@@ -129,20 +183,18 @@ class MatingConstraintTests(unittest.TestCase):
                 local db=catalogue({271,29,316,317,307,120})
                 local stock={parent('a',271),parent('b',271),parent('p',partner,plus),parent('r',307)}
                 local goal,route,rows=search(db,120,stock,{ab={name(29)}})
-                if complete then
-                    assert(goal.missing==0 and goal.remaining==3 and goal.ready==1)
-                    assert(#rows==1 and rows[1].wantedTarget==name(120) and rows[1].species==name(29))
-                    assert(route.held.p and route.held.r)
-                else
-                    assert(goal.missing>0,'+19 cannot unlock Killing Machine 2 from two identical parents')
-                end
+                assert(goal.missing==0 and goal.remaining==3 and goal.ready==1)
+                assert(#rows==1 and rows[1].wantedTarget==name(120) and rows[1].species==name(29))
+                assert(route.held.p and route.held.r)
+                if complete then assert(not goal.gateTraining)
+                else assert(goal.gateTraining[name(29)]==20,'+19 at level 10 needs additional training') end
             end
             trial(29,18,false)
             trial(29,19,true)
             trial(316,0,true)
         """)
 
-    def test_four_grandparents_allow_preferred_plus_100_x_even_with_plus_85_s_available(self):
+    def test_four_grandparents_choose_usable_plus_85_carriers_unless_rare_limits_are_waived(self):
         self.vm.execute("""
             local db,stock=quad(85)
             local options={name(576),name(120)}
@@ -151,6 +203,13 @@ class MatingConstraintTests(unittest.TestCase):
             assert(G.birth(g,name(576),plus)==100 and G.birth(g,name(120),plus)==85)
             local goal,plan,rows=search(db,432,stock,{ab=options,cd=options},{protectMaxPlus=true})
             assert(goal.missing==0 and goal.remaining==3 and goal.ready==2 and #rows==2)
+            for _,row in ipairs(rows) do
+                assert(row.species==name(120) and row.wantedTarget==name(432))
+                assert(plan.pedigreePins[row.a] and plan.pedigreePins[row.b])
+            end
+            require('species_routes').forgetRoutes(db)
+            goal,plan,rows=search(db,432,stock,{ab=options,cd=options},{protectMaxPlus=true,wantedIgnoreLimits=true})
+            assert(goal.ready==2 and #rows==2)
             for _,row in ipairs(rows) do
                 assert(row.species==name(576) and row.wantedTarget==name(432))
                 assert(plan.pedigreePins[row.a] and plan.pedigreePins[row.b])
@@ -176,9 +235,10 @@ class MatingConstraintTests(unittest.TestCase):
         self.vm.execute("""
             local db,stock=quad(85)
             local goal,plan,rows=search(db,432,stock,{ab={name(576)},cd={name(120)}},{protectMaxPlus=true})
-            assert(goal.missing==0 and goal.ready==2 and #rows==2)
-            -- The first bridge has now actually reached +100. Its cached
-            -- route has to be rebound to another pair with the same ancestry.
+            assert(goal.manual and goal.blockers.maxed and goal.ready==0 and #rows==0)
+            for _,m in ipairs(stock) do assert(plan.held[m.id]) end
+            -- A manually bred +100 carrier can be replaced by another
+            -- eligible carrier with the same pedigree on the next scan.
             local x,y=parent('x',576,100,50),parent('y',120,85,50)
             local ancestry={x={name(494),name(515)},y={name(509),name(314)}}
             local offers={xy={name(432)},lr={name(120)}}
@@ -188,7 +248,8 @@ class MatingConstraintTests(unittest.TestCase):
             assert(#rows==1 and rows[1].species==name(120) and rows[1].wantedTarget==name(432))
             assert(plan.pedigreePins.l and plan.pedigreePins.r and not plan.held.x)
             goal,plan,rows=search(db,432,{x,y},offers,{protectMaxPlus=true},ancestry)
-            assert(goal.missing>0 and goal.ready==0 and #rows==0)
+            assert(goal.manual and goal.blockers.maxed and goal.ready==0 and #rows==0)
+            assert(plan.held.x and plan.held.y)
             goal,plan,rows=search(db,432,{x,y},offers,{protectMaxPlus=false},ancestry)
             assert(#rows==1 and rows[1].wantedFinal and rows[1].species==name(432))
         """)

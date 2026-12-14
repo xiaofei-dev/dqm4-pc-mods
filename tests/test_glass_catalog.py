@@ -33,7 +33,7 @@ class WorkshopRegression(unittest.TestCase):
                 end
                 local s=open()
                 assert(s.draft.minLevel==30 and s.draft.maxPlus==50 and s.draft.maxPointGap==100)
-                assert(not s.draft.onlyTwoSkills and s.draft.protectFavorite and s.draft.protectTeam and s.draft.protectMaxPlus)
+                assert(not s.draft.onlyTwoSkills and s.draft.protectFavorite and s.draft.protectTeam and s.draft.allowMaxPlus==false)
                 assert(P.saveRules(s,0,true))
                 assert(s.model.generation==0)
                 s.draft.maxPointGap=-1
@@ -114,19 +114,20 @@ class WorkshopRegression(unittest.TestCase):
                     return {name=path,IsValid=function() return true end}
                 end}
             end
-            local button={WidgetStyle={Normal={},Pressed={},Hovered={},Disabled={}},
+            local function brush() return {OutlineSettings={}} end
+            local button={WidgetStyle={Normal=brush(),Pressed=brush(),Hovered=brush(),Disabled=brush()},
                 SetStyle=function() end,SetBackgroundColor=function() end}
-            local frame={Background={},SetBrush=function() end,SetBrushColor=function() end}
-            assert(skin.frame({},frame) and frame.Background.Margin.Left<.1)
+            local frame={Background=brush(),SetBrush=function() end,SetBrushColor=function() end}
+            assert(skin.frame({},frame) and frame.Background.OutlineSettings.CornerRadii.X==19)
             for _,role in ipairs({'primary','selected','button','quiet','rowSelected','even','odd','tab','step'}) do
                 assert(skin.button({},button,role))
                 local b=button.WidgetStyle.Normal
                 local old=b.TintColor.SpecifiedColor.R
-                assert(b.ResourceObject and b.DrawAs==1 and b.Margin.Top<.5)
+                assert(b.ResourceObject and b.DrawAs==4 and b.Margin.Top==0)
                 assert(skin.button({},button,role,'hovered') and b.TintColor.SpecifiedColor.R>old)
                 assert(skin.button({},button,role,'pressed') and b.TintColor.SpecifiedColor.R<old)
             end
-            assert(imported==5)
+            assert(imported==6) -- frame, gold CTA, mint active, idle, selected row and plain row
             skin.reset()
             StaticFindObject=nil
             assert(not skin.frame({},frame) and not skin.button({},button,'tab'))

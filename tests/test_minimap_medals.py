@@ -19,7 +19,8 @@ class MinimapMedals(unittest.TestCase):
             package.loaded.minimap_view={refresh=function() return {world=world,sheetKey='wm001_field_00'} end}
             package.loaded.fullmap_view={}
             package.loaded.mimic_visibility={pollScout=noop,resetScout=noop}
-            package.loaded.map_pins={new=function() return {} end,reset=noop,
+            areaPins={reset=noop,draw=function(_,rows) areaResult=rows;return 0,0,0 end}
+            package.loaded.map_pins={new=function() return areaPins end,reset=noop,
                 draw=function(_,rows) result=rows; return 0,0,0 end}
             package.loaded.mapitems={reset=noop,snapshot=function(_,chests,gather)
                 local rows={}
@@ -84,4 +85,56 @@ class MinimapMedals(unittest.TestCase):
             assert(not r.bag and not r.crate and r.pot=='pot')
             rolls.pot.taken=true
             assert(not next(scan(false,true)))
+        """)
+
+    def test_current_observations_override_cached_rows_on_both_maps(self):
+        self.vm.execute("""
+            local key='神殿_B1F!WM005_03_03'
+            local wood='神殿_B1F!WMRand005_03_02'
+            local C=package.loaded.fullmap_chests
+            local ctx=package.loaded.minimap_view.refresh()
+            ctx.mapId,ctx.sheetKey=40,'wm005_Dungeon01_00'
+            ctx.sheetRows={{key=ctx.sheetKey}}
+            package.loaded.minimap_view.refresh=function() return ctx end
+            local full=package.loaded.fullmap_view
+            full.refresh=function() return ctx end
+            full.clear=function() end
+            package.loaded.map_filter_view.draw=function() end
+            C.reset=function() end
+            C.isMedal=function() return false end
+            C.observeLivePickup=function() end
+            local calls=0
+            local function row(id)
+                return {kind='chest',wood=id==wood,placementId=id,id=id,x=1,y=1,z=0}
+            end
+            package.loaded.mapitems.snapshot=function()
+                calls=calls+1
+                return {row(key),row(wood)}
+            end
+            local function feed(hide)
+                return function(c)
+                    assert(not c.chestSuppressed)
+                    if hide then c.chestSuppressed={[hide]='actor'} end
+                    return {row(key),row(wood)}
+                end
+            end
+            local function refresh(hud,area)
+                C.nearby,C.snapshot=feed(hud),feed(area)
+                result,areaResult=nil,nil
+                apply({zoom=2,chests=true,gather=true,mapChests=true,mapWood=true,mapGather=true},true)
+                local before=calls
+                for i=1,11 do
+                    update()
+                    if result and areaResult and calls>before then break end
+                end
+                assert(calls==before+1,'expected area map to reuse the HUD snapshot')
+                assert(result and areaResult,'both maps must be drawn')
+            end
+            refresh(nil,key)
+            assert(#result==2 and #areaResult==1 and areaResult[1].id==wood)
+            refresh(key,wood)
+            assert(#result==1 and result[1].id==wood)
+            assert(#areaResult==1 and areaResult[1].id==key)
+            refresh(nil,nil)
+            assert(#result==2 and #areaResult==2)
         """)

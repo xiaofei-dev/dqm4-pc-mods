@@ -4,17 +4,28 @@ local locale=require("synth_locale")
 local tr=locale.t
 local M={}
 
+local function portraitKind(kind)
+    return locale.readableName(kind) and kind~="None" and kind or nil
+end
+
 local function names(raw,db)
     local by={}
     for _,m in ipairs(raw.monsters) do by[m.id]=m end
     local function parent(id,originalKind)
         local m=by[id]
-        local species=db.species[m and m.kind or originalKind]
+        local kind=m and m.kind or originalKind
+        local species=db.species[kind]
         local name=species and species.name or tr("种族未知","Unknown species")
         if m then name=locale.monsterName(m,name) end
-        return tr("%s（个体编号 %s）","%s (ID %s)"):format(name,id)
+        return tr("%s（个体编号 %s）","%s (ID %s)"):format(name,id),portraitKind(kind)
     end
-    return function(pair) return parent(pair.a,pair.kindA).." × "..parent(pair.b,pair.kindB) end
+    return function(pair,assigned)
+        local first,kindA=parent(pair.a,pair.kindA)
+        local second,kindB=parent(pair.b,pair.kindB)
+        -- The journal only records a known offspring kind for some pairs.
+        -- The final goal can be several generations away.
+        return {text=first.." × "..second..assigned,parentKinds={kindA,kindB},portraitKind=portraitKind(pair.species)}
+    end
 end
 
 function M.build(report,raw,db,held)
@@ -88,17 +99,18 @@ function M.build(report,raw,db,held)
     local showPair=names(raw,db)
     local function group(label,rows,role,reason)
         if #rows==0 then return end
-        local lines={}
+        local lines,members={},{}
         if reason and reason~=model.description then
             lines[1]=reason
             summary[#summary+1]=reason
         end
-        for _,pair in ipairs(rows) do
+        for i,pair in ipairs(rows) do
             local assigned=pair.spent and ("  ·  "..tr("已加点","Points assigned")) or ""
-            lines[#lines+1]=showPair(pair)..assigned
+            members[i]=showPair(pair,assigned)
+            lines[#lines+1]=members[i].text
         end
         model.sections=model.sections or {}
-        model.sections[#model.sections+1]={label=label.."  "..#rows,text=table.concat(lines,"\n"),role=role}
+        model.sections[#model.sections+1]={label=label.."  "..#rows,text=table.concat(lines,"\n"),role=role,members=members,reason=reason~=model.description and reason or nil}
     end
     group(verify,check,"warn",uncertain)
     group(skip,skipped,"warn",blocked)

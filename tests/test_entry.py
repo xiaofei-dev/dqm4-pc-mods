@@ -374,7 +374,24 @@ class EntryTest(unittest.TestCase):
         local root={IsValid=function() return true end}
         local scene={_monster_mating=root}
         local stage='parents_and_child'
-        package.loaded['modhub.client']={register=function() end,onApply=function(f) f({search=true,language=language or 'zh-Hans'},true) end,tick=function() end}
+        local gameCode='zh-Hans'
+        local seconds=os.time()
+        os.time=function() return seconds end
+        package.loaded.game_language={current=function() return gameCode end,ready=function() return true end}
+        local saved,apply,dirty='zh-Hans',nil,false
+        local function sendLanguage()
+            dirty=false
+            apply({language=saved},true)
+        end
+        package.loaded['modhub.client']={
+            register=function(schema)
+                local option=schema.options[1]
+                if not option.names[saved] then saved=option.default; dirty=true end
+            end,
+            onApply=function(f) apply=f; sendLanguage() end,
+            tick=function() if dirty then sendLanguage() end end,
+            connected=function() return true end,
+            get=function(id) if id=='language' then return saved end end}
         package.loaded['UEHelpers']={GetPlayerController=function() return {IsValid=root.IsValid,
             GetWorld=function() return {GetFullName=function() return 'Castle' end,GetAddress=function() return 100 end} end} end}
         package.loaded['room_view']={resolveOpen=function() return scene end,resolve=function() return scene end,reset=function() end,describe=function() return 'local' end,
@@ -423,6 +440,7 @@ class EntryTest(unittest.TestCase):
             end,
             postBirth=function(_,r,id,more)
                 assert(id=='5' and more==false and r.species=='s')
+                assert(require('synth_locale').current()=='zh-Hans','Language changed in a running batch')
                 birthTicks=birthTicks+1
                 if birthTicks==1 then return 'wait' end
                 if birthTicks==2 then return 'cinematic_skipped' end
@@ -447,9 +465,14 @@ class EntryTest(unittest.TestCase):
         assert(text:find('Enter',1,true) and #records==0 and count==0,text)
         binds[13]()
         assert(records[1]:find('pairs\\t1\\n',1,true) and records[2]=='publish\\nmock-id')
-        for i=1,150 do tick() end
+        gameCode='de'
+        for i=1,180 do
+            if i%30==1 then seconds=seconds+1 end
+            tick()
+        end
         assert(count==1 and birthTicks==4 and #raw.monsters==4 and trained.plus==51,text)
         assert(text:find('已完成 1 对',1,true),text)
+        assert(require('synth_locale').current()=='de','Language was not applied after verified completion')
         local report=table.concat(logs)
         assert(report:find('cinematic_skipped',1,true))
         assert(report:find('birth verified 1/1 child=S skills=A(12) / B(10) destination=ranch',1,true))
@@ -491,15 +514,29 @@ class EntryTest(unittest.TestCase):
             children=function(a,b) assert(a=='1' and b=='2'); return {'p','x','s'} end,
             skills=function(a,b,kind) assert(kind=='s'); return {slots=3,skills={{id='b',points=8},{id='a',points=3}}} end}
         dofile(scripts..'/main.lua')
+        -- Advance the scan clock deterministically so the planner may yield across frames.
+        local scanTime=0
+        os.clock=function() scanTime=scanTime+0.001; return scanTime end
+        local function searchAndOpen()
+            keys[6]()
+            for frame=1,100 do
+                tick()
+                if content and content[1]:find('查看配对',1,true) then
+                    keys[6]()
+                    return
+                end
+            end
+            error('Search did not reach its result prompt')
+        end
         -- The last copy of c (Swordplay) is missing from the first preview.
-        keys[6](); tick(); keys[6]()
+        searchAndOpen()
         assert(content[1]:find('0 / 0 对',1,true) and content[1]:find('暂缓 1 对',1,true),content[1])
         keys[8](); assert(content==nil)
         package.loaded.roster.skills=function(a,b,kind)
             assert(kind=='s')
             return {slots=3,skills={{id='b',points=8},{id='a',points=3},{id='c',points=0}}}
         end
-        keys[6](); tick(); keys[6]()
+        searchAndOpen()
         assert(content[1]:find('新子代',1,true) and content[1]:find('新图鉴',1,true),content[1])
         assert(content[1]:find('30级',1,true) and content[1]:find('67级',1,true))
         assert(content[1]:find('个体编号 1',1,true) and content[1]:find('个体编号 2',1,true))
@@ -508,7 +545,7 @@ class EntryTest(unittest.TestCase):
         keys[8](); assert(content==nil)
         local shown,act
         package.loaded.search_view.panel=function(_,model,fn) shown,act=model,fn; return true end
-        keys[6](); tick(); keys[6](); assert(shown.screen=='preview' and shown.filters[1].active)
+        searchAndOpen(); assert(shown.screen=='preview' and shown.filters[1].active)
         local initial=shown.metrics[2].value
         act('filter_graduates')
         assert(shown.filters[3].active and shown.metrics[2].value=='0 / 1')

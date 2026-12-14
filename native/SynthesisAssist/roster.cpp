@@ -181,7 +181,31 @@ bool member(std::string& out, Ptr addr, U64 key, const Team& team, TextFor kind,
     return true;
 }
 
-bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,ReadIssue* issue=nullptr) {
+// Only generation numbers leave the DLL. Object and pedigree references are
+// compared within this game process; neither is a persistent save-slot ID.
+struct ParentProof {
+    std::array<Ptr,4> refs{};
+    U64 generation=0;
+};
+struct RosterProof {
+    Ptr save=0, sentinel=0;
+    U64 generation=0;
+    std::unordered_map<U64,ParentProof> parents;
+};
+void appendProof(std::string& wire,RosterProof& current,RosterProof& previous,U64& next) {
+    const bool same=current.save==previous.save && current.sentinel==previous.sentinel;
+    current.generation=same ? previous.generation : ++next;
+    wire+="S\t"; num(wire,current.generation,16); wire+='\n';
+    for (auto& [uid,p] : current.parents) {
+        auto prior=previous.parents.find(uid);
+        p.generation=same && prior!=previous.parents.end() && prior->second.refs==p.refs
+            ? prior->second.generation : ++next;
+        wire+="I\t"; num(wire,uid,16); wire+='\t'; num(wire,p.generation,16); wire+='\n';
+    }
+    previous=std::move(current);
+}
+
+bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,ReadIssue* issue=nullptr,RosterProof* proof=nullptr) {
     Ptr sentinel=0, root=0;
     size_t count=0;
     unsigned char nil=0;
@@ -192,6 +216,7 @@ bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,
     if (!read(sentinel+0x19,nil) || nil!=1) return readFailed(issue,"roster.tree.sentinel",int(nil));
     if (!read(sentinel+8,root)) return readFailed(issue,"roster.tree.root");
     if (!read(save+0x10,team)) return readFailed(issue,"roster.party_slots");
+    if (proof) { proof->save=save; proof->sentinel=sentinel; }
     std::vector<Ptr> pending{root};
     std::unordered_set<Ptr> seen;
     while (!pending.empty()) {
@@ -202,7 +227,18 @@ bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,
         if (seen.size()>count) return readFailed(issue,"roster.tree.extra_nodes",seen.size(),count);
         if (!copy(p,node,sizeof(node))) return readFailed(issue,"roster.tree.node_read",seen.size());
         if (node[0x19]!=0) return readFailed(issue,"roster.tree.node_flag",int(node[0x19]));
-        if (!member(out,field<Ptr>(node,0x28),field<U64>(node,0x20),team,kind,skill,base,getLevel,issue)) return false;
+        const Ptr object=field<Ptr>(node,0x28);
+        const U64 uid=field<U64>(node,0x20);
+        if (!member(out,object,uid,team,kind,skill,base,getLevel,issue)) return false;
+        if (proof) {
+            ParentProof parent;
+            parent.refs[0]=object;
+            Ptr alternatives[2];
+            if (read(object+0x118,parent.refs[1]) && read(parent.refs[1],alternatives)) {
+                parent.refs[2]=alternatives[0]; parent.refs[3]=alternatives[1];
+                proof->parents.emplace(uid,parent);
+            }
+        }
         pending.push_back(field<Ptr>(node,0)); pending.push_back(field<Ptr>(node,0x10));
     }
     return seen.size()==count || readFailed(issue,"roster.tree.incomplete",seen.size(),count);
@@ -265,13 +301,17 @@ extern "C" __declspec(dllexport) int roster_snapshot(lua_State* state) {
     Ptr save=activeSave(base,error);
     std::string wire="ROSTER2\n";
     ReadIssue issue;
+    static RosterProof previous;
+    static U64 next=0;
+    RosterProof current;
     if (!error) {
         auto kind=reinterpret_cast<TextFor>(base+0x4644d90);
         auto skill=reinterpret_cast<TextFor>(base+0x46492c0);
-        if (!monsters(wire,save,kind,skill,base,pairLevel,&issue) ||
+        if (!monsters(wire,save,kind,skill,base,pairLevel,&issue,&current) ||
             !bestiary(wire,save,kind,&issue)) error=issue.message.c_str();
     }
-    if (error) { lua.set_nil(); lua.set_string(std::string_view(error)); return 2; }
+    if (error) { previous={}; lua.set_nil(); lua.set_string(std::string_view(error)); return 2; }
+    appendProof(wire,current,previous,next);
     lua.set_string(std::string_view(wire));
     return 1;
 }

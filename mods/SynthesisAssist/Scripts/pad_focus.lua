@@ -46,7 +46,6 @@ function M.bind(ui,previous)
     if old and old.screen==n.screen and prior and previous.padActive then
         n.focus=nearest(n.keys[prior.padRow.key],prior.padCol)
     end
-    if s.poolOpen then n.focus=nearest(n.keys.poolBack) end
     n.focus=n.focus or nearest(n.keys.confirm) or nearest(n.keys.totals)
     if not n.focus then
         for _,r in ipairs(n.rows) do

@@ -311,7 +311,9 @@ local function inspectChest(actor, area, active, stats)
     if owner ~= area then stats.other=stats.other+1; return end
     local state=actor.ExplorerLargeMapChestState
     if state==0 or state==10 then recordPosition(area,key,position(actor),stats.physicalSheet) end
-    active[key] = state == 0
+    -- The registry and the streamed actor list can briefly disagree.
+    -- Never replace an opening/opened observation with an older idle actor.
+    if state~=nil and active[key]~=false then active[key]=state==0 end
 end
 
 local function liveActors(map, area, active, stats)
@@ -404,6 +406,12 @@ local function render(ctx, area, sheet, entries, active)
         if not otherArt and rect then p.u,p.v = uv(p, rect) end
         out[#out+1] = p
     end
+    -- An omitted design pin does not remove a cached live row. Carry the
+    -- negative observations through this merge only, keyed by full area!ID.
+    local suppressed=ctx.chestSuppressed
+    for key,available in pairs(active) do
+        if not available then suppressed[key]="actor" end
+    end
     local states, medals, hiddenMimics = {}, {}, {}
     local total,openedCount,unknown=0,0,0
     for kind, group in pairs(entries) do
@@ -427,6 +435,8 @@ local function render(ctx, area, sheet, entries, active)
                     tostring(rawChoice),mimic and "mimic" or (rawChoice~=nil and "other" or "unknown"),
                     target or "-",tostring(visible)))
             end
+            if recordedTaken then suppressed[key]="save"
+            elseif hiddenMimics[key] then suppressed[key]="mimic" end
             states[key] = opened
             total=total+1
             if opened then openedCount=openedCount+1 elseif opened==nil then unknown=unknown+1 end
@@ -464,6 +474,7 @@ local function render(ctx, area, sheet, entries, active)
 end
 
 function M.snapshot(ctx)
+    if ctx then ctx.chestSuppressed={} end
     if not ctx or type(ctx.mapId) ~= "number" then return {} end
     ctx.explorerSource="full-source"
     local area = mapNames[ctx.mapId]
@@ -511,6 +522,7 @@ function M.areaFor(ctx)
 end
 
 function M.nearby(ctx)
+    if ctx then ctx.chestSuppressed={} end
     if not ctx or not ctx.sheetKey or not valid(ctx.world) then return {} end
     ctx.explorerSource="nearby-source"
     local db = initialize()

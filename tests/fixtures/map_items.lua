@@ -258,6 +258,45 @@ local leaves,medal,dresser=actor("FieldContactGetObject"),actor("FieldContactGet
 key(leaves,"leaf","葉っぱ",true,nil)
 key(medal,"medal","",false,"ちいさなメダル")
 key(dresser,"dresser","タンス",false,"やくそう")
+-- During travel, two actors can report the same placement on different
+-- levels. Check both registration orders before restoring the normal fixture.
+do
+    local original,oldPosition=registry._items.ForEach,player.pos
+    local firstArea,secondArea=areas[1],areas[2]
+    areas[1],areas[2]=zone("lower",0,0),zone("upper",0,100)
+    local a,b=actor("FieldTresureBoxObject"),actor("FieldTresureBoxObject")
+    registry._items.ForEach=function(_,cb)
+        cb(ref(1),ref({actor=a}))
+        cb(ref(2),ref({actor=b}))
+    end
+    for _,wood in ipairs({true,false}) do
+        local symbol=wood and "茶宝箱" or "宝箱"
+        key(a,"stacked",symbol,wood,"item")
+        key(b,"stacked",symbol,wood,"item")
+        for _,firstZ in ipairs({0,100}) do
+            a.pos,b.pos=pos(12,5,firstZ),pos(12,5,100-firstZ)
+            M.reset()
+            for _,floor in ipairs({0,100}) do
+                player.pos=pos(0,0,floor)
+                for _,view in ipairs({mini,overview}) do
+                    local items=M.snapshot(world,true,true,view)
+                    local visible=view.onMinimapFloor or view.onFieldFloor
+                    local count=0
+                    for _,row in ipairs(items) do
+                        if visible(row.x,row.y,row.z) then
+                            assert(row.z==floor and row.wood==wood)
+                            count=count+1
+                        end
+                    end
+                    assert(count==1,"duplicate from the other floor masked the visible chest")
+                end
+            end
+        end
+    end
+    registry._items.ForEach,player.pos=original,oldPosition
+    areas[1],areas[2]=firstArea,secondArea
+    M.reset()
+end
 local function byId(rows)
     local indexed={}
     for _, r in ipairs(rows) do assert(not indexed[r.id]);indexed[r.id]=r end

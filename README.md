@@ -1,16 +1,16 @@
 # Dragon Quest Monsters: The Withered World · PC mods
 
-**Beta · 1.0.0 for Windows Steam.** Pick any of the three mods below. Each has its own guide, settings and language selector, with English as the default.
+**Windows Steam mods.** Pick any of the three mods below. Each has its own guide, settings and language selector. Synthesis Assist follows the game language unless you choose an override.
 
 For Synthesis Assist, save manually before each batch and try one pair first. Check the preview to see which parents and SP the batch will use. [How to restore a save](docs/synthesis-assist.md#restore-a-save)
 
 | Mod | What it does | Download |
 | --- | --- | --- |
-| [Synthesis Assist](docs/synthesis-assist.md) | Plan Monsterpedia entries and talent upgrades, protect favourite monsters, and review each batch before breeding. | [1.0.0 ZIP](packages/Synthesis-Assist-1.0.0.zip) |
-| [Minimap Explorer](docs/minimap-explorer.md) | Filter mini medals, chests, gathering spots and searchable objects separately on each map. | [1.0.0 ZIP](packages/Minimap-Explorer-1.0.0.zip) |
+| [Synthesis Assist](docs/synthesis-assist.md) | Plan up to four rare entries, review parents and talents, then confirm once to run the selected batch automatically. | [1.2.4 ZIP](packages/Synthesis-Assist-1.2.4.zip) |
+| [Minimap Explorer](docs/minimap-explorer.md) | Filter mini medals, chests, gathering spots and searchable objects separately on each map. | [1.0.3 ZIP](packages/Minimap-Explorer-1.0.3.zip) |
 | [Game Pace](docs/game-pace.md) | Adjust dash speed, Zoom animations, battle pacing and field scouting, including movement while a scouting result is pending. | [1.0.0 ZIP](packages/Game-Pace-1.0.0.zip) |
 
-Mod Hub shows **1.0.0**. Check the [ZIP checksums](docs/release-audit.md#downloads) before installation and check the UE4SS startup log. Synthesis Assist uses build **029**, Minimap Explorer uses build **013** and Game Pace uses build **008**. [In-game verification](docs/release-audit.md#in-game-checks) is pending.
+Mod Hub shows **1.2.4** for Synthesis Assist, **1.0.3** for Minimap Explorer and **1.0.0** for Game Pace. Check the [ZIP checksums](docs/release-audit.md#downloads) before installation and check the UE4SS startup log. Synthesis Assist uses build **047**, Minimap Explorer uses build **016** and Game Pace uses build **008**. The [in-game checklist](docs/release-audit.md#in-game-checks) covers batch and controller checks.
 
 ## Installation
 
@@ -42,7 +42,7 @@ Each ZIP includes an `enabled.txt` file that tells UE4SS to load that mod. If yo
 
 ## Language
 
-Each mod starts in English on first use. Open **F4 → Mod Hub**, select the mod, then open **General → Language** in Game Pace or Minimap Explorer. In Synthesis Assist, choose **Language** directly below **Mod active**. Mod Hub remembers the language separately for each mod, including when you reset gameplay options. Options are English, French, Italian, German, Spanish (Spain), Simplified Chinese, Traditional Chinese, Japanese and Korean.
+Synthesis Assist follows the game's text language. Choose **F4 → Mod Hub → Synthesis Assist → Language** to override it until you next change the game language. Game Pace and Minimap Explorer start in English and keep their own **General → Language** settings. All three support English, French, Italian, German, Spanish (Spain), Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
 ## Updating and rolling back
 

@@ -50,7 +50,7 @@ def runtime(shared, logs):
 
 
 class Session:
-    def __init__(self, legacy=False):
+    def __init__(self, legacy=False, game=None, old_language=None, ready=True):
         shared, self.logs = {}, []
         self.hub = runtime(shared, self.logs)
         self.mod = runtime(shared, self.logs)
@@ -59,39 +59,65 @@ class Session:
             registry.dir = 'Mods/ModHub/'
             function entry() return assert(registry.entries.SynthesisAssist) end
         """)
-        if legacy:
-            # A real pre-language store must acquire the new language default during migration.
-            self.hub.execute("""
+        if legacy or old_language is not None:
+            self.hub.eval("""function(language)
                 assert(require('mh.store').saveFile(registry.dir .. 'settings/SynthesisAssist.lua',
-                    '', {active=false, values={search=false}}))
-            """)
+                    '', {active=false, values={search=false, language=language}}))
+            end""")(old_language)
+        self.mod.globals().gameLanguage = game
+        self.mod.globals().gameReady = ready
         self.mod.execute("""
+            local now = os.time()
+            simFrames = 0
+            os.time = function(date)
+                assert(date == nil)
+                return now + math.floor(simFrames / 60)
+            end
+            package.preload.game_language = function()
+                return {current=function() return gameLanguage end, ready=function() return gameReady end}
+            end
             package.preload.UEHelpers = function() return {} end
             Key = {F1=112,F5=116,F6=117,F8=119,NUM_ZERO=96,NUM_FOUR=100,NUM_NINE=105}
             binds = {}
             RegisterKeyBind = function(k,f) assert(not binds[k]) binds[k]=f end
-            RegisterLoadMapPreHook = function() end
+            RegisterLoadMapPreHook = function(f) mapTransition = f end
             LoopInGameThreadWithDelay = function(_, f) assert(not frame) frame = f end
             dofile('Mods/SynthesisAssist/Scripts/main.lua')
             client = require('modhub.client')
         """)
+        self.boot_languages = set()
+        self.capture_boot = not ready
         self.tick()
 
-    def tick(self):
-        for _ in range(8):
+    def tick(self, frames=8):
+        for _ in range(frames):
+            self.mod.globals().simFrames += 1
             self.mod.globals().frame()
             self.hub.globals().registry.tick()
+            if self.capture_boot:
+                mod_code = self.mod.eval("require('synth_locale').current()")
+                hub_name = self.hub.eval("""(function()
+                    local e=registry.entries.SynthesisAssist
+                    if not e or not e.model then return nil end
+                    local d=e.model.byId.language
+                    return d.names[e.model:get('language')]
+                end)()""")
+                self.boot_languages.add((mod_code, hub_name or LANGUAGES[mod_code][0]))
         errors = [msg for msg in self.logs if "applying the settings failed" in msg]
         if errors:
             raise AssertionError(errors)
 
     def select(self, code):
-        changed = self.hub.eval("""function(code)
+        changed = self.hub.eval("""function(name)
             local e = entry()
-            if not e.model:set('language', code) then return false end
-            registry.changed(e, false)
-            return true
-        end""")(code)
+            local d = e.model.byId.language
+            for _,value in ipairs(d.values) do
+                if d.names[value] == name and e.model:set('language', value) then
+                    registry.changed(e, false)
+                    return true
+                end
+            end
+        end""")(LANGUAGES[code][0])
         if not changed:
             raise AssertionError(f"Hub declined language change to {code}")
         self.tick()
@@ -221,6 +247,94 @@ def check():
           "backup defaults on and persists when disabled, shortcuts, master enable, filters, reserves and priorities preserved.")
 
 
+def check_follow():
+    def expect(session, code):
+        session.tick(180)  # Polling is game-thread paced; three seconds elapse without a wall-clock sleep.
+        name, label, tab = LANGUAGES[code]
+        session.hub.eval("""function(name, label, tab)
+            local e = entry()
+            local d = e.model.byId.language
+            local displayed = e.model:get('language')
+            assert(d.names[displayed] == name, 'Hub shows '..tostring(d.names[displayed])..' instead of '..name)
+            assert(d.label == label and d.tab == tab, 'Hub schema still uses the previous language')
+            assert(#d.values == 9, 'Wrong number of selectable languages')
+            assert(registry.loadData(e.id).values.language == displayed, 'Hub did not save its displayed choice')
+        end""")(name, label, tab)
+        assert session.mod.eval("require('synth_locale').current()") == code, f"Mod should show {code}"
+
+    # Use fresh per-mod settings for the first launch, retaining only on-disk files between Sessions.
+    session = Session(game="zh-Hans")
+    expect(session, "zh-Hans")
+    session.hub.execute("""
+        local e=entry()
+        assert(e.model:set('autoBackup', false) and e.model:set('hoverHints', false))
+        registry.changed(e, false)
+    """)
+    session.select("fr")
+    expect(session, "fr")
+    session.hub.execute("unchangedModel = entry().model")
+    saved = PERSISTED.read_bytes()
+    session.mod.globals().gameLanguage = None
+    session.mod.globals().mapTransition()
+    expect(session, "fr")
+    session.mod.globals().gameLanguage = "zh-Hans"
+    expect(session, "fr")
+    session.hub.execute("assert(entry().model == unchangedModel, 'Map change rebuilt an unchanged language menu')")
+    assert PERSISTED.read_bytes() == saved, "A stable game language rewrote the player's settings"
+
+    buffered = Session(game="en", ready=False)
+    expect(buffered, "fr")  # The engine has a legal default before the saved game language is applied.
+    buffered.mod.globals().gameLanguage = "zh-Hans"
+    buffered.mod.globals().gameReady = True
+    expect(buffered, "fr")
+    assert buffered.boot_languages == {("fr", "Français")}, "A startup language replaced the manual override"
+    buffered = Session(game="en", ready=False)
+    expect(buffered, "fr")
+    assert buffered.boot_languages == {("fr", "Français")}
+    buffered.mod.globals().gameReady = True
+    expect(buffered, "en")
+    buffered.mod.globals().gameLanguage = "zh-Hans"
+    expect(buffered, "zh-Hans")
+    buffered.select("fr")
+    expect(buffered, "fr")
+
+    session = Session()  # Both Lua states restart before the game reports its first culture.
+    expect(session, "fr")
+    session.mod.globals().gameLanguage = "zh-Hans"
+    expect(session, "fr")
+    session.mod.globals().gameLanguage = "ja"
+    expect(session, "ja")
+    session.select("ko")
+    expect(session, "ko")
+    # A game language switch made between two sessions also clears the prior override.
+    session = Session(game="de")
+    expect(session, "de")
+    session.mod.globals().gameLanguage = "zh-Hans"
+    expect(session, "zh-Hans")  # Returning to an old game language cannot revive its French override.
+    session.hub.execute("""
+        local e=entry()
+        assert(e.model:get('autoBackup') == false and e.model:get('hoverHints') == false)
+        assert(e.model.state.active and registry.loadData(e.id).active)
+    """)
+    for old_language, first_choice in (("es", "es"), ("en", "zh-Hant")):
+        session = Session(old_language=old_language, game="zh-Hant")
+        expect(session, first_choice)
+        session.mod.globals().gameLanguage = "it"
+        expect(session, "it")
+        session.hub.execute("assert(not entry().model.state.active and not registry.loadData(entry().id).active)")
+    # While the title screen is still initializing, an explicit choice of English
+    # is distinguishable from the old installation's untouched English default.
+    session = Session(old_language="fr")
+    session.select("en")
+    session.mod.globals().gameLanguage = "ja"
+    expect(session, "en")
+    for game in LANGUAGES:
+        session.mod.globals().gameLanguage = game
+        expect(session, game)
+    print("PASS: game language on first launch, manual override across map changes and cold starts, "
+          "temporary unavailable culture, in-game and between-session language changes, legacy choice migration.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hub-scripts", required=True, type=Path,
@@ -241,6 +355,8 @@ def main():
             copy_scripts(synth, SYNTH)
             PERSISTED.parent.mkdir(parents=True)
             check()
+            PERSISTED.unlink()
+            check_follow()
         finally:
             os.chdir(previous)
 

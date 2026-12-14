@@ -1,7 +1,7 @@
 -- Reverse synthesis grammar. A family slot is a choice of species, while a
 -- four-grandparent slot represents an individual with two specific parents.
 local data=require("species_recipes")
-local M={}
+local M={maxGoals=4}
 local cache=setmetatable({},{__mode="k"})
 local bindings=setmetatable({},{__mode="k"})
 
@@ -34,6 +34,11 @@ local playable={
 function M.selectionId(id) return playable[id] or id end
 
 local function family(id,rank) return "\0f"..id..":"..(rank or "*") end
+function M.familySlot(id)
+    if type(id)~="string" then return end
+    local group,rank=id:match("^%zf([^:]+):(.+)$")
+    if group then return group,rank~="*" and rank or nil end
+end
 local function carrier(a,b)
     if a>b then a,b=b,a end
     return "\0p"..#a..":"..a..b
@@ -59,7 +64,10 @@ end
 -- A recipe must be able to register the species for the first time. Test
 -- this against the complete recipe catalogue, never the player's inventory,
 -- the current pair offers or the set of ingredients already loaded by a UI.
-local outputs,usable={},{}
+local rare,outputs,usable={},{},{}
+for _,s in pairs(data.species) do
+    if s[3]=="S" or s[3]=="X" then rare[s[1]]=true end
+end
 local function possible(out,slot,rank)
     if type(slot)=="number" then return slot~=out and data.species[slot]~=nil end
     if type(slot)~="string" then return false end
@@ -79,16 +87,23 @@ for i,r in ipairs(data.recipes) do
     end
 end
 
-function M.canPlan(db,id)
+function M.isRareEntry(db,id)
     local row=db and db.species and db.species[id]
     if not row or (M.grade(row.rank) or 0)<8 or M.internal(id) then return false end
     local key=row.catalogId or id
-    return outputs[key]==true and playableIds(db)[key]==id
+    return rare[key]==true and playableIds(db)[key]==id
 end
-function M.goals(db,ids)
-    local result={}
+function M.canPlan(db,id)
+    if not M.isRareEntry(db,id) then return false end
+    return outputs[db.species[id].catalogId or id]==true
+end
+function M.goals(db,ids,registered)
+    local result,seen={},{}
     for _,id in ipairs(ids or {}) do
-        if M.canPlan(db,id) then result[#result+1]=id end
+        if not seen[id] and not (registered and registered[id]) and M.canPlan(db,id) then
+            result[#result+1],seen[id]=id,true
+            if #result==M.maxGoals then break end
+        end
     end
     return result
 end

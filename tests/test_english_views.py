@@ -53,6 +53,52 @@ class EnglishViewTests(TestCase):
             assert(P.costFilters()[2].label=='100+ SP')
         """)
 
+    def test_empty_preview_identifies_the_paused_goal_pair_and_limits(self):
+        self.vm.execute("""
+            local s={eligible={},db={species={x={name='Chiron'},a={name='Sagittar'},b={name='Killing machine'}},skills={}},
+                raw={registered={},monsters={}},byId={},wanted={'x'},policy={maxPlus=50,maxPointGap=100},
+                wantedRoute={goals={x={manual=true,blockers={gap=true,maxed=true},blockedStep={a='a',b='b',out='x'}}}}}
+            local view=ui.preview({rows={},search=s,scope={mode='all',base={},byParent={}}})
+            assert(view.description:find('Chiron',1,true) and view.description:find('100',1,true))
+            assert(view.description:find('Max SP difference',1,true) and view.description:find('+100 synthesis off',1,true))
+            assert(view.description:find('Sagittar × Killing machine → Chiron',1,true))
+            assert(view.description:find('manually',1,true))
+        """)
+
+    def test_missing_material_options_give_whole_groups_and_stay_hidden_when_disabled(self):
+        self.vm.execute("""
+            local db={species={['ケイローン']={name='Chiron',rank='X'},
+                king={name='Metal King Slime',rank='C'},metal={name='Metal Slime',rank='D'},
+                liquid={name='Liquid metal slime',rank='D'}}}
+            local raw={registered={},monsters={}}
+            local plan={manual=true,missing=1,blockers={missing=true},needs={king=1},
+                recruit={materials={{id='king',count=1,options={
+                    {{id='king',count=1}},{{id='metal',count=4}},
+                    {{id='liquid',count=1},{id='metal',count=2}}}}}}}
+            local route={goals={['ケイローン']=plan},rows={}}
+            local settings={wantedEnabled=true,wantedSpecies={'ケイローン'}}
+            local status=require('rare_route_status')
+            assert(status.summary({db=db,wantedRoute=route,wanted=settings.wantedSpecies})
+                :find('This route needs Metal King Slime × 1',1,true))
+            local view=require('wanted_view')
+            local row=view.model(raw,db,settings,route).rows[1]
+            local groups
+            for _,section in ipairs(row.sections) do
+                if section.label=='Supply Metal King Slime × 1 (choose one group)' then groups=section.text end
+            end
+            assert(groups=='Metal King Slime × 1\\nMetal Slime × 4\\nLiquid metal slime × 1 + Metal Slime × 2')
+            assert(not status.message(db,plan,settings):find('No known recipe chain',1,true))
+            plan.limited=true
+            local warning='Search limit reached. Other routes may exist.'
+            local text=status.message(db,plan,settings)
+            assert(text:find('Missing ingredients',1,true) and text:find(warning,1,true))
+            plan.recruit.targetMissing=true
+            assert(status.message(db,plan,settings):find('No known recipe chain',1,true))
+            assert(not status.message(db,plan,settings):find(warning,1,true))
+            settings.wantedEnabled=false
+            assert(not view.model(raw,db,settings,route).rows)
+        """)
+
     def test_last_copy_advice_is_localized_and_separate_from_manual_zero(self):
         self.vm.execute("""
             local locale=require('synth_locale')

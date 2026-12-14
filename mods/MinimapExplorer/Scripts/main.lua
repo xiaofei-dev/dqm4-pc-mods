@@ -93,7 +93,7 @@ local function registerMenu()
         help = t("调整大地图上所有标记的大小。1× 为原始大小。", "Adjusts all area map markers. 1× is the original size.") }
     addMarkers(area)
     hub.register(locale.withLanguage({
-        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.0",
+        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.3",
         description = t("分别设置两张地图上的标记。", "Choose markers separately for each map.").." "..quick,
         noPresets = true, tabs = {mini,area}, options = options,
     }))
@@ -180,6 +180,7 @@ local function isChestOpened(kind, placementId)
 end
 
 local function preparePickupState(context)
+    context.chestSuppressed=nil
     context.isOpened = isChestOpened
     context.mimicTargetUnique = fullChests.mimicTargetUnique
     context.forgetMimic = mimics.forget
@@ -228,12 +229,15 @@ local function readSource(source, reader, ...)
 end
 
 local function mergeChests(live, design, includeGather, context, offFloor)
-    local byKey, liveBoxes, removed = {}, {}, {}
+    local byKey, liveBoxes, removed = {}, {}, context.chestSuppressed or {}
     -- The field actor can survive its collection animation. Its stable ID
     -- also lets us honor the saved flag during that handover.
     for i = #live, 1, -1 do
         local row = live[i]
-        if row.placementId then
+        -- A live row from the HUD may predate the area-map actor scan.
+        if removed[row.placementId or row.id] then
+            table.remove(live,i)
+        elseif row.placementId then
             local info = fullChests.collectibleInfo(row.placementId)
             if info then
                 local key = row.placementId
@@ -243,7 +247,7 @@ local function mergeChests(live, design, includeGather, context, offFloor)
                     hidden = context.mimicVisible(key,fullChests.mimicTarget(key,choice)) == false
                 end
                 if hidden then
-                    removed[key] = true
+                    removed[key] = opened==true and "save" or "mimic"
                     table.remove(live, i)
                 else
                     -- A live pot or bag may be the only source of coordinates.
@@ -382,6 +386,21 @@ local function fieldFloor(rows,predicate)
     return result
 end
 
+-- Log changes on the area map, never inventory contents or player data.
+-- The aggregate total alone cannot distinguish a refill from a stale pin.
+local function traceChests(context,rows)
+    local keys={}
+    for key,reason in pairs(context.chestSuppressed or {}) do
+        keys[#keys+1]=key.."="..reason
+    end
+    for _,row in ipairs(rows) do
+        local key=row.placementId or row.id
+        if key and row.kind=="chest" then keys[#keys+1]=key..(row.wood and "=wood" or "=red") end
+    end
+    table.sort(keys)
+    observe("chest-pins",tostring(context.mapId).." "..table.concat(keys,","))
+end
+
 local function fieldBoxes(context, key)
     local src = fieldSnapshot
     local world = context.fieldWorld or context.world
@@ -456,6 +475,7 @@ local function updateFullMap()
             local live,offFloor=fieldBoxes(context,key)
             fullRows=mergeChests(live,fullRows,true,context,offFloor)
         end
+        traceChests(context,fullRows)
         fullRows=visibleRows(fullRows,areaMask,mode)
         nextFullSnapshot = tickNumber + 10
     end
@@ -696,4 +716,4 @@ LoopInGameThreadWithDelay(50, function()
     end
     return false
 end)
-print("[MinimapExplorer] 1.0.0 build 013 loaded.\n")
+print("[MinimapExplorer] 1.0.3 build 016 loaded.\n")

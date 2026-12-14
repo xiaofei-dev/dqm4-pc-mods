@@ -38,11 +38,40 @@ function M.set(code)
     current = selected
     return true
 end
-function M.option(tab)
+-- A scoped value lets the Hub retain a manual choice across restarts, and use
+-- the new game's default when that choice no longer belongs to the current list.
+function M.decodeChoice(value)
+    if names[value] then return nil,value end
+    if type(value)~="string" then return end
+    local game,chosen=value:match("^([^/]+)/([^/]+)$")
+    if names[game] and names[chosen] then return game,chosen end
+end
+
+function M.savedChoice()
+    -- Restore the previous scope before registration, even if the game's
+    -- language library isn't ready yet. The Hub remains the only writer.
+    local file=package.searchpath("mh.store",package.path)
+    local base=file and file:gsub("\\","/"):match("^(.*[/])Scripts/mh/store%.lua$")
+    if not base then return end
+    local store=require("mh.store")
+    local data=store.loadFile(base.."settings/SynthesisAssist.lua") or store.loadFile(base.."SynthesisAssist.settings.lua")
+    if type(data)=="table" and type(data.values)=="table" then return M.decodeChoice(data.values.language) end
+end
+
+function M.option(tab,game,initial)
     local tr=M.t
+    local values,labels,default=codes,names,"en"
+    if game then
+        values,labels={},{}
+        for i,code in ipairs(codes) do
+            local token=game.."/"..code
+            values[i],labels[token]=token,names[code]
+        end
+        default=game.."/"..(initial or game)
+    end
     return {id="language", tab=tab, kind="list", global=true, label=tr("语言","Language"),
-        help=tr("用左右箭头切换本模组的语言。正在执行的批次会用原语言完成。","Use the arrows to choose a language. An active batch finishes in its current language."),
-        values=codes, names=names, default="en"}
+        help=tr("默认跟随游戏文字语言。手动选择会保留到下次切换游戏语言。正在合成时，批次结束后生效。","Follows the game's text language. Your choice lasts until you change the game language again. An active batch finishes in its current language."),
+        values=values, names=labels, default=default}
 end
 function M.t(zh, en)
     if current == "zh-Hans" then return M.keys(zh) end

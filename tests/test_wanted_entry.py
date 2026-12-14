@@ -52,12 +52,14 @@ class WantedEntryTests(unittest.TestCase):
                 error('Missing action '..id..' on '..ui.model.screen)
             end
             function tab(id)
-                for _,a in ipairs(ui.model.tabs) do if a.id==id then return a end end
+                for _,list in ipairs({ui.model.tabs,ui.model.subtabs or {}}) do
+                    for _,a in ipairs(list) do if a.id==id then return a end end
+                end
                 error('Missing tab '..id)
             end
             function planning(screen)
                 assert(ui.model.screen==screen and tab('monsters').active)
-                assert(#(ui.model.subtabs or {})==0,'unexpected secondary monster tab')
+                assert(#ui.model.subtabs==2 and tab(screen).active and tab('routeReserves'))
             end
             function row(id)
                 for _,r in ipairs(ui.model.rows or {}) do if r.id==id then return r end end
@@ -118,33 +120,77 @@ class WantedEntryTests(unittest.TestCase):
             ui.dispatch('addWanted','known'); ui.dispatch('addWanted','a')
             raw.registered.t10=true
             clickGoal('t10') -- The target was discovered since the list was rendered.
-            assert(not row('t10') and store:read().generation==before)
-            for i=1,8 do clickGoal('t'..i) end
-            assert(#store:read().wantedSpecies==8 and row('t9').actions[1].disabled)
-            clickGoal('t9'); assert(#store:read().wantedSpecies==8)
-            P.facet(ui,'selected'); local _,_,count=P.page(ui); assert(count==8)
-            clickGoal('t8'); clickGoal('t9'); assert(#store:read().wantedSpecies==8)
+            assert(row('t10').facets.collected and #row('t10').actions==0 and store:read().generation==before)
+            for i=1,4 do clickGoal('t'..i) end
+            assert(#store:read().wantedSpecies==4 and row('t9').actions[1].disabled)
+            clickGoal('t9'); assert(#store:read().wantedSpecies==4)
+            P.facet(ui,'selected'); local _,_,count=P.page(ui); assert(count==4)
+            clickGoal('t4'); clickGoal('t9'); assert(#store:read().wantedSpecies==4)
             toggle(false); assert(not ui.model.queryable and not ui.model.rows and not store:read().wantedEnabled)
-            toggle(true); assert(#store:read().wantedSpecies==8 and row('t9').actions[1].id=='removeWanted')
+            P.action(ui,ui.model.fields[1].onToggle); assert(ui.confirm and not ui.model.rows)
+            P.confirm(ui,false); assert(not ui.model.rows and #store:read().wantedSpecies==0)
+            toggle(true); assert(#store:read().wantedSpecies==0 and row('t9').actions[1].id=='addWanted')
         """)
 
-    def test_next_visit_prompts_for_manual_discovery_and_can_keep_or_remove(self):
+    def test_completed_entry_moves_to_read_only_and_frees_a_slot(self):
         self.vm.execute("""
-            toggle(true); clickGoal('t1'); clickGoal('t2')
+            toggle(true)
+            for i=1,4 do clickGoal('t'..i) end
             leaveRoom(); raw.registered.t1=true; keys[6]()
-            assert(ui.model.screen=='wantedDone' and row('t1') and not row('t2')); planning('wantedDone')
-            keys[8]()
-            assert(#store:read().wantedSpecies==2 and ui.model.screen~='wantedDone')
-            leaveRoom(); keys[6](); assert(ui.model.screen~='wantedDone')
+            assert(ui.model.screen~='wantedDone')
             P.action(ui,tab('monsters')); planning('wanted')
-            assert(not row('t1') and row('t2').actions[1].id=='removeWanted')
-            P.action(ui,modelAction('wantedDone')); assert(row('t1')); planning('wantedDone')
-            assert(not tab('monsters').disabled)
-            P.action(ui,tab('monsters')); planning('wanted')
-            assert(row('t2') and not row('t1'))
-            P.action(ui,modelAction('wantedDone')); planning('wantedDone')
-            P.action(ui,row('t1').actions[1],'t1')
-            local saved=store:read()
-            assert(#saved.wantedSpecies==1 and saved.wantedSpecies[1]=='t2')
-            leaveRoom(); keys[6](); assert(ui.model.screen~='wantedDone')
+            P.facet(ui,'collected')
+            local rows,_,count=P.page(ui)
+            assert(count==1 and rows[1].id=='t1' and #rows[1].actions==0)
+            ui.dispatch('addWanted','t1'); ui.dispatch('removeWanted','t1')
+            P.facet(ui,'selected'); assert(select(3,P.page(ui))==3)
+            P.facet(ui,'unselected'); assert(select(3,P.page(ui))==6)
+            clickGoal('t9'); assert(select(3,P.page(ui))==5)
+            P.facet(ui,'selected'); assert(select(3,P.page(ui))==4)
+            for i=1,10 do raw.registered['t'..i]=true end
+            leaveRoom(); keys[6](); P.action(ui,tab('monsters')); planning('wanted')
+            assert(ui.facet=='collected' and select(3,P.page(ui))==10)
+            assert(ui.model.description:find('unlocked',1,true) and #ui.model.actions==0)
+            for _,r in ipairs(ui.model.rows) do assert(#r.actions==0) end
+        """)
+
+    def test_toggle_limits_through_the_rare_entries_page(self):
+        self.vm.execute("""
+            local function limits()
+                for _,field in ipairs(ui.model.fields) do
+                    if field.id=='wantedIgnoreLimits' then return field end
+                end
+            end
+            assert(not limits())
+            toggle(true)
+            clickGoal('t2')
+            assert(not limits().value)
+            P.action(ui,limits().onToggle)
+            local s=store:read()
+            assert(limits().value and s.wantedIgnoreLimits and s.wantedSpecies[1]=='t2')
+            assert(s.maxPlus==50 and s.maxPointGap==100 and s.protectMaxPlus)
+            P.action(ui,limits().onToggle); assert(not limits().value and not store:read().wantedIgnoreLimits)
+            toggle(false)
+            local gen=store:read().generation
+            ui.dispatch('toggleWantedLimits')
+            assert(not limits() and store:read().generation==gen)
+        """)
+
+    def test_route_reserves_show_only_current_goals_and_do_not_edit_them(self):
+        self.vm.execute("""
+            local function open(id) P.action(ui,tab(id)); planning(id) end
+            local function empty(fragment)
+                open('routeReserves')
+                assert(not ui.model.rows and not ui.model.fields and not ui.model.actions)
+                assert(ui.model.description:find(fragment,1,true),ui.model.description)
+                open('wanted')
+            end
+            empty('turned off'); toggle(true)
+            empty('No selected goals'); clickGoal('t2')
+            empty('Search again'); clickGoal('t2')
+            empty('No selected goals'); clickGoal('t3')
+            raw.registered.t3=true
+            empty('No selected goals'); clickGoal('t4')
+            toggle(false); empty('turned off')
+            assert(#store:read().wantedSpecies==0)
         """)

@@ -5,6 +5,7 @@ local rules=require("parent_policy")
 local priority=require("synthesis_priorities")
 local mix=require("species_mix")
 local batch=require("batch")
+local routeGraph=require("species_route_graph")
 local M={}
 
 local function network(ids,edges,routed,pulse)
@@ -149,6 +150,7 @@ function M.improve(s,rows,ids,edges,routed,review)
     end
     -- A constrained birth may need a species that another pair can replace
     -- elsewhere. Do not edit incumbent rows or change a pinned offspring.
+    local assignTrial=mix.exchangeAssigner(known,stock,pulse,input.priorities,layout)
     local function reassign(plan,chosen,offers)
         local flexible,previous={},{}
         for _,r in ipairs(plan) do
@@ -161,7 +163,7 @@ function M.improve(s,rows,ids,edges,routed,review)
         end
         if #flexible==0 then return end
         stats.reassigned=stats.reassigned+1
-        local assigned=mix.assignBirths(flexible,known,stock,previous,pulse,input.priorities,layout)
+        local assigned=assignTrial(flexible,previous)
         for i,r in ipairs(plan) do
             local child=assigned[offers[r]]
             if child and child.species~=r.species then
@@ -258,6 +260,10 @@ end
 function M.discover(s,rows,review)
     local input,route=s.input,s.wantedRoute or {}
     local held,fixed=route.held or {},route.pedigreePins or {}
+    local shared={}
+    for _,goal in pairs(route.goals or {}) do
+        for id in pairs(goal.shared or {}) do shared[id]=true end
+    end
     local known=priority.known(s.raw,input.previousBirths)
     local stock,pins,bySpecies,links={},{},{},{}
     local stats={offered=0,planned=0,added=0,reviews=0}
@@ -304,7 +310,7 @@ function M.discover(s,rows,review)
     end
     for i,e in ipairs(input.pairs) do
         if i%128==0 then input.pulse() end
-        if not blocked(e.a) and not blocked(e.b) and not withheld[e.a] and not withheld[e.b] then
+        if not e.routeOnly and not blocked(e.a) and not blocked(e.b) and not withheld[e.a] and not withheld[e.b] then
             index(links,e.a,e)
             index(links,e.b,e)
             for _,c in ipairs(e.children) do
@@ -316,6 +322,10 @@ function M.discover(s,rows,review)
     end
     local layout=priority.layout(input.priorities,false,priority.hasLoss(input.pairs,input.pulse))
     local context=input.parentContext
+    local function projectedPlus(pair,species)
+        local plus=routeGraph.plus(s.byId[pair.a],s.byId[pair.b],context.policy.minLevel or 10)
+        return routeGraph.birth(routeGraph.build(s.db,input.pulse),species,plus)
+    end
     local before=stats.planned
     local visits,totalProbes,limit=0,0,math.min(12,math.max(3,360//(#rows+1)))
     while stats.planned<stats.offered and stats.reviews<limit and visits<16000 do
@@ -377,11 +387,15 @@ function M.discover(s,rows,review)
         local function insert(e,c,pin)
             if taken[e.a] or taken[e.b] then return end
             if pin and (s.byId[e.a].kind==c.species or s.byId[e.b].kind==c.species) then return end
+            -- A later recipe may require this birth to satisfy both a parent
+            -- cap and a rank-promotion threshold, even across selected goals.
+            if pin and (not pin.wantedFinal or pin.wantedTarget~=pin.species or shared[pin.species])
+                and projectedPlus(e,c.species)~=projectedPlus(pin,c.species) then return end
             local mark=#lost
             displace(mates[e.a]);displace(mates[e.b])
             local r={a=e.a,b=e.b,species=c.species,name=c.name,rank=c.rank}
             if pin then
-                r.wantedTarget,r.wantedFinal=pin.wantedTarget,pin.wantedFinal
+                r.wantedTarget,r.wantedFinal,r.alsoTargets=pin.wantedTarget,pin.wantedFinal,pin.alsoTargets
                 replaced[pin]=true
             end
             added[#added+1],chosen[r],taken[e.a],taken[e.b]=r,c,true,true

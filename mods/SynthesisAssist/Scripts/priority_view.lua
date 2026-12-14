@@ -2,8 +2,8 @@ local tr=require("synth_locale").t
 local priorities=require("synthesis_priorities")
 local M={}
 
-function M.plusProtectionHelp()
-    return tr("默认开启。要让强化 +100 的怪物参与合成，请关闭此项并将最高强化设为 100。","On by default. Excludes +100 parents. To use them, turn this off and set Max plus value to 100.")
+function M.plusCheckboxHelp()
+    return tr("最高强化设为 +99 时可勾选，让 +100 亲本参与合成。调低上限会自动取消勾选。","At +99, check this box to allow +100 parents. Lowering the limit clears the checkbox.")
 end
 
 function M.plusHelp()

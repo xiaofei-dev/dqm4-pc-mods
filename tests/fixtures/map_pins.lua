@@ -59,6 +59,20 @@ local first, second = layer.children[1], layer.children[2]
 assert(#first.children == 4 and #second.children == 3)
 assert(first.slot.Alignment.X == 0.5 and first.slot.Position.X == 100)
 assert(second.slot.Position.X == 190 and second.children[1].RenderTransformAngle == 45)
+-- No world means no texture import. The two silhouettes must still differ.
+do
+    local board = make("CanvasPanel",tree)
+    local renderer = pins.new("chest")
+    local box = item("wood","chest",35,0)
+    box.wood = true
+    local count,_,woods = renderer.draw({tree=tree,pinCanvas=board,pinScale=1}, {chest,box}, project)
+    local marks = board.children[1].children
+    assert(count==2 and woods==1)
+    local red,wood=marks[1].children,marks[2].children
+    assert(red[1].slot.Size.X > red[1].slot.Size.Y and #red==4)
+    assert(wood[1].slot.Size.X == wood[1].slot.Size.Y)
+    assert(wood[4].RenderTransformAngle==45 and wood[5].RenderTransformAngle==-45)
+end
 ctx.pinFrameSize = {X = 200, Y = 200}
 local c, g = pins.draw(ctx, records, project)
 assert(c == 1 and g == 1 and layer.slot.Alignment.X == 0.5)

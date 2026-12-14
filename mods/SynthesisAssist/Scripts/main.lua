@@ -11,6 +11,7 @@ if not hasHub or type(hub)~="table" or type(hub.register)~="function"
 end
 
 local locale = require("synth_locale")
+local gameLanguage=require("game_language")
 local hoverActions=require("hover_actions")
 local padCopy=require("pad_copy")
 local padInput=require("pad_input").new()
@@ -22,6 +23,7 @@ local catalog = require("catalog")
 local roster = require("roster")
 local upgradePlan = require("upgrade_plan")
 local pairSearch = require("pair_search")
+local searchCache={}
 local pages = require("preview_pages")
 local room = require("room_view")
 local view = require("search_view")
@@ -41,7 +43,6 @@ local priorities=require("synthesis_priorities")
 local priorityView=require("priority_view")
 local parentPolicy=require("parent_policy")
 local wantedView=require("wanted_view")
-local completedShown={}
 local settings,policy,rawRoster,pageName,editingTree,textPriorities
 local dispatch,problem,dismiss,loadRules
 local target,choosing,recovery,lastRecovery,routeOpen,lockMenu,discardPrompt
@@ -105,15 +106,25 @@ local function keyOption(tab,id,label,help,default,other)
     return {id=id,tab=tab,label=label,help=help,kind="list",global=true,values=list,default=default}
 end
 local registeredLanguage, requestedLanguage
+local follow={}
+do
+    local ok,game,chosen=pcall(locale.savedChoice)
+    if ok and chosen then
+        follow.game=game
+        follow.waitForMenu=true
+        if not game and chosen~="en" then follow.legacyChoice=chosen end
+        locale.set(chosen)
+    end
+end
 local autoBackup=true
 local function registerHub()
-    local language = locale.current()..(shortcuts.loaded and shortcuts.search.."/"..shortcuts.history or "")
+    local language = (follow.game or "").."/"..locale.current()..(shortcuts.loaded and shortcuts.search.."/"..shortcuts.history or "")
     if language == registeredLanguage then return end
     registeredLanguage = language
     local tab = tr("设置", "Settings")
-    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="1.0.0",noPresets=true,
+    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="1.2.4",noPresets=true,
         description=tr("空白选亲页按 F6 搜索，完成后自动显示预览。F8 取消搜索，F5 查看上次批次。","Press F6 with both parent slots empty. The preview opens when ready. F8 cancels the search. F5 shows the last batch."),
-        tabs={tab},options={locale.option(tab),
+        tabs={tab},options={locale.option(tab,follow.game,follow.firstDefault),
             keyOption(tab,"searchKey",tr("搜索配对快捷键","Find pairs key"),
                 tr("在普通配种的空白选亲页开始后台搜索。预览会自动打开，确认前不会合成。","Start a background search with both parent slots empty. The preview opens automatically. Synthesis needs confirmation."),"F6",shortcuts.history),
             keyOption(tab,"historyKey",tr("上次批次快捷键","Last batch key"),
@@ -136,13 +147,29 @@ local function applyLanguage()
     if requestedLanguage~=locale.current() then flushBeforeHandoff() end
     if locale.set(requestedLanguage) then
         if pc or scan or pending then close(false,true) end
-        db,skillIndex=nil,nil
+        db,skillIndex,searchCache=nil,nil,{}
         registerHub()
     end
     requestedLanguage=nil
 end
+function follow.poll()
+    local now=os.time()
+    if now==follow.lastPoll then return end
+    follow.lastPoll=now
+    local game=gameLanguage.current()
+    if not game or game==follow.game then return end
+    -- UE can briefly report its startup culture before the game applies the
+    -- player's saved text language. Do not discard a manual choice at boot.
+    if follow.waitForMenu and not gameLanguage.ready() then return end
+    follow.waitForMenu=nil
+    follow.firstDefault=not follow.game and follow.legacyChoice or nil
+    follow.game,follow.legacyChoice=game,nil
+    requestedLanguage=follow.firstDefault or game
+    applyLanguage()
+    registerHub()
+end
 registerHub()
-hub.onApply(function(values, active)
+hub.onApply(function(values, active, changed, first)
     autoBackup=values.autoBackup~=false
     if padEnabled~=(values.gamepad~=false) then
         padEnabled,padSleep=values.gamepad~=false,0
@@ -159,11 +186,22 @@ hub.onApply(function(values, active)
     end
     shortcuts.loaded,shortcuts.search,shortcuts.history=true,search,history
     locale.setKeys(search,history)
-    requestedLanguage=values.language or "en"
-    applyLanguage()
+    local game,chosen=locale.decodeChoice(values.language)
+    if chosen and game==follow.game then
+        if not game then
+            if chosen~="en" then follow.legacyChoice=chosen
+            elseif first==false then
+                for _,id in ipairs(changed or {}) do
+                    if id=="language" then follow.legacyChoice=chosen end
+                end
+            end
+        end
+        requestedLanguage=chosen
+        applyLanguage()
+    end
     registerHub()
     enabled = active==true
-    if not enabled then flushBeforeHandoff(); close(false,true) end
+    if not enabled then searchCache={}; flushBeforeHandoff(); close(false,true) end
 end)
 
 local function showText(owner,content,firstPage,passThrough,requireModal)
@@ -173,7 +211,7 @@ local function showText(owner,content,firstPage,passThrough,requireModal)
         log("text overlay: "..tostring(err))
         if not passThrough and not requireModal then pcall(view.show,owner,content,firstPage,true) end
     end
-    return ok
+    return ok and err~=false
 end
 
 -- A verified newborn can reach the paddock before the native exit fade finishes.
@@ -183,7 +221,7 @@ local function finishWithNotice(s,status)
     local historyError=finishBackup(status or "stopped",s)
     if historyError then s=s.."\n"..historyError end
     if run and run.wantedBirths and #run.wantedBirths>0 then
-        s=s.."\n"..tr("怪物目标已达成：%s。下次进入助手时可以移除目标。","Monster goal reached: %s. You can remove it the next time you open the assistant."):format(table.concat(run.wantedBirths,tr("、",", ")))
+        s=s.."\n"..tr("已解锁稀有图鉴：%s","Rare entries unlocked: %s"):format(table.concat(run.wantedBirths,tr("、",", ")))
     end
     run=nil
     close()
@@ -245,7 +283,11 @@ local function showPreview()
         p.reportRows=p.rows
     end
     local report=p.report
-    if view.panel and display(ui.preview(p)) then return end
+    if view.panel then
+        local model=ui.preview(p,Key.TAB and "Tab")
+        p.hasRouteReserves=(model.routeReserveCount or 0)>0
+        if display(model) then return end
+    end
     local content=pages.make(p.search,p.rows,p.actionable,p.scope,report)
     for i,line in ipairs(content) do
         content[i]=line..(report and tr("\nF2 查看培养步骤", "\nF2  Breeding steps") or tr("\nF2 查看已锁材料", "\nF2  Locked parents"))..
@@ -303,13 +345,14 @@ local function showGoalRoute()
     showText(pc,content)
 end
 problem=function(err)
+    searchCache={}
     log("search stopped: " .. tostring(err))
     finishWithNotice(tostring(err) .. (sample and #sample>0 and tr("\n已读到的亲本\n", "\nParents found\n") .. table.concat(sample,"\n") or ""))
 end
 dismiss=function()
+    if discardPrompt then return dispatch("recovery") end
     if pageName=="settings" then return dispatch("back") end
-    if pageName=="wanted" then return dispatch("back") end
-    if pageName=="wantedDone" then return dispatch("continueWanted") end
+    if pageName=="wanted" or pageName=="routeReserves" then return dispatch("back") end
     if pageName=="status" and not run and not pending then return close(false,true) end
     if pending and pending.textReview then
         pending.textReview=nil
@@ -431,6 +474,7 @@ local function reportScan()
     local phase=scan.phase
     local title
     if phase=="routes" then title=tr("规划怪物路线","Planning monster routes")
+    elseif phase=="ingredients" then title=tr("核对补料方案","Checking ingredients")
     elseif phase=="score" then title=tr("评估候选配对","Evaluating pairs")
     elseif phase=="sort" then title=tr("整理候选配对","Sorting candidates")
     elseif phase=="match" then title=tr("匹配亲本","Matching parents")
@@ -456,6 +500,11 @@ local function reportScan()
     }
     if not phase then
         m.summary=tr("牧场和队伍共 %d 只，符合条件 %d 只。\n正在查询 %d 种配对。", "%d monsters in the paddock and party. %d eligible.\nChecking %d possible pairs."):format(#scan.raw.monsters,#scan.eligible,scan.total)
+    elseif phase=="routes" then
+        m.count=tr("第 %d 轮 · 累计检查 %d 次","Pass %d · %d checks total"):format(scan.routePass or 1,scan.routeChecks or 0)
+        m.indeterminate=true
+    elseif phase=="ingredients" then
+        m.indeterminate=true
     elseif phase=="match" then
         m.count=tr("第 %d 轮，已配 %d 对，最多 %d 对","Pass %d, %d pairs matched, up to %d"):format(scan.matchPass,done,total)
     end
@@ -479,7 +528,7 @@ local function verifyMatingOptions()
     return nil,table.concat(lines,"\n")
 end
 
-local function search(resuming,owner,detected,reviewCompleted,fromPad)
+local function search(resuming,owner,detected,fromPad)
     if not enabled or run or scan then return end
     if not owner then owner,detected=searchRoom() end
     if not detected then return end
@@ -494,34 +543,19 @@ local function search(resuming,owner,detected,reviewCompleted,fromPad)
     rawRoster=snapshot
     settings,err=prefs:read()
     if not settings then return problem(err) end
-    if reviewCompleted and settings.wantedEnabled then
-        local unseen={}
-        for _,id in ipairs(wantedView.achieved(snapshot,settings)) do
-            if not completedShown[id] then unseen[#unseen+1]=id end
-        end
-        if #unseen>0 then
-            local ok,why=loadRules()
-            if not ok then return problem(why) end
-            local completed=wantedView.completedModel(unseen,db)
-            if #completed.rows>0 and display(completed) then
-                for _,id in ipairs(unseen) do completedShown[id]=true end
-                return
-            end
-        end
-    end
     if not db and not target and not resuming then
         -- The first screen can be opened with an empty ranch. No recipe or
         -- localization tables are needed to rule out an undersized parent pool.
         local base,why=pairSearch.prepare(snapshot,settings)
         if not base then return problem(why) end
-        if #base.eligible<2 then
+        if #base.eligible<2 and (#snapshot.monsters==0 or not settings.wantedEnabled) then
             return message((tr("已筛选 %d 只，符合条件 %d 只。至少需要两只达到 %d 级的亲本。\n强化上限 +%d　%s", "Screened %d monsters. %d eligible. At least two parents at level %d or higher are required.\nMaximum plus value +%d. %s.")):format(
                 #snapshot.monsters,#base.eligible,settings.minLevel or 10,parentPolicy.effectiveMax(settings),settings.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents")))
         end
     end
     local rules,reason=loadRules()
     if not rules then return problem(reason) end
-    policy=prefModule.policy(settings,db,skillIndex)
+    policy=prefModule.policy(settings,db,skillIndex,snapshot.registered)
     lastRecovery,err=journal:inspect(snapshot,policy)
     if not lastRecovery then return problem((err or tr("无法读取上次合成记录", "Could not read the last synthesis record."))..tr("\nF5 查看记录处理选项", "\nF5  Review recovery options")) end
     local config=target
@@ -566,7 +600,7 @@ local function search(resuming,owner,detected,reviewCompleted,fromPad)
     log(("roster=%d eligible=%d one/two/three=%s onlyTwoSkills=%s maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s filterSeconds=%.3f"):format(
         total,eligible,table.concat(counts,"/"),tostring(policy.onlyTwoSkills),policy.maxPlus,tostring(policy.maxPointGap),
         tostring(policy.protectTeam),tostring(policy.protectFavorite),tostring(policy.protectMaxPlus),filterSeconds))
-    if eligible < 2 and not config then
+    if eligible < 2 and not config and (total==0 or not settings.wantedEnabled) then
         return message((tr("已筛选 %d 只，符合条件 %d 只。\n最低 %d 级，强化上限 +%d，%s。\n已排除受保护和预留的亲本。", "Screened %d monsters. %d eligible.\nMinimum level %d, maximum plus value +%d. %s.\nProtected and reserved parents are excluded.")):format(
             total,eligible,policy.minLevel,parentPolicy.effectiveMax(policy),policy.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents")))
     end
@@ -605,7 +639,11 @@ local function search(resuming,owner,detected,reviewCompleted,fromPad)
     if view.resetPad then view.resetPad() end
     view.close()
     scan.preparePreview=scopes.new
-    reportScan()
+    if pairSearch.reuse and pairSearch.reuse(scan,searchCache,room.identity(scene,true)) then
+        log("reused completed search with identical planning inputs")
+    else
+        reportScan()
+    end
 end
 local function atParentSelection()
     if not scene then return false end
@@ -638,21 +676,20 @@ local function searchVisible(work)
 end
 
 local function sameRoster(before,after)
-    if #before.monsters~=#after.monsters then return false end
+    if #before.monsters~=#after.monsters or before.saveKey~=after.saveKey or before.pairSession~=after.pairSession then return false end
     for id,v in pairs(before.registered) do if after.registered[id]~=v then return false end end
     for id,v in pairs(after.registered) do if before.registered[id]~=v then return false end end
     local byId={}
     for _,m in ipairs(before.monsters) do byId[m.id]=m end
     for _,m in ipairs(after.monsters) do
-        if not byId[m.id] or batch.fingerprint(byId[m.id])~=batch.fingerprint(m) then return false end
+        local original=byId[m.id]
+        if not original or original.pairIdentity~=m.pairIdentity or batch.fingerprint(original)~=batch.fingerprint(m) then return false end
         byId[m.id]=nil
     end
     return not next(byId)
 end
 
-local function openResults(owner,detected,fromPad)
-    local p=readySearch
-    if not p or not detected then return end
+local function verifyPreviewInputs(p,detected)
     if not p.room or p.room~=room.identity(detected) then return close() end
     local compatible,warning=verifyMatingOptions()
     if not compatible then return problem(warning) end
@@ -666,6 +703,12 @@ local function openResults(owner,detected,fromPad)
     if not sameRoster(p.raw,live) then
         return finishWithNotice(tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again."))
     end
+    return true
+end
+
+local function openResults(owner,detected,fromPad)
+    local p=readySearch
+    if not p or not detected or not verifyPreviewInputs(p,detected) then return end
     pc,scene=owner,detected
     p.actionable=p.search.rankUpKnown and atParentSelection()
     pending,readySearch=p,nil
@@ -700,7 +743,7 @@ end
 local function step()
     if not searchVisible(scan or readySearch.search) then return end
     if not scan then return updateReady() end
-    local large=scan.eligible and #scan.eligible>240
+    local large=scan.eligible and #(scan.queryParents or scan.eligible)>240
     local budget=large and pairSearch.queryBudget(scan,os.clock()) or 0.003
     local done,result = pairSearch.step(scan,large and 512 or 256,budget)
     if done == nil then return problem(result) end
@@ -819,10 +862,20 @@ local function beginBatch(reviewRows)
         target=config and config.target,copies=config and config.copies,
     })
     if not run then return problem(err) end
+    searchCache.last=nil
     run.backup=backup
     run.verifyOptions=verifyMatingOptions
     run.startSnapshot=raw
-    run.trackPedigree=current.wantedEnabled
+    if current.wantedEnabled then
+        -- Keep ancestry for future goals until this save has every breedable rare entry.
+        local graph=require("species_route_graph")
+        for id in pairs(db.species) do
+            if not raw.registered[id] and graph.canPlan(db,id) then
+                run.trackPedigree=true
+                break
+            end
+        end
+    end
     run.wantedGoals={}
     for _,id in ipairs(pending.search.policy.wantedSpecies or {}) do
         if not raw.registered[id] then run.wantedGoals[id]=true end
@@ -882,7 +935,6 @@ local function execution()
                 run.wantedGoals[row.species]=nil
                 run.wantedBirths=run.wantedBirths or {}
                 run.wantedBirths[#run.wantedBirths+1]=species and species.name or row.species
-                completedShown[row.species]=nil
             end
         end
         run.startSnapshot=run.verifiedRoster or run.startSnapshot
@@ -949,6 +1001,7 @@ local function bind(key,fn,allowTextReview,backFromModal,choice)
             return
         end
         if hubOwnsInput(true,owner) then return end
+        if discardPrompt and not backFromModal and key~=Key.END then return end
         if view.guideKey and view.guideKey(key,backFromModal) then return end
         if view.confirming and view.confirming() then
             if backFromModal and view.backFromConfirmation then pcall(view.backFromConfirmation) end
@@ -963,13 +1016,20 @@ end
 local function scopeAction(action)
     if not pending or run or scan or recovery or choosing or routeOpen or lockMenu or
         (pageName and pageName~="preview" and pageName~="status") then return end
+    local changing=action=="filter" or action=="toggle" or action=="all" or action=="upgrades" or action=="graduates"
+    if changing and pending.raw.nativeRoster and pending.raw.pairSession and not pending.resume then
+        if not scene or not atParentSelection() then
+            return finishWithNotice(tr("已离开选亲页，请按 F6 重新搜索", "You left parent selection. Press F6 there to search again."))
+        end
+        if not verifyPreviewInputs(pending,scene) then return end
+    end
     local ok,err=scopes.change(pending.scope,action)
     if not ok then
         pending.scopeError=true
         return message((err or tr("无法重算所选配对", "Could not recalculate the selected pairs."))..tr("\nF7 返回预览", "\nF7  Back to preview"))
     end
     pending.rows=pending.scope.rows
-    if action=="filter" or action=="toggle" or action=="all" or action=="upgrades" or action=="graduates" then
+    if changing then
         log(("selection mode=%s selected=%d"):format(pending.scope.mode,#pending.rows))
     end
     showPreview()
@@ -1015,9 +1075,14 @@ local function nav(action,explicitRow)
     if recovery then
         if action=="filter" and lastRecovery.enabled then
             if not discardPrompt then
+                local prompt=tr("放弃这份续做名单后，未完成的配对需要重新搜索。\n再次按 End 确认放弃，F8 返回。", "Discarding this list means you must search again for unfinished pairs.\nPress End again to discard, or F8 to go back.")
+                if not showText(pc,{prompt},nil,false,true) then return close(false,true) end
+                pageName=nil
                 discardPrompt=true
-                return message(tr("放弃这份续做名单后，未完成的配对需要重新搜索。\n再次按 End 确认放弃，F8 返回。", "Discarding this list means you must search again for unfinished pairs.\nPress End again to discard, or F8 to go back."))
+                return
             end
+            if view.canConfirm and not view.canConfirm(pc) then return close(false,true) end
+            discardPrompt=nil
             local ok,why=journal:discard()
             if not ok then return problem(why) end
             return search(false)
@@ -1086,7 +1151,7 @@ local function reviewRecovery()
     if not ok then return problem(err) end
     settings,err=prefs:read()
     if not settings then return problem(err) end
-    policy=prefModule.policy(settings,db,skillIndex)
+    policy=prefModule.policy(settings,db,skillIndex,raw.registered)
     local report,why=journal:inspect(raw,policy)
     if not report then report={enabled=true,pairs={},text=why or tr("无法读取上次记录", "Could not read the last batch record.")} end
     local held={}
@@ -1128,7 +1193,7 @@ local function listQuotas()
     editingTree,choosing,recovery,routeOpen,lockMenu=nil,nil,nil,nil,nil
     display(ui.quotas(goals.targets(skillIndex,db),raw,policy,skillIndex))
 end
-local function showWanted(completed)
+local function showWanted(screen)
     local err
     settings,err=prefs:read()
     if not settings then return problem(err) end
@@ -1137,12 +1202,13 @@ local function showWanted(completed)
         if not ok then return problem(why) end
         rawRoster,err=roster.snapshot()
         if not rawRoster then return problem(err) end
-        if completed then
-            local ids=wantedView.achieved(rawRoster,settings,db)
-            if #ids>0 then return display(wantedView.completedModel(ids,db)) end
-        end
+        if pending and not sameRoster(pending.raw,rawRoster) then pending=nil end
     end
-    return display(wantedView.model(rawRoster,db,settings,pending and pending.search.wantedRoute,pending and pending.rows))
+    if pending and settings.generation~=pending.search.prefsGeneration then pending=nil end
+    local current=pending and pending.search.wantedRoute
+    if screen=="routeReserves" then return display(wantedView.reserves(rawRoster,db,settings,current)) end
+    return display(wantedView.model(rawRoster,db,settings,current,pending and pending.rows,
+        pending and pending.search.raw and pending.search.raw.pedigree))
 end
 saveRules=function(values)
     if values.maxPointGap==-1 then values.maxPointGap=nil end
@@ -1162,7 +1228,7 @@ dispatch=function(action,id,values,reviewRows)
     values=values or {}
     if pending and pending.textReview then return end
     if action=="skills" then action="goals" end
-    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="quotas" or action=="recovery" or action=="wanted" or action=="monsters" or action=="locks" or action=="route" then
+    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="quotas" or action=="recovery" or action=="wanted" or action=="monsters" or action=="routeReserves" or action=="locks" or action=="route" then
         editingTree,choosing,recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil,nil,nil
         textPriorities=nil
     end
@@ -1182,26 +1248,28 @@ dispatch=function(action,id,values,reviewRows)
         return false
     end
     if action=="search" then return search(resumeSearch==true) end
-    if action=="monsters" or action=="wanted" then
-        return showWanted(false)
-    elseif action=="wantedDone" and pageName=="wanted" and settings.wantedEnabled then return showWanted(true)
-    elseif action=="continueWanted" and pageName=="wantedDone" then return search(resumeSearch==true)
+    if action=="monsters" or action=="wanted" or action=="routeReserves" then
+        return showWanted(action)
     elseif (action=="enableWanted" or action=="disableWanted") and pageName=="wanted" then
         local saved,err=prefs:enableWanted(action=="enableWanted",settings.generation)
         if not saved then return problem(err) end
-        pending=nil
-        return showWanted(false)
-    elseif (action=="addWanted" or action=="removeWanted") and (pageName=="wanted" or pageName=="wantedDone") and settings.wantedEnabled then
-        if action=="addWanted" then
-            local snapshot,err=roster.snapshot()
-            if not snapshot then return problem(err) end
-            if pageName~="wanted" or not wantedView.allowed(snapshot,db,id) then return showWanted(false) end
-        end
-        local saved,err=prefs:setWanted(id,action=="addWanted" and "add" or "remove",settings.generation,db)
+        pending,searchCache.last=nil,nil
+        if not saved.wantedEnabled then require("species_routes").forgetRoutes(db) end
+        return showWanted()
+    elseif action=="toggleWantedLimits" and pageName=="wanted" and settings.wantedEnabled then
+        local saved,err=prefs:setWantedIgnoreLimits(not settings.wantedIgnoreLimits,settings.generation)
         if not saved then return problem(err) end
-        pending=nil
-        completedShown[id]=nil
-        return showWanted(pageName=="wantedDone")
+        pending,searchCache.last=nil,nil
+        require("species_routes").forgetRoutes(db)
+        return showWanted()
+    elseif (action=="addWanted" or action=="removeWanted") and pageName=="wanted" and settings.wantedEnabled then
+        local snapshot,err=roster.snapshot()
+        if not snapshot then return problem(err) end
+        if not wantedView.allowed(snapshot,db,id) then return showWanted() end
+        local saved,err=prefs:setWanted(id,action=="addWanted" and "add" or "remove",settings.generation,db,snapshot.registered)
+        if not saved then return problem(err) end
+        pending,searchCache.last=nil,nil
+        return showWanted()
     elseif action=="settings" then
         if not refreshPrefs() then return end
         local model=ui.settings(settings)
@@ -1300,7 +1368,7 @@ function shortcuts.find(owner,detected,page)
     if recovery and lastRecovery and lastRecovery.foreign then return search(false,owner,detected) end
     if recovery and (not lastRecovery or #(lastRecovery.pairs or {})==0) then return end
     -- Repeating F6 must match Search again even outside the recovery page.
-    search(recovery==true or resumeSearch==true,owner,detected,not recovery and not pageName)
+    search(recovery==true or resumeSearch==true,owner,detected)
 end
 for _,name in ipairs(shortcuts.order) do
     bind(shortcuts.keys[name],nil,false,false,name)
@@ -1311,6 +1379,9 @@ bind(Key.F7,function()
 end,true)
 bind(Key.F8,dismiss,true,true)
 bind(Key.F9,requestBatchReview)
+bind(Key.TAB,function()
+    if pageName=="preview" and pending and pending.hasRouteReserves then return dispatch("routeReserves") end
+end)
 bind(Key.ENTER or Key.RETURN or 0x0D,function()
     local review=pending and pending.textReview
     if review then
@@ -1325,8 +1396,10 @@ bind(Key.INS or Key.INSERT,function() nav("toggle") end)
 bind(Key.PAGE_UP or Key.PRIOR,function() nav("up") end)
 bind(Key.PAGE_DOWN or Key.NEXT,function() nav("down") end)
 RegisterLoadMapPreHook(function()
+    searchCache={}
     close(false,true)
     require("panel_skin").reset()
+    require("monster_portraits").reset()
 end)
 local function padFrame()
     if not enabled or not padEnabled then return end
@@ -1381,7 +1454,7 @@ local function padFrame()
         if readySearch then return openResults(player,detected,true) end
         view.beginParentSession(detected._monster_mating)
         view.startPad()
-        return search(false,player,detected,true,true)
+        return search(false,player,detected,true)
     end
     if mode=="run" then
         if event=="back" then dismiss() end
@@ -1407,7 +1480,7 @@ local function checkHub()
         if not atParentSelection() or not view.coverForHub(false) then close(false,true); return true end
         hubCovered,hadFocusLoss,hubProbe=nil,nil,nil
         padInput:reset()
-        if pending and pending.textReview then dismiss() end
+        if discardPrompt or (pending and pending.textReview) then dismiss() end
         return true
     end
     local lost=view.modalLostFocus()
@@ -1426,6 +1499,7 @@ local function checkHub()
     return true
 end
 LoopInGameThreadWithDelay(16,function()
+    follow.poll()
     hub.tick()
     if requestedLanguage then applyLanguage() end
     if noticeUntil and os.time()>=noticeUntil then
@@ -1475,4 +1549,4 @@ LoopInGameThreadWithDelay(16,function()
     end
     return false
 end)
-log("1.0.0 build 029 synthesis search loaded")
+log("1.2.4 build 047 synthesis search loaded")

@@ -4,6 +4,58 @@ import test_entry
 
 
 class SpeciesKeepSettingsTests(unittest.TestCase):
+    def test_paused_route_names_the_pair_limits_shortages_and_training(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute("""
+            require('synth_locale').set('en')
+            local db={skills={},species={goal={name='Target',rank='X',catalogId='ケイローン'},
+                A={name='First parent'},B={name='Second parent'},C={name='Young parent'}},
+                wantedGraph={rules={goal={{'A','B'}}},carriers={}}}
+            local plan={manual=true,blockers={gap=true,maxPlus=true,missing=true},
+                blockedStep={a='A',b='B',out='goal'},missing=2,needs={B=2},
+                unavailable={B=1},reasons={B={protected=true}},minLevel=30,training={C=1}}
+            local settings={wantedEnabled=true,wantedSpecies={'goal'},maxPlus=50,maxPointGap=100}
+            local view=require('wanted_view').model({registered={},monsters={}},db,settings,{goals={goal=plan}})
+            local parts={}
+            for _,section in ipairs(view.rows[1].sections) do parts[#parts+1]=section.label..' '..section.text end
+            local detail=table.concat(parts,' ')
+            for _,entry in ipairs({'Max SP difference (100)','Max plus value (50)',
+                'First parent × Second parent → Target','Route paused','Eligible monsters missing: 2',
+                'Second parent  ×2','Owned but unavailable Second parent  (Protected monsters)',
+                'Train to level 30 Young parent'}) do
+                assert(detail:find(entry,1,true),entry..' / '..detail)
+            end
+        """)
+
+    def test_family_recipe_and_reserve_quantities_are_readable_in_the_goal_view(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute(r"""
+            local view=require('wanted_view')
+            local locale=require('synth_locale')
+            local slot='\0fdragon:<3'
+            local db={species={goal={name='Target',rank='X',catalogId='ケイローン'},
+                A={name='A',rank='G'}},wantedGraph={rules={goal={{'A',slot}}},carriers={}}}
+            local raw={monsters={},registered={}}
+            local plan={missing=1,needs={A=1},ready=0,branches={{a='A',b=slot,out='goal'}},
+                familyReserves={{family='dragon',rank='<3',required=1,eligible=3,held=1}}}
+            local settings={wantedEnabled=true,wantedSpecies={'goal'}}
+            for _,code in ipairs(locale.option('').values) do
+                locale.set(code)
+                local tr=locale.t
+                local row=view.model(raw,db,settings,{goals={goal=plan}}).rows[1]
+                local text={}
+                for _,section in ipairs(row.sections) do
+                    assert(not section.text:find('%z'))
+                    text[section.label]=section.text
+                end
+                local name=tr('龙系','Dragon family')..' (< E)'
+                assert(text[tr('按系别预留的亲本','Parent reserves by family')]==
+                    tr('%s　需要 %d 只，符合 %d 只，已预留 %d 只','%s   Needed %d · Eligible %d · Reserved %d'):format(name,1,3,1))
+                assert(text[tr('直接所需的亲本','Direct parents')]:find(name,1,true))
+                assert(text[tr('后续合成计划','Planned later steps')]=='1. A × '..name..' → Target')
+            end
+        """)
+
     def test_route_details_separate_selected_pairs_from_future_generations(self):
         vm = test_entry.EntryTest.entry_vm(self)
         vm.execute(r"""
@@ -73,14 +125,19 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             for i,n in ipairs({35,36,37,38,39,120,380,576}) do
                 local row=data[n]
                 db.species[row[1]]={name=row[1],rank=row[3]}
-                if i<=6 then s=assert(store:setWanted(row[1],'add',s.generation)) end
+                if i<=2 then s=assert(store:setWanted(row[1],'add',s.generation)) end
             end
             db.species.duplicate={rank='X',name='Other form',catalogId=data[576][1]}
             local model=view.model(raw,db,s)
-            assert(#model.pool==6 and #model.rows==8 and #store:read().wantedSpecies==8)
-            assert(#view.achieved(raw,s,db)==0 and #view.completedModel({'gift'},db).rows==0)
+            local function countSelected(model)
+                local n=0
+                for _,r in ipairs(model.rows) do if r.facets.selected then n=n+1 end end
+                return n
+            end
+            assert(countSelected(model)==2 and #model.rows==8 and #store:read().wantedSpecies==4)
+            for _,r in ipairs(model.rows) do assert(r.id~='gift') end
             local policy=prefs.policy(s,db,{})
-            assert(#policy.wantedSpecies==6 and policy.keptSpecies==nil)
+            assert(#policy.wantedSpecies==2 and policy.keptSpecies==nil)
             assert(not store:setWanted('old','add',s.generation,db))
             assert(not store:setWanted('duplicate','add',s.generation,db))
             assert(store:read().generation==s.generation)
@@ -88,9 +145,9 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
                 s=assert(store:setWanted(data[n][1],'add',s.generation,db))
             end
             s=assert(store:read())
-            assert(#s.wantedSpecies==8 and #view.model(raw,db,s).pool==8 and s.keptSpecies==nil)
+            assert(#s.wantedSpecies==4 and countSelected(view.model(raw,db,s))==4 and s.keptSpecies==nil)
             db.species[data[380][1]].rank='A'
-            assert(#view.model(raw,db,s).pool==7 and #prefs.policy(s,db,{}).wantedSpecies==7)
+            assert(countSelected(view.model(raw,db,s))==3 and #prefs.policy(s,db,{}).wantedSpecies==3)
         """)
 
     def test_story_encounters_never_replace_playable_entries_or_recipes(self):
@@ -149,21 +206,26 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
                     raw.registered[id]=true
                     assert(not view.allowed(raw,db,id))
                 end
-                assert(#view.achieved(raw,prefs)==0)
                 local rows=view.model(raw,db,prefs).rows
                 assert(#rows==expected,code)
                 for _,r in ipairs(rows) do
                     assert(not forms[r.id] and r.rank==r.cells[1].text)
                     raw.registered[r.id]=true
                 end
-                assert(#view.model(raw,db,prefs).rows==0)
+                local completed=view.model(raw,db,prefs)
+                assert(completed.defaultFacet=='collected' and #completed.rows==expected)
+                for _,r in ipairs(completed.rows) do assert(r.facets.collected and #r.actions==0) end
                 -- Equal localized text alone must never hide two playable IDs.
                 for _,n in ipairs({380,384}) do
                     local id=data[n][1]
                     db.species[id].name='same'
                     raw.registered[id]=nil
                 end
-                assert(#view.model(raw,db,prefs).rows==2)
+                local pending=0
+                for _,r in ipairs(view.model(raw,db,prefs).rows) do
+                    if r.facets.unselected then pending=pending+1 end
+                end
+                assert(pending==2)
             end
         """)
 
@@ -171,7 +233,6 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
         vm = test_entry.EntryTest.entry_vm(self)
         vm.execute(r"""
             local store=require('synthesis_settings').open()
-            local view=require('wanted_view')
             local boss='ボス_愁嘆の魔巣_'
             local s,x='邪黒鳥テペル','真邪黒鳥テペル'
             local body='DQMSET1 13 17 50 1 1\n1\t@settings.enableWanted\n'..
@@ -185,24 +246,24 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             assert(f:write(data)); assert(f:close())
             local settings=assert(store:read())
             f=assert(io.open(store.path..'.1','rb')); assert(f:read('*a')==data); f:close()
-            assert(settings.generation==13 and #settings.wantedSpecies==3 and settings.keptSpecies==nil)
+            assert(settings.generation==13 and not settings.wantedEnabled and #settings.wantedSpecies==0)
             assert(settings.overrides.talent==2 and not settings.overrides['@settings.keepSpecies.'..boss..s])
-            local db={species={[s]={rank='S',name='S name'},[x]={rank='X',name='X name'}}}
-            local raw={registered={[s]=true}}
-            local model=view.model(raw,db,settings)
-            assert(#model.rows==1 and model.rows[1].facets.selected and #model.pool==2)
-            assert(#view.achieved(raw,settings)==1)
-            for i,item in ipairs(model.pool) do
-                assert((item.id==s or item.id==x) and item.done==(item.id==s))
-                assert(item.rank==(item.id==x and 'X' or item.id==s and 'S' or ''))
-            end
-            assert(store:setWanted(boss..x,'add',13).generation==13)
-            settings=assert(store:setWanted('old','remove',13))
-            assert(#settings.wantedSpecies==2 and settings.keptSpecies==nil)
-            settings=assert(store:setWanted(s,'remove',14))
+            local db={species={[s]={rank='S',name='S name'},[x]={rank='X',name='X name'}},skills={}}
+            local registered={[s]=true}
+            assert(not store:setWanted(x,'add',13,db,registered))
+            settings=assert(store:enableWanted(true,13))
+            assert(#settings.wantedSpecies==3 and settings.keptSpecies==nil)
+            local active=require('synthesis_settings').policy(settings,db,{},registered).wantedSpecies
+            assert(#active==1 and active[1]==x)
+            assert(not store:setWanted(s,'remove',14,db,registered))
+            assert(not store:setWanted(s,'add',14,db,registered))
+            assert(store:setWanted(boss..x,'add',14,db,registered).generation==14)
+            settings=assert(store:setWanted('old','remove',14))
+            settings=assert(store:setWanted(s,'remove',15))
             assert(#settings.wantedSpecies==1 and settings.wantedSpecies[1]==x)
-            settings=assert(store:enableWanted(false,15))
-            assert(view.model(raw,db,settings).pool==nil and store:read().wantedSpecies[1]==x)
+            settings=assert(store:enableWanted(false,16))
+            assert(not settings.wantedEnabled and #store:read().wantedSpecies==0)
+            assert(#store:enableWanted(true,17).wantedSpecies==0)
         """)
 
     def test_collected_entries_stay_out_of_planning_in_every_language(self):
@@ -225,7 +286,8 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
                     db.species[id]={rank=entry[3],name=assert(names.species[id],id)}
                 end
                 local page=view.model(raw,db,settings)
-                assert(#page.rows==0 and #page.pool==0,code)
+                assert(#page.rows>8 and page.defaultFacet=='collected' and #page.actions==0,code)
+                for _,r in ipairs(page.rows) do assert(r.facets.collected and #r.actions==0,code) end
                 local unseen=view.model({registered={},monsters={}},db,settings)
                 assert(#unseen.rows>8,code)
                 for _,r in ipairs(unseen.rows) do
@@ -250,23 +312,26 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             local s=assert(store:read())
             f=assert(io.open(store.path..'.1','rb')); assert(f:read('*a')==data); f:close()
             assert(s.generation==15 and s.maxPlus==29 and s.protectTeam and s.protectFavorite)
-            assert(s.wantedEnabled and s.wantedSpecies[1]=='target' and s.overrides.talent==3)
+            assert(not s.wantedEnabled and #s.wantedSpecies==0 and s.overrides.talent==3)
             assert(s.keptSpecies==nil and s.protectX==nil and store.setKept==nil)
             for id in pairs(s.overrides) do assert(id=='talent',id) end
             local db={species={target={rank='X',catalogId='ケイローン'}},skills={talent={}}}
             local p=prefs.policy(s,db,{})
-            assert(p.keptSpecies==nil and p.thresholds.talent==3 and p.wantedSpecies[1]=='target')
+            assert(p.keptSpecies==nil and p.thresholds.talent==3 and #p.wantedSpecies==0)
             assert(not store:quota('@settings.keepSpecies.species1',1))
+            assert(not store:quota('@settings.rareEntryConsent',1))
             s=assert(store:pauseQuotas(true))
             assert(s.generation==16 and not next(prefs.policy(s,db,{}).thresholds))
             f=assert(io.open(store.path..'.0','rb')); local saved=f:read('*a'); f:close()
             assert(not saved:find('@settings.keepSpecies.',1,true) and not saved:find('@settings.protectX',1,true))
             local again=assert(prefs.open():read())
-            assert(again.quotasPaused and again.wantedEnabled and again.wantedSpecies[1]=='target')
+            assert(again.quotasPaused and not again.wantedEnabled and #again.wantedSpecies==0)
+            again=assert(store:enableWanted(true,again.generation))
+            assert(again.wantedEnabled and again.wantedSpecies[1]=='target')
             assert(again.overrides.talent==3 and again.maxPlus==29 and again.maxPointGap==50)
         """)
 
-    def test_legacy_settings_without_species_lists_preserve_targets_and_skill_limits(self):
+    def test_disabled_legacy_list_never_returns_after_opt_in(self):
         vm = test_entry.EntryTest.entry_vm(self)
         vm.execute(r"""
             local prefs=require('synthesis_settings')
@@ -279,5 +344,98 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             local s=assert(store:read())
             assert(s.keptSpecies==nil and s.generation==15 and s.maxPlus==17)
             s=assert(store:enableWanted(true,s.generation))
-            assert(s.wantedSpecies[1]=='target' and s.overrides.skill==2 and s.wantedEnabled)
+            assert(#s.wantedSpecies==0 and s.overrides.skill==2 and s.wantedEnabled)
+        """)
+
+    def test_eight_target_preferences_migrate_and_conflicting_modes_stay_closed(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute(r"""
+            local prefs=require('synthesis_settings')
+            local store=prefs.open()
+            local function write(two)
+                local body='DQMSET1 15 29 50 1 1\n1\t@settings.enableWanted\n1\t@settings.rareEntryConsent\n3\tskill\n'
+                if two then body=body..'1\t@settings.onlyTwoSkills\n' end
+                for i=8,1,-1 do body=body..'1\t@settings.wanted.goal'..i..'\n' end
+                local h=2166136261
+                for i=1,#body do h=((h~body:byte(i))*16777619)&0xffffffff end
+                local f=assert(io.open(store.path..'.1','wb'))
+                assert(f:write(body..('%08x\n'):format(h))); assert(f:close())
+            end
+            write(false)
+            local s=assert(store:read())
+            assert(s.wantedEnabled and not s.wantedIgnoreLimits and s.overrides.skill==3)
+            assert(table.concat(s.wantedSpecies,',')=='goal1,goal2,goal3,goal4')
+            write(true)
+            s=assert(store:read())
+            assert(not s.wantedEnabled and #s.wantedSpecies==0 and not s.legacyWanted)
+            assert(s.onlyTwoSkills and not store:enableWanted(true,s.generation))
+            local ui=require('wanted_view').model({}, {}, s)
+            assert(not ui.rows and ui.fields[1].disabled and ui.fields[1].onToggle.disabled)
+        """)
+
+    def test_exception_is_opt_in_and_independent_from_normal_filters(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute(r"""
+            local prefs=require('synthesis_settings')
+            local store=prefs.open()
+            local db={species={},skills={}}
+            local raw={registered={},monsters={}}
+            local s=assert(store:enableWanted(true,0))
+            local field=require('wanted_view').model(raw,db,s).fields[2]
+            assert(field.id=='wantedIgnoreLimits' and not field.value and field.onToggle.id=='toggleWantedLimits')
+            assert(not store:setWantedIgnoreLimits(true,0))
+            s=assert(store:setWantedIgnoreLimits(true,s.generation))
+            assert(store:read().wantedIgnoreLimits)
+            assert(not store:quota('@settings.wantedIgnoreLimits',0))
+            local p=prefs.policy(s,db,{},raw.registered)
+            assert(p.wantedIgnoreLimits and p.maxPlus==50 and p.maxPointGap==100 and p.protectMaxPlus)
+            local rules=require('workshop_ui').settings(s)
+            for _,f in ipairs(rules.fields) do if f.id=='onlyTwoSkills' then assert(f.disabled and f.caption) end end
+            local filters={minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,onlyTwoSkills=true}
+            assert(not store:filters(filters)); assert(not store:read().onlyTwoSkills)
+            s=assert(store:enableWanted(false,s.generation))
+            assert(not prefs.policy(s,db,{},raw.registered).wantedIgnoreLimits)
+            assert(not store:setWantedIgnoreLimits(false,s.generation))
+            s=assert(store:filters(filters))
+            assert(s.onlyTwoSkills and not store:enableWanted(true,s.generation))
+            filters.onlyTwoSkills=false
+            s=assert(store:filters(filters)); s=assert(store:enableWanted(true,s.generation))
+            assert(s.wantedIgnoreLimits)
+            s=assert(store:setWantedIgnoreLimits(false,s.generation))
+            assert(not prefs.policy(store:read(),db,{},raw.registered).wantedIgnoreLimits)
+        """)
+
+    def test_bestiary_history_frees_a_slot_even_after_the_monster_was_consumed(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute("""
+            local prefs=require('synthesis_settings')
+            local graph=require('species_route_graph')
+            local store=prefs.open()
+            local db={species={},skills={}}
+            for _,row in pairs(require('species_recipes').species) do
+                db.species[row[1]]={name=row[1],rank=row[3]}
+            end
+            local candidates={}
+            for id in pairs(db.species) do if graph.canPlan(db,id) then candidates[#candidates+1]=id end end
+            table.sort(candidates)
+            local registry={}
+            local s=assert(store:enableWanted(true,0))
+            for i=1,graph.maxGoals do
+                s=assert(store:setWanted(candidates[i],'add',s.generation,db,registry))
+            end
+            local another=candidates[graph.maxGoals+1]
+            assert(not store:setWanted(another,'add',s.generation,db,registry))
+            registry[candidates[1]]=true
+            assert(#prefs.policy(s,db,{},registry).wantedSpecies==graph.maxGoals-1)
+            assert(not store:setWanted(candidates[1],'remove',s.generation,db,registry))
+            assert(not store:setWanted(candidates[1],'add',s.generation,db,registry))
+            s=assert(store:setWanted(another,'add',s.generation,db,registry))
+            assert(#s.wantedSpecies==graph.maxGoals)
+            for _,id in ipairs(store:read().wantedSpecies) do assert(id~=candidates[1]) end
+            local before=s.generation
+            s=assert(store:enableWanted(false,before))
+            assert(not store:setWanted(another,'add',before,db,registry))
+            assert(not store:setWanted(another,'add',s.generation,db,registry))
+            s=assert(store:enableWanted(true,s.generation))
+            assert(#s.wantedSpecies==0 and #prefs.policy(s,db,{},registry).wantedSpecies==0)
         """)

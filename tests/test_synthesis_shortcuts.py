@@ -68,6 +68,31 @@ class ShortcutTests(unittest.TestCase):
             end
         """)
 
+    def test_workshop_hotkeys_cannot_mutate_a_draft_or_confirm_under_the_hub(self):
+        self.vm.execute("""
+            configure('Num 2','F1')
+            keys[98](); retrieve()
+            local view,room=require('search_view'),require('room_view')
+            local editing,covered=true,false
+            view.typing=function() return editing end
+            room.hubVisible=function() return covered end
+            local draft,n=ui,snapshots
+            -- Page keys, Insert, End, Enter, review and remapped search/history
+            -- all go through the registered UE4SS keyboard callbacks.
+            for _,key in ipairs({33,34,45,35,13,9,98,1}) do keys[key]() end
+            assert(ui==draft and not ui.confirm and snapshots==n and started==0)
+            editing=false
+            keys[9](); assert(ui.confirm and ui.confirm.action.id=='all')
+            local review=ui.confirm
+            covered=true
+            for _,key in ipairs({8,13,9,98,1}) do keys[key]() end
+            assert(ui.confirm==review and started==0 and backupGates==0)
+            covered=false
+            keys[13](); assert(ui.confirm==review and started==0)
+            keys[8](); assert(ui==draft and not ui.confirm and backupGates==0)
+            keys[1](); assert(ui.model.screen=='recovery')
+        """)
+
     def test_deferred_preview_refreshes_changed_keys_and_opens_once_after_hub_closes(self):
         self.vm.execute("""
             configure(nil,nil,true)

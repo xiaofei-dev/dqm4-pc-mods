@@ -99,8 +99,10 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
     local quota=safety.budget(stock,policy)
     local claimed, entries, registered = {}, {}, {}
     for _, row in ipairs(rows) do
+        local rowPolicy=safety.forRow(policy,row)
         if row.a == row.b or claimed[row.a] or claimed[row.b] or type(row.skills)~="table" or #row.skills < 1 or #row.skills > 3 or
-            not safety.pair(ids[row.a],ids[row.b],policy,quota,true,row.skills) or not row.species then
+            (row.wantedTarget and snapshot.registered[row.wantedTarget]) or
+            not safety.pair(ids[row.a],ids[row.b],rowPolicy,quota,true,row.skills) or not row.species then
             return nil, tr("配对或亲本状态已变化", "A pairing or parent has changed.")
         end
         local seen, skills, points = {}, {}, {}
@@ -115,14 +117,19 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
         if not materials.permits(policy.materialClaims,ids[row.a],ids[row.b],skills) then
             return nil,tr("所选技能会消耗预留目标的进阶材料", "The selected talents would consume materials reserved for evolution.")
         end
-        local entry={a=row.a,b=row.b,policy=policy,species=row.species,skills=skills,skillPoints=points}
+        local entry={a=row.a,b=row.b,policy=rowPolicy,wantedTarget=row.wantedTarget,species=row.species,skills=skills,skillPoints=points}
         entry.upgradeCount=#(row.upgrades or {})
         if not plannedSpend(row,ids,entry) then return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.") end
         entries[#entries+1] = entry
         claimed[row.a],claimed[row.b] = true,true
     end
     for k,v in pairs(snapshot.registered) do registered[k] = v end
-    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,room=room,expected=values,registered=registered}
+    -- These native identity tokens last only until confirmation. Keep them
+    -- out of the persistent fingerprints used to resume a batch after a restart.
+    local identities={}
+    for id,m in pairs(ids) do identities[id]=m.pairIdentity end
+    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,
+        room=room,expected=values,registered=registered,saveKey=snapshot.saveKey,pairSession=snapshot.pairSession,identities=identities}
 end
 
 function M.cancel(job, reason)
@@ -133,10 +140,16 @@ end
 function M.confirm(job, snapshot, room)
     if job.state ~= "preview" then return false end
     local ids, values = members(snapshot)
-    if room ~= job.room or not values or not equalMap(values,job.expected) or
+    if room ~= job.room or not values or snapshot.saveKey~=job.saveKey or snapshot.pairSession~=job.pairSession or not equalMap(values,job.expected) or
         not equalMap(snapshot.registered,job.registered) then
         return M.cancel(job,tr("牧场或图鉴已变化，请重新搜索", "The paddock or Monsterpedia changed. Search again."))
     end
+    for id,m in pairs(ids) do
+        if m.pairIdentity~=job.identities[id] then
+            return M.cancel(job,tr("牧场或图鉴已变化，请重新搜索", "The paddock or Monsterpedia changed. Search again."))
+        end
+    end
+    job.identities=nil
     for _,row in ipairs(job.rows) do
         if not ids[row.a] or not ids[row.b] then
             return M.cancel(job,tr("配对或亲本状态已变化", "A pairing or parent has changed."))
@@ -151,8 +164,8 @@ local function checkMembers(job,snapshot,ids,values)
     local row=job.rows[job.index]
     if not values or not equalMap(values,job.expected) or not row or not ids[row.a] or not ids[row.b] then return false end
     return materials.permits(job.policy.materialClaims,ids[row.a],ids[row.b],row.skills) and
-        safety.pair(ids[row.a],ids[row.b],job.policy,job.quota,false,row.skills) and
-        safety.pair(ids[row.a],ids[row.b],job.policy,safety.budget(safety.stock(snapshot.monsters),job.policy),false,row.skills) or false
+        safety.pair(ids[row.a],ids[row.b],row.policy,job.quota,false,row.skills) and
+        safety.pair(ids[row.a],ids[row.b],row.policy,safety.budget(safety.stock(snapshot.monsters),job.policy),false,row.skills) or false
 end
 
 function M.recheck(job,snapshot)
@@ -190,7 +203,7 @@ function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPla
             return true,message,"wait"
         end
         if not ok or not accepted then return M.cancel(job,message or tr("游戏未确认本次合成，请检查牧场", "The game has not confirmed this synthesis. Check the paddock.")) end
-        safety.pair(ids[row.a],ids[row.b],job.policy,job.quota,true,row.skills)
+        safety.pair(ids[row.a],ids[row.b],row.policy,job.quota,true,row.skills)
         job.receipt=childId
         return true
     end

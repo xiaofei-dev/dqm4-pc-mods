@@ -63,7 +63,12 @@ function M.make(search, rows, canConfirm, selection,goal)
         if selection then
             lines[1]=(tr("合成搜索　｜　%s　｜　已勾选 %d / %d 对","Synthesis search  |  %s  |  Selected: %d / %d")):format(modeNames[selection.mode],#rows,#display)
         end
+        if search.reused then lines[1]=lines[1].."   ·   "..tr("已沿用上次扫描","Previous scan reused") end
         if p==1 then lines[#lines+1]=priorityView.summary(search.priorities).."   "..tr("F3 配对规则","F3  Pairing rules") end
+        if p==1 then
+            local paused=require("rare_route_status").summary(search)
+            if paused~="" then lines[#lines+1]=paused end
+        end
         if goal then
             local id=goal.target or (search.goal and search.goal.target)
             local label=id and name(search.db.skills[id],id) or tr("目标技能","Target talent")

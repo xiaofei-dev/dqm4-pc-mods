@@ -54,7 +54,11 @@ function M.dragWindow(start,dx,dy,horizontal,vertical)
 end
 
 local function adaptive(model)
-    return model.fitPairs or model.skillCostFilter or model.screen=="wanted"
+    return model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
+end
+
+function M.largeReserves(model,height,width)
+    return model.reserveCards and width and width>=920 and height>=590
 end
 
 function M.fitRows(state,height,width)
@@ -64,11 +68,18 @@ function M.fitRows(state,height,width)
         local m=state.measuredList
         if m and (m.height~=height or m.width~=width) then state.measuredList=nil; m=nil end
         local fallback=state.model.metrics and math.floor((height-302)/40) or math.ceil((height-222)/40)
+        if state.model.roomyPairs then fallback=math.floor((height-351)/52) end
         if state.model.queryable then
-            -- The Monsters page has a toggle and rank filters but no subtab row.
+            -- The second rare-route toggle has a caption above the list.
             local reserve=({wanted=370,goals=392,quotas=366})[state.model.screen] or 366
+            if state.model.screen=="wanted" then
+                reserve=reserve+32
+                if #(state.model.fields or {})>1 then reserve=reserve+55 end
+            end
             if width and width<880 then reserve=reserve+36 end
-            fallback=math.floor((height-reserve)/(state.model.columns and 31 or 40))
+            if M.largeReserves(state.model,height,width) then reserve=322 end
+            local pitch=M.largeReserves(state.model,height,width) and 57 or (state.model.columns and 31 or 40)
+            fallback=math.floor((height-reserve)/pitch)
         end
         local capacity=clamp(m and m.count or fallback,1,64)
         if capacity~=state.pageCapacity then
@@ -89,7 +100,9 @@ function M.fitRows(state,height,width)
 end
 
 function M.measurePairs(state,height,width,available,hasPager)
-    local pitch=state.model.columns and 31 or 40
+    local roomy=state.model.roomyPairs and width and width>=980 and height>=650
+    local pitch=M.largeReserves(state.model,height,width) and 57 or
+        (state.model.roomyPairs and (roomy and 60 or 52) or (state.model.columns and 31 or 40))
     if state.confirm or not adaptive(state.model) or state.measuredList or
         type(available)~="number" or not (available>0 and available<=height) then return false end
     local count=clamp(math.floor(available/pitch),1,64)
@@ -165,6 +178,10 @@ local function values(state)
                     f.min or 0, f.max or tr("允许上限","the limit"), f.allowUnlimited and tr("，或填「不限」",", or enter 'Any'") or "")
             end
             result[f.id] = n
+            if f.checkboxAtMax then
+                local id=f.checkboxAtMax.id
+                result[id]=n==f.max and state.draft[id]==true
+            end
         else
             result[f.id] = v
         end
@@ -180,6 +197,7 @@ local function rulesKey(s)
         local value=s.draft[f.id]
         if f.allowUnlimited and value==tr("不限","Any") then value=f.unlimitedValue or -1 end
         parts[#parts+1]=tostring(value)
+        if f.checkboxAtMax then parts[#parts+1]=tostring(s.draft[f.checkboxAtMax.id]) end
     end
     return table.concat(parts,"|")
 end
@@ -214,8 +232,8 @@ function M.bind(previous, model, dispatch)
     local old = previous and previous.key == key and previous or nil
     if model.saveRules and old and old.model.generation~=model.generation then old=nil end
     local state = {
-        model=model, dispatch=dispatch, key=key, query=old and old.query or "",facet=old and old.facet or "all",
-        rank=old and old.rank or "all",poolOpen=old and old.poolOpen and model.pool~=nil,
+        model=model, dispatch=dispatch, key=key, query=old and old.query or "",facet=old and old.facet or model.defaultFacet or "all",
+        rank=old and old.rank or "all",
         page=old and old.page or 1, pageCapacity=old and old.pageCapacity, listPosition=old and old.listPosition,
         selected=model.selectedId or (old and old.selected), minSkillCost=old and old.minSkillCost or 0,
         draft={}, defaults={}, scopes={},reviewMinCost=old and old.reviewMinCost or 0,
@@ -271,6 +289,18 @@ function M.bind(previous, model, dispatch)
             state.draft[f.id] = old.draft[f.id]
         end
         state.defaults[f.id],state.scopes[f.id] = f.value,scope
+        local check=f.checkboxAtMax
+        if check then
+            local picked=check.value
+            if old and old.scopes[check.id]==scope and old.defaults[check.id]==check.value then
+                picked=old.draft[check.id]
+            end
+            state.draft[check.id]=tonumber(state.draft[f.id])==f.max and picked==true
+            state.defaults[check.id],state.scopes[check.id]=check.value,scope
+        end
+    end
+    if model.roomyPairs and old and (old.model.planKey~=model.planKey or not model.facets) then
+        state.facet,state.page="all",1
     end
     if model.saveRules then state.savedKey=old and old.savedKey or rulesKey(state) end
     return state
@@ -286,6 +316,7 @@ function M.facet(state,id)
     if not find(state.model.facets,id) then return end
     state.measuredList,state.pageTurn=nil,nil
     state.facet=id
+    state.showGoalSearch=nil
     state.page=1
 end
 

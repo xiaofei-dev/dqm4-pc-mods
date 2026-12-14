@@ -18,6 +18,10 @@ class PagedLayoutTests(unittest.TestCase):
                 local model={screen=screen,fitPairs=pair,queryable=not pair,rows={},
                     columns=columns and {} or nil,metrics=pair and {} or nil,
                     skillCostFilter=screen=='quotas' or screen=='goals'}
+                if screen=='wanted' or screen=='routeReserves' then
+                    model=require('workshop_ui').workspace(model)
+                    assert(#model.subtabs==2)
+                end
                 for i=1,n do model.rows[i]={id=i,label='Item '..i} end
                 return P.bind(nil,model,function() error('paging must not dispatch an action') end)
             end
@@ -50,7 +54,7 @@ class PagedLayoutTests(unittest.TestCase):
             local s=make('wanted',53)
             local rect=P.window(s,{height=690,width=996},3840,2160,2)
             P.fitRows(s,rect.height,rect.width)
-            assert(#P.page(s)==10) -- No secondary monster tab consumes a row.
+            assert(#P.page(s)==9) -- The two monster pages share a secondary tab strip.
             -- Available height from the observed 4K row and pager positions.
             local observed=(1800-1127)/(2160/936)
             local usable=P.listSpace(690,348,549,290,141,1)
@@ -63,7 +67,7 @@ class PagedLayoutTests(unittest.TestCase):
 
     def test_all_lists_first_last_and_reverse_including_partial_pages(self):
         self.vm.execute("""
-            for _,screen in ipairs({'preview','wanted','quotas','goals'}) do
+            for _,screen in ipairs({'preview','wanted','routeReserves','quotas','goals'}) do
                 for _,size in ipairs({{440,760,73},{560,920,231},{690,996,291},{900,1300,477}}) do
                     local s=make(screen,83)
                     local pitch=s.model.columns and 31 or 40
@@ -81,9 +85,9 @@ class PagedLayoutTests(unittest.TestCase):
                 local s=make('wanted',53)
                 P.fitRows(s,690,996)
                 P.turnPage(s,1)
-                assert(s.page==2 and s.selected==11)
+                assert(s.page==2 and s.selected==10)
                 P.measurePairs(s,690,996,available,true)
-                assert(s.page==2 and P.page(s)[1].id<=11)
+                assert(s.page==2 and P.page(s)[1].id<=10)
                 P.turnPage(s,-1)
                 assert(s.page==1 and s.selected==1)
                 roundTrip(s)

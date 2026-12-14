@@ -31,17 +31,21 @@ local function indexRows(s,rows)
     s.rows=rows
 end
 
-function M.new(scan,base)
+function M.restore(scan,base,rows)
     local s={scan=scan,base=base,mode="all",cursor=1,held={},excluded={}}
+    indexRows(s,rows)
+    for _,row in ipairs(base) do if not s.byParent[row.a] then s.held[row.a]=true end end
+    return s
+end
+
+function M.new(scan,base)
     local rows=base
     if (scan.withheld or 0)>0 and #base>0 then
         local err
         rows,err=search.subset(scan,base)
         if not rows then return nil,err end
     end
-    indexRows(s,rows)
-    for _,row in ipairs(base) do if not s.byParent[row.a] then s.held[row.a]=true end end
-    return s
+    return M.restore(scan,base,rows)
 end
 
 function M.page(s)

@@ -52,6 +52,30 @@ class ResumeJournalTests(unittest.TestCase):
         function see() return assert(J.open(file):inspect(raw)) end
         """)
 
+    def test_only_confirmed_rare_pair_can_use_overrides_across_recheck_and_restart(self):
+        self.vm.execute("""
+            a.plus,b.unspent=100,500
+            local policy={wantedSpecies={'goal'},wantedIgnoreLimits=true,maxPlus=20,
+                maxPointGap=100,protectMaxPlus=true}
+            local rare,normal=row(a,b),row(c,d)
+            assert(not B.prepare({rare},raw,'room',policy))
+            rare.wantedTarget='other'
+            assert(not B.prepare({rare},raw,'room',policy))
+            rare.wantedTarget='goal'
+            a.favorite=true
+            assert(not B.prepare({rare},raw,'room',policy))
+            a.favorite=false
+            local job=assert(B.prepare({rare,normal},raw,'room',policy))
+            assert(job.rows[1].policy.maxPlus==100 and job.rows[2].policy.maxPlus==20)
+            assert(B.recheck(job,raw))
+            assert(D.start(job,raw,'room',0,j,{}))
+            local report=assert(J.open(file):inspect(raw,policy))
+            assert(#report.pairs==2 and report.pairs[1].wantedTarget=='goal' and report.pairs[1].species=='birth')
+            policy.wantedIgnoreLimits=false
+            report=assert(J.open(file):inspect(raw,policy))
+            assert(#report.pairs==1 and report.pairs[1].a==c.id)
+        """)
+
     def test_publish_failure_in_each_backup_mode_preserves_previous_recovery_and_allows_retry(self):
         self.vm.execute(r"""
             local old=assert(start({row(a,b)}))

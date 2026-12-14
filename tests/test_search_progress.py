@@ -52,6 +52,30 @@ class SearchProgressTests(unittest.TestCase):
             end
         """)
 
+    def test_route_retry_replaces_old_inheritance_count_and_remains_cancellable(self):
+        fixture = test_batch_review_entry.BatchReviewEntryTests()
+        self.addCleanup(fixture.doCleanups)
+        vm = fixture.fixture(mouse=True)
+        vm.execute("""
+            keys[8]()
+            local calls=0
+            package.loaded.pair_search.step=function(s)
+                calls=calls+1
+                s.phase=calls==1 and 'inherit' or 'routes'
+                s.phaseDone,s.phaseTotal=5,6
+                s.routePass,s.routeChecks=2,1580000
+                return false
+            end
+            keys[6](); tick()
+            assert(meter.count=='5 / 6' and not meter.indeterminate)
+            tick()
+            assert(meter.heading:find('规划怪物路线',1,true) and meter.indeterminate)
+            assert(meter.count=='第 2 轮 · 累计检查 1580000 次',meter.count)
+            assert(meter.cancel:find('F8'))
+            keys[8](); tick()
+            assert(not ui and calls==2 and started==0 and backupGates==0)
+        """)
+
     def test_late_steps_are_visible_and_f8_stops_without_starting_a_batch(self):
         fixture = test_batch_review_entry.BatchReviewEntryTests()
         self.addCleanup(fixture.doCleanups)

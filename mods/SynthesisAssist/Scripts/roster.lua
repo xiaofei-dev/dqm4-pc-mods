@@ -11,10 +11,18 @@ end
 local function parse(raw)
     assert(raw:sub(1,8) == "ROSTER2\n" and raw:sub(-1)=="\n", "incomplete or unrecognized roster")
     local monsters, registered, ids = {}, {}, {}
+    local pairSession
     for line in raw:sub(9):gmatch("([^\n]+)\n") do
         local fields={}
         for value in (line.."\t"):gmatch("([^\t]*)\t") do fields[#fields+1]=value end
-        if fields[1]=="K" then
+        if fields[1]=="S" then
+            assert(not pairSession and #fields==2 and fields[2]:match("^[0-9a-f]+$"),"invalid roster session")
+            pairSession=fields[2]
+        elseif fields[1]=="I" then
+            local member=ids[fields[2]]
+            assert(#fields==3 and member and not member.pairIdentity and fields[3]:match("^[0-9a-f]+$"),"invalid parent identity")
+            member.pairIdentity=fields[3]
+        elseif fields[1]=="K" then
             assert(#fields==2, "invalid bestiary row")
             registered[unhex(fields[2])]=true
         else
@@ -24,12 +32,12 @@ local function parse(raw)
             for i=7,9 do
                 assert(fields[i]=="0" or fields[i]=="1","invalid favorite or party flag")
             end
-            ids[id]=true
             local mon={id=id, kind=unhex(fields[3]), experience=assert(tonumber(fields[4])),
                 plus=assert(tonumber(fields[5])), unspent=assert(tonumber(fields[6])),
                 favorite=fields[7]=="1", party=fields[8]=="1", reserve=fields[9]=="1",
                 nickname=unhex(fields[10]), level=assert(tonumber(fields[11])), skills={}}
             mon.protected=mon.favorite or mon.party or mon.reserve
+            ids[id]=mon
             for i=12,#fields do
                 local key,spent=fields[i]:match("^([0-9a-f]+):(%d+)$")
                 assert(key,"invalid skill row")
@@ -40,7 +48,7 @@ local function parse(raw)
     end
     assert(#monsters>0,"empty active roster")
     table.sort(monsters,function(a,b) return #a.id==#b.id and a.id<b.id or #a.id<#b.id end)
-    return {monsters=monsters, registered=registered}
+    return {monsters=monsters, registered=registered,pairSession=pairSession,nativeRoster=true}
 end
 
 -- Only call synchronously on the game thread with the mating screen open.

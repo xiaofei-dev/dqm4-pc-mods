@@ -15,7 +15,9 @@ For a single mod, add `--mod GamePace`, `--mod MinimapExplorer` or `--mod Synthe
 
 ## Regression tests
 
-Run `python tools/glass_brushes.py` to regenerate the five scalable Slate textures before packaging if you edit their design. The mod can use native widget styling when a texture is unavailable.
+The workshop icons are included as PNG files. To rebuild the original vector paths, run `node tools/workshop_glyphs.cjs` with Node 22 and sharp 0.35.5. Use `--check` to compare decoded pixels.
+
+Run `python tools/glass_brushes.py` to regenerate the scalable Slate textures and crest before packaging if you edit their design. The mod can use native widget styling when a texture is unavailable.
 
 For controller, travel or widget changes, see the [cross-project UE4SS regression cases](ue4ss-regressions.md). They use the same test runner as the rest of the suite.
 

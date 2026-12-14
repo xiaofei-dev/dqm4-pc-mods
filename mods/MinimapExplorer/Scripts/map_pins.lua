@@ -158,11 +158,17 @@ local function addMarker(layer, tree, name, world)
         rectangle(icon, tree, 2, 1, 14, 14, DARK, 45)
         rectangle(icon, tree, 4, 3, 10, 10, GOLD, 45)
         rectangle(icon, tree, 7, 6, 4, 4, WHITE, 45)
-    elseif name == 'chest' or name == 'crate' then
-        local color = name == 'crate' and WOOD or GOLD
+    elseif name == 'crate' then
+        -- Keep the wooden cross-braces even if texture loading fails on travel.
+        rectangle(icon, tree, 2, 1, 14, 14, DARK)
+        rectangle(icon, tree, 3.5, 2.5, 11, 11, WOOD)
+        rectangle(icon, tree, 5, 4, 8, 8, DARK)
+        rectangle(icon, tree, 2.5, 7, 13, 2, WHITE, 45)
+        rectangle(icon, tree, 2.5, 7, 13, 2, WHITE, -45)
+    elseif name == 'chest' then
         rectangle(icon, tree, 1, 2, 16, 12, DARK)
-        rectangle(icon, tree, 2.5, 3.5, 13, 3.5, color)
-        rectangle(icon, tree, 2.5, 8.5, 13, 4, color)
+        rectangle(icon, tree, 2.5, 3.5, 13, 3.5, GOLD)
+        rectangle(icon, tree, 2.5, 8.5, 13, 4, GOLD)
         rectangle(icon, tree, 8, 6.5, 2, 3.5, WHITE)
     else
         rectangle(icon, tree, 3.5, 2.5, 11, 11, DARK, 45)

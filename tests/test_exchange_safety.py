@@ -47,6 +47,56 @@ class ExchangeSafetyTests(unittest.TestCase):
             end
         """)
 
+    def test_trial_assignment_tracks_ordered_holders_and_fixed_births(self):
+        self.vm.execute("""
+            local mix=require('species_mix')
+            local policy=require('synthesis_priorities')
+            local known,stock={common=true},{common=3}
+            local prefs=policy.normalize(nil)
+            local layout=policy.layout(prefs,false)
+            local trial=mix.exchangeAssigner(known,stock,nil,prefs,layout)
+            local function edge(id,species)
+                local e={a=id..'1',b=id..'2',children={}}
+                for i,s in ipairs(species) do
+                    e.children[i]={species=s,rank=2,score={coverage=i,retainedPlus=-i}}
+                end
+                return e
+            end
+            local a=edge('a',{'rare','common'})
+            local b=edge('b',{'rare','third'})
+            local c=edge('c',{'third','common'})
+            local d=edge('d',{'rare','common'})
+            local function check(edges,fixed)
+                local original,counts=mix.assignBirths(edges,known,stock,fixed,nil,prefs,layout)
+                local warm,totals=trial(edges,fixed)
+                for _,e in ipairs(edges) do assert(original[e]==warm[e]) end
+                for s,n in pairs(counts) do assert(totals[s]==n) end
+                for s,n in pairs(totals) do assert(counts[s]==n) end
+                return warm
+            end
+            local first=check({a,b,c},{})
+            local preserved={first[a],first[b],first[c]}
+            check({a,b,c},{})
+            check({d,b,c},{})
+            check({b,a,c},{})
+            check({b,c},{rare=1})
+            check({a,b,c},{third=1})
+            check({a,b,c},{})
+            assert(first[a]==preserved[1] and first[b]==preserved[2] and first[c]==preserved[3])
+            -- Exhaust the same cache mid-trial and check both the current
+            -- assignment and subsequent cold trials against a fresh solve.
+            local budget
+            for i=1,16 do
+                local name,value=debug.getupvalue(trial,i)
+                if name=='memo' then budget=value; break end
+            end
+            assert(budget.records[a])
+            budget.remaining=1
+            check({a,b,c},{rare=2})
+            assert(budget.records==nil)
+            check({d,b,c},{})
+        """)
+
     def test_simulated_73_parents_with_20_occupied_partners(self):
         # Two repairable groups, eight stars with only one possible hub,
         # three isolated pairs and nineteen parents without any offer.
