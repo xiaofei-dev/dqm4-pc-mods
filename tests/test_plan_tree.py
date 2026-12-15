@@ -271,20 +271,25 @@ class PlanTreeTests(unittest.TestCase):
             assert(changed.count==5 and changed.materials['5']==d and not changed.materials['6'])
         """)
 
-    def test_all_rare_recipes_in_all_locales_are_navigable_without_internal_keys(self):
+    def test_all_recipes_in_all_locales_are_navigable_without_internal_keys(self):
         self.vm.execute(test_scout_tasks.DATA)
         self.vm.execute("""
             raw.monsters,raw.registered={},{}
             local locale=require('synth_locale')
             local count=0
             for id,m in pairs(db.species) do
-                if G.grade(m.rank)>=8 then
+                if G.canPlan(db,id) then
                     settings.wantedSpecies={id}
                     local items,claims,p=plan(false)
                     for _,code in ipairs(locale.option('').values) do
                         locale.set(code)
                         local t=tree.build(raw,db,id,p.wantedRoute,nil,claims,{moleDlc=false})
-                        assert(#t.rows>=1 and t.steps>0 and t.count==0 and not t.truncated)
+                        assert(#t.rows>=1 and t.steps>=0 and t.count==0 and not t.truncated,id)
+                        if t.steps==0 then
+                            -- A directly scoutable species needs no synthesis.
+                            assert(G.grade(m.rank)<8 and #items==1 and items[1].kind==id,id)
+                            assert(#t.rows==1 and t.rows[1].brief==locale.t('待捕获','To scout'),id)
+                        end
                         for i,r in ipairs(t.rows) do
                             assert(not r.label:find('%z') and not r.brief:find('%z'),m.name)
                             assert(r.number==i)
@@ -294,14 +299,118 @@ class PlanTreeTests(unittest.TestCase):
                                 if n.branch then assert(t.rows[n.branch].portraitKind==n.kind) end
                                 if n.first then check(n.first,depth+1);check(n.second,depth+1) end
                             end
-                            check(r.routePicture,1)
+                            if t.steps>0 then check(r.routePicture,1)
+                            else assert(not r.routePicture) end
                             for _,s in ipairs(r.sections) do assert(not s.text:find('%z')) end
                         end
                         count=count+1
                     end
                 end
             end
-            assert(count==9*48)
+            assert(count==9*571)
+        """)
+
+    def test_locked_direct_goal_unlocks_x_but_preserves_both_parents_for_s_when_five_talents_need_three_slots(self):
+        self.vm.execute(test_scout_tasks.DATA)
+        self.vm.execute("""
+            db.skills={}
+            local god,dragon,orgo,domedi='神さま','しんりゅう','オルゴ・デミーラ','ドメディ'
+            for _,id in ipairs({'A','B','C','D','E'}) do db.skills[id]={name='Talent '..id} end
+            local function scan(targets,lock,spare,level)
+                raw.monsters,raw.registered={},{}
+                add('d',domedi,level or 100).skills={{id='A',points=0},{id='B',points=0}}
+                add('o',orgo,100).skills={{id='C',points=0},{id='D',points=0},{id='E',points=0}}
+                add('f','アントベア',40).skills={{id='F',points=0}}
+                -- Two additional copies free the three inheritance slots for Orgo.
+                if spare=='new' then
+                    add('n',domedi,10).skills={{id='A',points=0},{id='F',points=0}}
+                elseif spare then
+                    add('s','スライム',1).skills={{id='A',points=0},{id='B',points=0}}
+                end
+                settings.wantedSpecies=targets
+                settings.treeLocks=lock and {[god]=true} or {}
+                settings.thresholds={A=1,B=1,C=1,D=1,E=1}
+                local filter=assert(P.prepare(raw,settings))
+                local function native(a,b)
+                    if a..b=='do' or a..b=='od' or a..b=='no' or a..b=='on' then return {god} end
+                    if a..b=='df' or a..b=='fd' then return {domedi} end
+                    return {}
+                end
+                local function preview(a,b)
+                    local skills={}
+                    for _,id in ipairs({a,b}) do
+                        for _,skill in ipairs(filter.byId[id].skills) do skills[#skills+1]=skill end
+                    end
+                    return {slots=3,skills=skills}
+                end
+                local s=assert(P.begin(raw,db,nil,native,preview,nil,filter))
+                s.moleDlc=true
+                for i=1,100 do
+                    local done,rows=P.step(s,100,0.1)
+                    assert(done~=nil,tostring(rows))
+                    if done then return rows,s.wantedRoute,s.wantedRoute.goals[god] end
+                end
+                error('scan stalled')
+            end
+            -- The actual X registration has priority with or without a
+            -- tree lock, whether selected alone or shared with another goal.
+            for _,targets in ipairs({{god},{dragon,god},{god,dragon}}) do
+                for _,lock in ipairs({false,true}) do
+                    local rows,r,p=scan(targets,lock)
+                    assert(#rows==1 and rows[1].species==god and rows[1].wantedFinal)
+                    local losses=0
+                    for _,n in pairs(rows[1].xReserveLoss) do losses=losses+n end
+                    assert(losses==2 and #rows[1].skills==3 and p.ready==1)
+                    local waiting,low,t=scan(targets,lock,false,1)
+                    assert(#waiting==0 and t.blockers.training)
+                end
+            end
+            -- Run the identical recipe as an S target. Neither the shared
+            -- dependency nor cleanup may take the protected parents.
+            db.species[god].rank='S'
+            for _,targets in ipairs({{god},{dragon,god},{god,dragon}}) do
+                local rows,r,p=scan(targets,true)
+                assert(p.blockers.reserve and p.blockedStep.requiredSlots==5 and p.ready==0)
+                assert(p.treeLocked and not p.singleReserve and p.held.o and p.held.d)
+                assert(r.held.o and r.held.d and #rows==0)
+                assert(p.missing==0 and p.remaining==1 and p.recipe and #p.branches==1,
+                    table.concat(targets,'+')..' missing='..p.missing..' remaining='..p.remaining..' branches='..#p.branches)
+                local function checkNames(d)
+                    local text=require('rare_route_status').message(db,d,settings,true,true)
+                    for _,id in ipairs({'A','B','C','D','E'}) do assert(text:find('Talent '..id,1,true),text) end
+                end
+                checkNames(p)
+                for _,dlc in ipairs({false,true}) do
+                    local count=0
+                    for _,section in ipairs(tasks.sections(raw,db,targets,r,dlc,{})) do
+                        for _,m in ipairs(section.members) do
+                            if m.kind==domedi or m.kind==orgo or section.portraitKind==god then
+                                assert(m.kind==domedi and m.mode=='optional' and m.count==1)
+                                count=count+1
+                            end
+                        end
+                    end
+                    assert(count==(dlc and 1 or 0))
+                end
+                local waiting,low,t=scan(targets,true,false,1)
+                assert(#waiting==0 and t.blockers.training and low.held.d and low.held.o)
+                checkNames(t)
+                -- The freshly caught replacement carries one talent that is
+                -- already covered. The original can stay at level 1.
+                local replacement=scan(targets,true,'new',1)
+                assert(#replacement==1 and replacement[1].wantedFinal and replacement[1].species==god)
+                assert(replacement[1].a=='n' or replacement[1].b=='n')
+                local open,_,q=scan(targets,false)
+                assert(not q.treeLocked and q.blockers.reserve)
+                assert(q.held.o and q.held.d)
+                for _,row in ipairs(open) do assert(row.species~=god) end
+                local safe=scan(targets,true,true)
+                assert(#safe==1 and safe[1].wantedFinal and safe[1].species==god)
+                assert(#safe[1].skills==3)
+                local inherited={}
+                for _,id in ipairs(safe[1].skills) do inherited[id]=true end
+                assert(inherited.C and inherited.D and inherited.E)
+            end
         """)
 
     def test_partial_proof_holds_exact_ingredients_through_recovery_and_talent_mode(self):
@@ -359,8 +468,8 @@ class PlanTreeTests(unittest.TestCase):
                 end
                 local open,r=scan(false,false,talent)
                 local p=r.goals[goal]
-                assert(p.singleReserve and not p.treeLocked and not next(p.held,next(p.held)))
-                if talent then assert(#open>1) end
+                assert(p.treeLocked and not p.singleReserve and #open==1)
+                for i=1,4 do assert(p.held[tostring(i)] and r.treeLocksByUid[tostring(i)]) end
                 raw.registered[goal]=true
                 local released,none=scan(true,false,talent)
                 assert(not none and #released==5)

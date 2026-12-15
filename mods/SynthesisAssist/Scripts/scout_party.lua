@@ -10,6 +10,12 @@ end
 
 local function excluded(s,m)
     local p=s.route.scoutPolicy
+    local builds=s.route.buildPolicy
+    local anchor=builds and builds.buildAnchors and builds.buildAnchors[m.id]
+    -- A matching build is already assigned to its slot, even while in
+    -- the party for training. Never replace it with an unrelated copy.
+    -- This affects only the checklist. Breeding still enforces protection.
+    if anchor then return false end
     return team(p,m) or p.protectFavorite~=false and m.favorite or (s.route.blocked or {})[m.id]
 end
 
@@ -50,7 +56,7 @@ function M.pin(s,claims)
         end
     end
     for _,section in ipairs(s.sections) do
-        for _,item in ipairs(section.members) do
+        for _,item in ipairs(section.members or {}) do
             if item.uid then bind(item.uid,section.portraitKind); watch[item.uid]=true end
         end
     end
@@ -80,26 +86,51 @@ end
 function M.compare(s,live)
     local seen,levels,acquired,gained,party,favorites={},{},{},{},{},{}
     local lost,free,low,blocked,moved,fresh={},{},{},{},{},{}
-    local flags,carriers=false,{}
+    local flags,carriers,young,standby=false,{},{},{}
     -- A goal can be registered using a different pair. Check completion
     -- first so a surviving parent is released regardless of roster order.
     for _,m in ipairs(live.monsters) do
+        if seen[m.id] then return end
+        seen[m.id]=m
         if s.original[m.id]~=m.kind then acquired[m.kind]=true end
+        if m.party~=nil or m.reserve~=nil or m.favorite~=nil then
+            flags=true
+            if excluded(s,m) then blocked[m.id]=true end
+        end
     end
     local function active(id) return not (live.registered[id] or acquired[id]) end
-    local function credit(pool,uid,kind)
-        inc(pool,kind)
+    if flags then
+        for uid,owner in pairs(s.assigned) do
+            if active(owner.target) then
+                local m=seen[uid]
+                if not m or m.kind~=s.original[uid] then
+                    -- A release or manual synthesis has changed the tree itself.
+                    -- A field sample has no ancestry for the resulting child.
+                    s.recheck=true
+                    return
+                elseif blocked[uid] and not s.base[uid].blocked then
+                    inc(lost,owner.slot or m.kind)
+                end
+            end
+        end
+    end
+    local carrier=next(lost) and require("species_route_graph").carrier
+    local function credit(pool,uid,kind,level)
         local parents=s.original[uid]==kind and s.pedigree and s.pedigree[uid]
-        if parents and parents[1] and parents[2] then
+        if level and level<s.minimum then
+            if pool~=free or lost[kind] or carrier and parents then
+                young[#young+1]={uid=uid,kind=kind,level=level,parents=parents,spare=pool==free}
+            end
+            return
+        end
+        inc(pool,kind)
+        if carrier and parents and parents[1] and parents[2] then
             carriers[#carriers+1]={pool=pool,kind=kind,parents=parents}
         end
     end
     for _,m in ipairs(live.monsters) do
         local uid,k=m.id,m.kind
-        if seen[uid] then return end
-        seen[uid]=true
         local known=m.party~=nil or m.reserve~=nil or m.favorite~=nil
-        flags=flags or known
         local base=s.original[uid]==k and s.base[uid]
         local assignment=base and s.assigned[uid]
         if base then levels[uid]=m.level end
@@ -113,25 +144,17 @@ function M.compare(s,live)
                 table.insert(fresh[k],uid)
             end
         end
-        if known and excluded(s,m) then
-            blocked[uid]=true
-            if base and not base.blocked then
-                if assignment and active(assignment.target) then inc(lost,assignment.slot or k)
-                elseif base.free and base.eligible and (not base.level or base.level>=s.minimum) then inc(moved,k) end
-            end
+        if blocked[uid] then
+            if base and not base.blocked and base.free and base.eligible and (not base.level or base.level>=s.minimum) then inc(moved,k) end
         elseif not base or known and base.eligible and (base.blocked or assignment and not active(assignment.target)) then
-            local level=m.level or base and base.level
-            if level and level<s.minimum then
-                low[k]=low[k] or {}
-                table.insert(low[k],{uid=uid,level=level})
-            else credit(gained,uid,k) end
-        elseif known and base.free and base.eligible and not base.blocked
-            and (not base.level or base.level>=s.minimum) then credit(free,uid,k) end
+            credit(gained,uid,k,m.level or base and base.level)
+        elseif known and base.free and base.eligible and not base.blocked then
+            credit(free,uid,k,m.level or base.level)
+        end
     end
     -- A matching pedigree fills the vacated slot before an ordinary
     -- species claim can spend the very same survivor a second time.
-    if next(lost) and carriers[1] then
-        local carrier=require("species_route_graph").carrier
+    if carrier then
         for _,m in ipairs(carriers) do
             local slot=carrier(m.parents[1],m.parents[2])
             if (lost[slot] or 0)>0 then
@@ -140,8 +163,34 @@ function M.compare(s,live)
             end
         end
     end
+    -- A spare that was young at scan time can still fill a newly vacant
+    -- slot. Only new/returned stock can also pay the original shopping list.
+    -- Consume each young pedigree once, after checking all adult carriers.
+    local training={}
+    if carrier then
+        table.sort(young,function(a,b)
+            if a.level~=b.level then return a.level<b.level end
+            return a.uid>b.uid
+        end)
+        for i=#young,1,-1 do
+            local m=young[i]
+            local slot=m.parents and m.parents[1] and m.parents[2] and carrier(m.parents[1],m.parents[2])
+            if slot and (lost[slot] or 0)>0 then
+                lost[slot]=lost[slot]-1
+                training[#training+1]=m
+                m.claimed=true
+            end
+        end
+    end
+    for _,m in ipairs(young) do
+        if not m.claimed and (not m.spare or lost[m.kind]) then
+            local pool=m.spare and standby or low
+            pool[m.kind]=pool[m.kind] or {}
+            table.insert(pool[m.kind],m)
+        end
+    end
     return {seen=seen,levels=levels,active=active,gained=gained,flags=flags,party=party,fresh=fresh,
-        favorites=favorites,lost=lost,free=free,low=low,blocked=blocked,moved=moved}
+        favorites=favorites,lost=lost,free=free,low=low,blocked=blocked,moved=moved,standby=standby,training=training}
 end
 
 -- A suggested spare becomes a real shortage only when the original
@@ -169,6 +218,13 @@ end
 function M.replace(s,d,live)
     if not next(d.lost) then return {} end
     local keys,items={},{}
+    local function train(m)
+        s.watch[m.uid]=true
+        items[#items+1]={name=s.db.species[m.kind].name,kind=m.kind,uid=m.uid,count=1,mode="training",
+            location="",threshold=s.minimum,action=tr("练到 %d 级","Train to level %d"):format(s.minimum),
+            reason="Lv."..m.level}
+    end
+    for _,m in ipairs(d.training) do train(m) end
     for id,n in pairs(d.lost) do
         local used=math.min(d.free[id] or 0,n)
         d.free[id],d.lost[id]=(d.free[id] or 0)-used,n-used
@@ -178,13 +234,12 @@ function M.replace(s,d,live)
         d.gained[id],d.lost[id]=(d.gained[id] or 0)-swapped,d.lost[id]-swapped
         -- Settle a young replacement before expanding an unscoutable
         -- parent into lower tiers. That UID can fill only one slot.
-        local young=d.low[id]
-        while d.lost[id]>0 and young and #young>0 do
-            local m=table.remove(young)
-            items[#items+1]={name=s.db.species[id].name,kind=id,uid=m.uid,count=1,mode="training",
-                location="",threshold=s.minimum,action=tr("练到 %d 级","Train to level %d"):format(s.minimum),
-                reason="Lv."..m.level}
-            d.lost[id]=d.lost[id]-1
+        for _,pool in ipairs({d.standby,d.low}) do
+            local young=pool[id]
+            while d.lost[id]>0 and young and #young>0 do
+                train(table.remove(young))
+                d.lost[id]=d.lost[id]-1
+            end
         end
         if d.lost[id]>0 then keys[#keys+1]=id end
     end

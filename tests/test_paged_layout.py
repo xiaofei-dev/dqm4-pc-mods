@@ -20,7 +20,7 @@ class PagedLayoutTests(unittest.TestCase):
                     skillCostFilter=screen=='quotas' or screen=='goals'}
                 if screen=='wanted' or screen=='routeReserves' then
                     model=require('workshop_ui').workspace(model)
-                    assert(#model.subtabs==2)
+                    assert(#model.subtabs==4 and model.subtabs[1].id=='routeReserves')
                 end
                 for i=1,n do model.rows[i]={id=i,label='Item '..i} end
                 return P.bind(nil,model,function() error('paging must not dispatch an action') end)

@@ -22,6 +22,11 @@ function M.current() return current end
 function M.lastBatchLabel()
     return shortcuts.F5.."  "..M.t("上次批次","Last batch")
 end
+function M.reviewStock(after,loss)
+    if after==nil then return end
+    local tr=M.t
+    return (loss and tr("剩 %d 份","%d left") or tr("共 %d 份","%d total")):format(after)
+end
 -- Native labels can be empty or undecodable when a culture table fails to
 -- load. Keep raw names and identifiers intact for journal and roster checks.
 function M.readableName(value)

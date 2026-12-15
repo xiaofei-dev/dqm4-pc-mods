@@ -178,6 +178,23 @@ class LastBatchTests(unittest.TestCase):
             assert(action('all').reviewRows[1].a=='c' and started==0 and #backupCalls==0)
         """)
 
+    def test_closed_route_offers_fresh_f6_without_reusing_or_discarding_the_old_pair(self):
+        vm = test_batch_review_entry.BatchReviewEntryTests.fixture(self,mouse=True)
+        vm.execute("""
+            require('resume_journal').open().inspect=function()
+                return {enabled=true,total=1,completed=0,pairs={},held={},
+                    skippedPairs={{a='c',b='d'}},routeNotice='F6',text='F6'}
+            end
+            for _,entry in ipairs({'keyboard','mouse'}) do
+                keys[5]()
+                assert(ui.model.screen=='recovery' and not pcall(action,'resume'))
+                if entry=='keyboard' then keys[6]() else P.action(ui,action('freshPreview')) end
+                retrieve()
+                assert(ui.model.screen=='preview' and #action('all').reviewRows==2)
+                assert(not ui.confirm and discarded==0 and started==0 and #backupCalls==0)
+            end
+        """)
+
     def test_discard_has_a_separate_confirmation_and_does_not_start_the_batch(self):
         vm = test_batch_review_entry.BatchReviewEntryTests.fixture(self,mouse=True)
         vm.execute("""

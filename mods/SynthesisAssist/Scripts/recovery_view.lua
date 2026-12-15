@@ -62,7 +62,7 @@ function M.build(report,raw,db,held)
         for i,item in ipairs(model.metrics) do stats[i]=item.label.." "..item.value end
         summary[#summary+1]=table.concat(stats,"   ")
     end
-    local blocked=tr("亲本不符合当前筛选或保护规则，已跳过。","These parents no longer meet the current filters or protection rules.")
+    local blocked=report.routeNotice or tr("亲本不符合当前筛选或保护规则，已跳过。","These parents no longer meet the current filters or protection rules.")
     local uncertain=tr("上次加点或合成的结果未确认，请先核对牧场。","Check the paddock first. The previous point allocation or synthesis could not be verified.")
     if #ready>0 then
         model.description=tr("只重算上次未完成的原配对。预览后需再次确认才会开始合成。","Only unfinished pairs from the last batch are recalculated. Review the preview and confirm before synthesis starts.")
@@ -126,7 +126,8 @@ function M.build(report,raw,db,held)
             confirmText=tr("放弃这份旧名单？已完成的合成会保留。","Discard the previous list? Completed syntheses will be kept.")}
     end
     local keys=""
-    if report.foreign then
+    if report.foreign or (report.routeNotice and #ready==0 and not report.damaged) then
+        model.freshPreview=true
         local label=tr("按当前牧场预览","Preview current paddock")
         model.actions[#model.actions+1]={id="freshPreview",label=label}
         keys="\n"..locale.keys("F6").."  "..label

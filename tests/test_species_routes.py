@@ -19,7 +19,7 @@ class SpeciesRouteTests(unittest.TestCase):
                 return {id=id,kind=k,nickname='',level=level or 20,plus=0,unspent=0,favorite=locked,
                     protected=locked==true,skills={{id='t',points=0},{id='u',points=0}}}
             end
-            function source(monsters,rules,offers,wanted,ranks,registered,ancestry,thresholds)
+            function source(monsters,rules,offers,wanted,ranks,registered,ancestry,thresholds,coopRare)
                 local g={rules=rules,carriers={},rank={},outputs={}}
                 local db={species={},skills={},wantedGraph=g}
                 for out,rs in pairs(rules) do
@@ -38,7 +38,7 @@ class SpeciesRouteTests(unittest.TestCase):
                 for i,id in ipairs(wanted) do db.species[id].catalogId=require('species_recipes').species[ids[i]][1] end
                 local raw={monsters=monsters,registered=registered or {},pedigree=ancestry or {}}
                 for _,m in ipairs(monsters) do raw.registered[m.kind]=true end
-                local filter=assert(P.prepare(raw,{maxPlus=3,wantedSpecies=wanted,thresholds=thresholds}))
+                local filter=assert(P.prepare(raw,{maxPlus=3,wantedSpecies=wanted,thresholds=thresholds,coopRare=coopRare}))
                 local scan=assert(P.begin(raw,db,nil,function(a,b)
                     return offers[a..b] or offers[b..a] or {}
                 end,function() return {slots=2,skills={{id='t',points=0},{id='u',points=0}}} end,nil,filter))
@@ -56,7 +56,11 @@ class SpeciesRouteTests(unittest.TestCase):
                             for target,plan in pairs(route.goals) do
                                 if not s.onlyPairs and not s.resume and plan.missing>0 then
                                     local first=next(plan.held)
-                                    assert(plan.singleReserve and (not first or not next(plan.held,first)),target)
+                                    if s.input.parentContext.policy.treeLocks[target] then
+                                        assert(plan.treeLocked and not plan.singleReserve,target)
+                                    else
+                                        assert(plan.singleReserve and (not first or not next(plan.held,first)),target)
+                                    end
                                 end
                                 for uid,slot in pairs(plan.held) do
                                     assert(route.held[uid] and not seen[uid] and type(slot)=='string',
@@ -115,6 +119,7 @@ class SpeciesRouteTests(unittest.TestCase):
                 assert(vm.detail and vm.detailTitle)
                 for _,row in ipairs(vm.rows) do
                     if row.id==id then
+                        vm.ensureDetails(row)
                         local lines={}
                         for _,section in ipairs(row.sections) do
                             lines[#lines+1]=section.label
@@ -342,9 +347,17 @@ class SpeciesRouteTests(unittest.TestCase):
             local settings={wantedEnabled=true,wantedSpecies={'ゾーマ','ケイローン'}}
             local view=require('wanted_view')
             local model=view.model(raw,db,settings)
-            assert(#model.rows==48)
+            assert(#model.rows==580)
             for _,row in ipairs(model.rows) do
-                assert(#row.sections==2 and not row.sections[2].text:find('%z'),row.label)
+                local auto=row.id=='ケイローン' or row.id=='ゾーマ'
+                if not auto and not row.advisory then assert(not row.sections,row.label) end
+                model.ensureDetails(row)
+                if row.advisory then
+                    assert(#row.actions==0 and row.sections[1].text and not model.planTree(row),row.label)
+                else
+                    assert(#row.sections==(auto and 3 or 2) and not row.sections[2].text:find('%z'),row.label)
+                end
+                if auto then assert(row.sections[3].mark=='lock' and row.treeLocked) end
                 if row.id=='ゾーマ' then
                     assert(row.sections[2].label=='Four-grandparent recipe')
                     for _,i in ipairs({523,481,463,585}) do
@@ -717,11 +730,11 @@ class SpeciesRouteTests(unittest.TestCase):
                 end
                 return route,route.goals[target]
             end
-            -- The other side of Chiron is missing. Retain one rare parent.
+            -- Advance the available side of Chiron and retain one other ingredient.
             local a,b,c=mon('a',kind(29)),mon('b',kind(316)),mon('c',kind(307))
             local plan,goal=batch({a,b,c},'a','b',317)
-            assert(#plan.rows==0 and goal.manual and goal.missing>0 and plan.held.b)
-            assert(not plan.held.a and not plan.held.c)
+            assert(#plan.rows==1 and goal.ready==1 and goal.manual and goal.missing==1 and plan.held.c)
+            assert(plan.rows[1].xRouteGoal==target and not plan.held.a and not plan.held.b)
             -- The next roster also gained the other final parent. Do not
             -- use a newborn as if it were already levelled or breed it again.
             local d,e=mon('d',kind(317),1),mon('e',kind(217))
@@ -804,10 +817,17 @@ class SpeciesRouteTests(unittest.TestCase):
                     assert(goal.missing==0 and goal.remaining>=1 and goal.remaining<#raw.monsters,info)
                 else
                     assert(goal.missing>0 and goal.manual and not raw.registered[target],info)
-                    local only=assert(next(route.held),info)
-                    assert(not next(route.held,only) and goal.ready==0 and #rows==9,info)
+                    -- All 19 individuals are needed on the current tree.
+                    -- Breed three pairs and keep the other 13 out of cleanup.
+                    assert(goal.treeLocked and goal.ready==3 and #route.rows==3 and #rows==3,info)
+                    local used={}
                     for _,r in ipairs(rows) do
-                        assert(not r.wantedTarget and r.a~=only and r.b~=only,info)
+                        assert(r.wantedTarget==target and r.xRouteGoal==target,info)
+                        assert(not used[r.a] and not used[r.b],info)
+                        used[r.a],used[r.b]=true,true
+                    end
+                    for _,m in ipairs(raw.monsters) do
+                        assert(route.treeLocksByUid[m.id] and ((not not route.held[m.id])~= (not not used[m.id])),info)
                     end
                     break
                 end
@@ -855,7 +875,7 @@ class SpeciesRouteTests(unittest.TestCase):
             with self.subTest(reverse=reverse):
                 self._run_f_roster(roster[::-1] if reverse else roster, target=585, result=585, expected_births=24)
 
-    def test_19_f_parents_missing_chiron_branch_frees_eighteen_for_cleanup(self):
+    def test_19_f_parents_missing_chiron_branch_advances_and_locks_all_ingredients(self):
         roster = ['金属猎人']*3 + ['彷徨甲胄']*3 + ['空龙']*4 + ['飞猫']*3 + ['龙史莱姆']*3 + ['黑夜妖蝠']*3
         self._run_f_roster(roster, target=576, result=120, expected_births=18)
 
@@ -1636,11 +1656,10 @@ class SpeciesRouteTests(unittest.TestCase):
             assert(not route.held.p and not route.held.q)
         """)
 
-    def test_training_forecast_cannot_credit_an_unpinned_intermediate_birth(self):
+    def test_training_sibling_allows_a_live_shared_intermediate_birth(self):
         self.vm.execute("""
-            -- A is both a selected S rank and an ingredient of X. While S
-            -- is below the level gate, X can forecast P + Q but cannot
-            -- supply that birth to A. A still has its own legal native pair.
+            -- A is both a selected S rank and an ingredient of X. A live
+            -- pair supplies both even while the other parent needs training.
             local rules={A={{'P','Q'}},X={{'A','S'}}}
             for _,targets in ipairs({{'A','X'},{'X','A'}}) do
                 for _,level in ipairs({9,10}) do
@@ -1652,8 +1671,8 @@ class SpeciesRouteTests(unittest.TestCase):
                     assert(rows[1].a=='p' and rows[1].b=='q')
                     assert(not goals.A.manual and goals.A.ready==1)
                     if level<10 then
-                        assert(goals.X.manual and goals.X.ready==0 and goals.X.training.S==1)
-                        assert(rows[1].wantedTarget=='A' and not (goals.A.shared or {}).X)
+                        assert(goals.X.manual and goals.X.ready==1 and goals.X.training.S==1)
+                        assert(rows[1].xRouteGoal=='X' and rows[1].alsoTargets.A and goals.A.shared.X)
                     else
                         assert(not goals.X.manual and goals.X.ready==1 and goals.X.missing==0)
                     end
@@ -1674,14 +1693,11 @@ class SpeciesRouteTests(unittest.TestCase):
                     local a=goals.A
                     assert(goals.Z.ready==1 and not goals.Z.manual)
                     assert(not a.rejected and a.missing==0 and not next(a.needs))
-                    if level==9 then
-                        assert(#rows==1 and rows[1].species=='Z' and not rows[1].alsoTargets)
-                        assert(a.waitingFor=='X' and a.manual and a.ready==0 and a.proposed==0 and a.remaining==2)
-                        assert(not next(a.held) and goals.X.training.S==1)
-                        assert(require('rare_route_status').message(s.db,a):find('X',1,true))
-                    else
-                        assert(#rows==2 and not a.manual and not a.waitingFor and a.ready==1)
-                    end
+                    assert(#rows==2 and not a.manual and not a.waitingFor and a.ready==1)
+                    assert(a.shared.X and a.remaining==2 and goals.X.ready==1)
+                    local mid=rows[1].species=='Mid' and rows[1] or rows[2]
+                    assert(mid.species=='Mid' and mid.xRouteGoal=='X' and mid.alsoTargets.A)
+                    if level==9 then assert(goals.X.training.S==1) end
                 end
             end
         """)

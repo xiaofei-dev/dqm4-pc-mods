@@ -153,17 +153,29 @@ function H.skill(db,id,context,row)
     local lines,stats={},{}
     local cap=count(c.caps and c.caps[id]) or count(db.maxPoints and db.maxPoints[id]) or count(row.cap)
     if cap and cap>0 then stats[#stats+1]=t[1].." "..cap.." SP" end
-    local held=count(row.held) or count(row.stockBefore)
+    local held=count(row.stageHeld) or count(row.held) or count(row.stockBefore)
     if not held and c.stock then held=count(c.stock[id] or 0) end
     if held then stats[#stats+1]=locale.t("持有","Owned").." "..held end
     local policy=c.policy or {}
     local configured=policy.configuredThresholds or policy.thresholds
+    local root=policy.family and policy.family[id] or id
+    local family=policy.families and policy.families[root]
+    local shared=family and #family>1
     local minimum=count(row.quota)
-    if not minimum and configured then minimum=count(configured[id] or 0) end
-    if minimum then stats[#stats+1]=locale.t("预留","Minimum").." "..minimum end
+    if not minimum and configured then minimum=count(configured[root] or 0) end
+    if minimum and not shared then stats[#stats+1]=locale.t("预留","Minimum").." "..minimum end
     if #stats>0 then lines[#lines+1]=table.concat(stats," · ") end
+    if shared then
+        local total=row.stageHeld and count(row.held) or (c.stock and require("parent_policy").poolCount(c.stock,policy,id))
+        local summary={}
+        if total then summary[#summary+1]=locale.t("全线持有","Line total").." "..total end
+        if minimum then summary[#summary+1]=locale.t("全线预留","Line minimum").." "..minimum end
+        if #summary>0 then lines[#lines+1]=table.concat(summary," · ") end
+    end
     if policy.quotasPaused and minimum and minimum>0 then
         lines[#lines+1]=locale.t("预留已暂停。","Reserves are paused.")
+    elseif minimum and minimum>0 and policy.coopRare and (policy.coopRare[root] or policy.coopRare[id]) then
+        lines[#lines+1]=locale.t("若无法保住预留份数，X 级路线也会跳过该配对。","Even X routes skip a pair if it would cost a protected copy.")
     end
     if c.graph then
         if c.language~=lang then c.routes={}; c.language=lang end

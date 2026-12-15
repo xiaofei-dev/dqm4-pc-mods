@@ -44,6 +44,7 @@ local priorityView=require("priority_view")
 local parentPolicy=require("parent_policy")
 local wantedView=require("wanted_view")
 local settings,policy,rawRoster,pageName,editingTree,textPriorities
+local buildState
 local dispatch,problem,dismiss,loadRules
 local moleDlc,scoutOverlay,displayedMoleDlc=true,false
 local scoutPosition="right"
@@ -53,7 +54,7 @@ local batchClock=require("batch_clock")
 local target,choosing,recovery,lastRecovery,routeOpen,lockMenu,discardPrompt
 local pending,run,shownStatus,resumeSearch,readySearch
 local enabled, pc, scene, scan, db, skillIndex, lastReport, sample
-local noticeUntil,hubCovered,hadFocusLoss,hubProbe
+local noticeUntil,returnMenu,hubCovered,hadFocusLoss,hubProbe
 local function log(s) print("[SynthesisAssist] " .. s .. "\n") end
 local function valid(o)
     if not o then return false end
@@ -78,7 +79,7 @@ end
 local function close(keepView,immediate)
     releaseClock("close")
     birthPace.reset()
-    noticeUntil,hubCovered,hadFocusLoss,hubProbe=nil,nil,nil,nil
+    noticeUntil,returnMenu,hubCovered,hadFocusLoss,hubProbe=nil,nil,nil,nil,nil
     padInput:reset()
     padOwner,padSlot=nil,nil
     if not keepView and view.resetPad then pcall(view.resetPad) end
@@ -88,6 +89,7 @@ local function close(keepView,immediate)
     choosing,recovery,lastRecovery,routeOpen=nil,nil,nil,nil
     lockMenu,discardPrompt=nil,nil
     pageName,editingTree,rawRoster,textPriorities=nil,nil,nil,nil
+    buildState=nil
     pc,scene,scan,lastReport,sample = nil,nil,nil,nil,nil
     if keepView~=true then
         room.reset()
@@ -142,11 +144,11 @@ local function registerHub()
     local tab = tr("设置", "Settings")
     local batchTab=tr("批量合成","Batch synthesis")
     local scoutTab=tr("抓怪指引","Scouting guide")
-    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="2.0.4",noPresets=true,
+    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version="2.6.2",noPresets=true,
         description=tr("在野外按 F6 刷新抓怪任务，在空白选亲页按 F6 搜索配对。F8 取消，F5 查看上次批次。","Press F6 in the field to refresh scouting tasks or with both parent slots empty to find pairs. F8 cancels. F5 shows the last batch."),
         tabs={tab,batchTab,scoutTab},options={locale.option(tab,follow.game,follow.firstDefault),
             keyOption(tab,"searchKey",tr("搜索配对 / 刷新任务","Find pairs / Refresh tasks"),
-                tr("在野外按此键，按当前牧场和图鉴目标刷新抓怪、练级任务。空白选亲页仍用于搜索配对。","In the field, refresh scouting and training tasks from your paddock and Monsterpedia goals. At parent selection, search for pairs with both slots empty."),"F6",shortcuts.history),
+                tr("在野外按此键，根据牧场现有怪物和已保存的目标刷新抓怪、练级任务。空白选亲页用于搜索配对。","In the field, refresh scouting and training tasks using your paddock and saved goals. At parent selection, search for pairs with both slots empty."),"F6",shortcuts.history),
             keyOption(tab,"historyKey",tr("上次批次快捷键","Last batch key"),
                 tr("在选亲页查看已完成、跳过和待核实的配对。查看记录不会继续合成。","At parent selection, check completed, skipped and unverified pairs. Opening the record never resumes synthesis."),"F5",shortcuts.search),
             {id="hoverHints",label=hoverActions.setting(),help=hoverActions.description(),tab=tab,kind="bool",default=true,
@@ -183,6 +185,7 @@ local function applyLanguage()
     if locale.set(requestedLanguage) then
         if pc or scan or pending then close(false,true) end
         db,skillIndex,searchCache=nil,nil,{}
+        tracker.invalidate()
         registerHub()
     end
     requestedLanguage=nil
@@ -209,7 +212,9 @@ hub.onApply(function(values, active, changed, first)
     fastBatch=values.fastBatch~=false
     batchFiveX=values.batchFiveX~=false
     if run and (not active or not fastBatch or not batchFiveX) then releaseClock("settings") end
-    if scoutOverlay~=(values.scoutOverlay==true) or not active then tracker.useDefault() end
+    if scoutOverlay~=(values.scoutOverlay==true) or not active or not enabled then
+        tracker.useDefault(active and values.scoutOverlay==true)
+    end
     moleDlc,scoutOverlay=values.moleDlc~=false,values.scoutOverlay==true
     scoutPosition=values.scoutPosition=="left" and "left" or "right"
     if padEnabled~=(values.gamepad~=false) then
@@ -263,8 +268,10 @@ local function finishWithNotice(s,status)
     local historyError=finishBackup(status or "stopped",s)
     if historyError then s=s.."\n"..historyError end
     if run and run.wantedBirths and #run.wantedBirths>0 then
-        s=s.."\n"..tr("已解锁稀有图鉴：%s","Rare entries unlocked: %s"):format(table.concat(run.wantedBirths,tr("、",", ")))
+        s=s.."\n"..tr("已解锁图鉴目标：%s","Monsterpedia goals unlocked: %s"):format(table.concat(run.wantedBirths,tr("、",", ")))
     end
+    local completed=status=="done" and run and run.returnToWorkshop and not run.stopAfter and
+        {world=run.world,report=s,fromPad=run.fromPad,delay=5}
     run=nil
     close()
     if valid(owner) then
@@ -272,14 +279,16 @@ local function finishWithNotice(s,status)
         -- This report passes input to the game. Do not bind B here: the
         -- native screen also receives it. F8 can still dismiss it early.
         noticeUntil=os.time()+12
+        returnMenu=completed
     end
 end
 
 local function display(model)
     if not view.panel or not valid(pc) then return false end
-    if db and (model.screen=="goals" or model.screen=="quotas" or model.screen=="preview") then
+    if db and (model.screen=="goals" or model.screen=="quotas" or model.screen=="preview" or model.screen=="builds") then
         local search=pending and pending.search
-        model.hintData={db=db,index=skillIndex,policy=policy,stock=search and search.originalStock}
+        model.hintData={db=db,index=skillIndex,policy=policy,stock=search and search.originalStock
+            or (rawRoster and rawRoster.monsters and parentPolicy.stock(rawRoster.monsters))}
     end
     local hasRoute=pending and not pending.scopeError and pending.search.goal~=nil
     local ok,shown,err=pcall(view.panel,pc,ui.workspace(model,hasRoute),dispatch)
@@ -328,7 +337,7 @@ local function showPreview()
     local report=p.report
     if view.panel then
         local model=ui.preview(p,Key.TAB and "Tab",moleDlc)
-        tracker.remember(p,model,moleDlc)
+        if not p.search.lineagePreview then tracker.remember(p,model,moleDlc) end
         p.hasRouteReserves=(model.routeReserveCount or 0)>0
         if display(model) then return end
     end
@@ -345,7 +354,7 @@ local function drawLocks()
     local lines={tr("已预留的目标", "Targets with reserved materials")}
     local ids=lockMenu.targets
     if view.panel then
-        local m=ui.materials(lockMenu.raw,db,lockMenu.locks)
+        local m=ui.materials(lockMenu.raw,db,lockMenu.locks,settings and settings.wantedEnabled and settings.wantedSpecies or {})
         if display(m) then return end
     end
     local first=((lockMenu.cursor-1)//8)*8+1
@@ -397,14 +406,20 @@ dismiss=function()
     if run then releaseClock("cancel") end
     if discardPrompt then return dispatch("recovery") end
     if pageName=="settings" then return dispatch("back") end
-    if pageName=="wanted" or pageName=="routeReserves" then return dispatch("back") end
+    if pageName=="builds" then return dispatch("buildBack") end
+    if pageName=="wanted" or pageName=="routeReserves" or pageName=="monsterSettings" then return dispatch("back") end
     if pageName=="status" and not run and not pending then return close(false,true) end
     if pending and pending.textReview then
         pending.textReview=nil
         return showPreview()
     end
     if editingTree and pageName=="quota-"..editingTree and dispatch then return dispatch("quotas") end
-    if choosing or recovery or routeOpen or lockMenu or pageName=="settings" or pageName=="quotas" or editingTree then
+    -- Saving a reserve invalidates the old preview. Follow the same path
+    -- as the preview tab, without entering confirmation or reusing old rows.
+    if not run and not recovery and (pageName=="quotas" or pageName=="goals" or pageName=="locks") then
+        return dispatch("back")
+    end
+    if choosing or recovery or routeOpen or lockMenu or editingTree then
         choosing,recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil,nil
         editingTree,textPriorities=nil,nil
         if pending then return showPreview() end
@@ -443,12 +458,12 @@ local function chooseGoal()
     if choosing then return dismiss() end
     local ok,err=loadRules()
     if not ok then return problem(err) end
-    if settings then policy=prefModule.policy(settings,db,skillIndex) end
+    if settings then policy=prefModule.policy(settings,db,skillIndex,rawRoster and rawRoster.registered) end
     local current=target
     if pending and pending.resume then current=pending.search.config end
     choosing=picker.new(goals.targets(skillIndex,db),current)
     recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil
-    if rawRoster and view.panel and display(goalView.build(choosing,rawRoster,db,skillIndex,current,pending and pending.report,policy and policy.priorities)) then return end
+    if rawRoster and view.panel and display(goalView.build(choosing,rawRoster,db,skillIndex,current,pending and pending.report,policy and policy.priorities,policy and policy.wantedSpecies)) then return end
     showText(pc,{picker.text(choosing)})
 end
 local function hubOwnsInput(discover,owner)
@@ -553,7 +568,21 @@ local function verifyMatingOptions()
     return nil,table.concat(lines,"\n")
 end
 
-local function search(resuming,owner,detected,fromPad)
+local function sameRoster(before,after)
+    if #before.monsters~=#after.monsters or before.saveKey~=after.saveKey or before.pairSession~=after.pairSession then return false end
+    for id,v in pairs(before.registered) do if after.registered[id]~=v then return false end end
+    for id,v in pairs(after.registered) do if before.registered[id]~=v then return false end end
+    local byId={}
+    for _,m in ipairs(before.monsters) do byId[m.id]=m end
+    for _,m in ipairs(after.monsters) do
+        local original=byId[m.id]
+        if not original or original.pairIdentity~=m.pairIdentity or batch.fingerprint(original)~=batch.fingerprint(m) then return false end
+        byId[m.id]=nil
+    end
+    return not next(byId)
+end
+
+local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
     if not enabled or run or scan then return end
     if not owner then owner,detected=searchRoom() end
     if not detected then return end
@@ -573,7 +602,7 @@ local function search(resuming,owner,detected,fromPad)
         -- localization tables are needed to rule out an undersized parent pool.
         local base,why=pairSearch.prepare(snapshot,settings)
         if not base then return problem(why) end
-        if #base.eligible<2 and (#snapshot.monsters==0 or not settings.wantedEnabled) then
+        if #base.eligible<2 and not next(settings.builds or {}) and (#snapshot.monsters==0 or not settings.wantedEnabled) then
             return message((tr("已筛选 %d 只，符合条件 %d 只。至少需要两只达到 %d 级的亲本。\n强化上限 +%d　%s", "Screened %d monsters. %d eligible. At least two parents at level %d or higher are required.\nMaximum plus value +%d. %s.")):format(
                 #snapshot.monsters,#base.eligible,settings.minLevel or 10,parentPolicy.effectiveMax(settings),settings.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents")))
         end
@@ -581,15 +610,28 @@ local function search(resuming,owner,detected,fromPad)
     local rules,reason=loadRules()
     if not rules then return problem(reason) end
     policy=prefModule.policy(settings,db,skillIndex,snapshot.registered)
+    require("build_favorites").refresh(snapshot,policy,db,log)
+    if #policy.wantedSpecies==0 then
+        if not next(policy.builds or {}) then tracker.reset() end
+        require("species_routes").forgetRoutes(db)
+    end
     lastRecovery,err=journal:inspect(snapshot,policy)
     if not lastRecovery then return problem((err or tr("无法读取上次合成记录", "Could not read the last synthesis record."))..tr("\nF5 查看记录处理选项", "\nF5  Review recovery options")) end
     local config=target
+    local pair
+    if onePair then
+        if not resuming and settings.generation==onePair.generation and sameRoster(onePair.raw,snapshot) then
+            pair=pairSearch.lineagePair(snapshot,db,settings,onePair.route,onePair.id)
+        end
+        if not pair then return message(tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again.")) end
+        config=nil
+    end
     if resuming then
         if not lastRecovery.enabled or #lastRecovery.pairs==0 then return message(lastRecovery.text or tr("上次没有可以续做的配对", "There are no unfinished pairs to resume.")) end
         config=lastRecovery.target and lastRecovery.target~="" and {target=lastRecovery.target,copies=lastRecovery.copies} or nil
     end
     local filtered
-    filtered,err = pairSearch.prepare(snapshot,policy,resuming and lastRecovery.remainingOriginalStock or nil)
+    filtered,err = pairSearch.prepare(snapshot,policy,resuming and lastRecovery.remainingOriginalStock or nil,pair)
     if not filtered then return problem(err) end
     local locks,lockError=reserve:inspect(snapshot,config and config.target)
     if not locks then return problem(lockError) end
@@ -625,7 +667,7 @@ local function search(resuming,owner,detected,fromPad)
     log(("roster=%d eligible=%d one/two/three=%s onlyTwoSkills=%s maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s filterSeconds=%.3f"):format(
         total,eligible,table.concat(counts,"/"),tostring(policy.onlyTwoSkills),policy.maxPlus,tostring(policy.maxPointGap),
         tostring(policy.protectTeam),tostring(policy.protectFavorite),tostring(policy.protectMaxPlus),filterSeconds))
-    if eligible < 2 and not config and (total==0 or not settings.wantedEnabled) then
+    if eligible < 2 and not config and not next(policy.builds or {}) and (total==0 or #policy.wantedSpecies==0) then
         return message((tr("已筛选 %d 只，符合条件 %d 只。\n最低 %d 级，强化上限 +%d，%s。\n已排除受保护和预留的亲本。", "Screened %d monsters. %d eligible.\nMinimum level %d, maximum plus value +%d. %s.\nProtected and reserved parents are excluded.")):format(
             total,eligible,policy.minLevel,parentPolicy.effectiveMax(policy),policy.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents")))
     end
@@ -633,7 +675,11 @@ local function search(resuming,owner,detected,fromPad)
         tostring(room.describe(scene)))
     scan,err = pairSearch.begin(snapshot,db,skillIndex,roster.children,roster.skills,roster.childrenBatch,filtered,config)
     if not scan then return problem(err) end
-    if resuming then
+    if pair then
+        local restricted,why=pairSearch.restrict(scan,{pair})
+        if not restricted then return problem(why) end
+        scan.lineagePreview=pair
+    elseif resuming then
         local restricted,why=pairSearch.restrict(scan,lastRecovery.pairs)
         if not restricted then return problem(why) end
         -- These pairs already spent their approved budget. Plan only from
@@ -648,6 +694,7 @@ local function search(resuming,owner,detected,fromPad)
         end
     end
     scan.resume,scan.config=resuming==true,config
+    scan.buildOnly=buildOnly
     if scan.goal and #scan.eligible<filterCounts.eligible then
         filterCounts.target=filterCounts.eligible-#scan.eligible
         filterCounts.eligible=#scan.eligible
@@ -665,7 +712,7 @@ local function search(resuming,owner,detected,fromPad)
     if view.resetPad then view.resetPad() end
     view.close()
     scan.preparePreview=scopes.new
-    if pairSearch.reuse and pairSearch.reuse(scan,searchCache,room.identity(scene,true)) then
+    if not pair and pairSearch.reuse and pairSearch.reuse(scan,searchCache,room.identity(scene,true)) then
         log("reused completed search with identical planning inputs")
     else
         reportScan()
@@ -699,20 +746,6 @@ local function searchVisible(work)
     end
     work.hiddenAt=nil
     return true
-end
-
-local function sameRoster(before,after)
-    if #before.monsters~=#after.monsters or before.saveKey~=after.saveKey or before.pairSession~=after.pairSession then return false end
-    for id,v in pairs(before.registered) do if after.registered[id]~=v then return false end end
-    for id,v in pairs(after.registered) do if before.registered[id]~=v then return false end end
-    local byId={}
-    for _,m in ipairs(before.monsters) do byId[m.id]=m end
-    for _,m in ipairs(after.monsters) do
-        local original=byId[m.id]
-        if not original or original.pairIdentity~=m.pairIdentity or batch.fingerprint(original)~=batch.fingerprint(m) then return false end
-        byId[m.id]=nil
-    end
-    return not next(byId)
 end
 
 local function verifyPreviewInputs(p,detected)
@@ -803,7 +836,14 @@ local function step()
                     for _ in pairs(goal.held) do held=held+1 end
                     log(("monster route goal=%s ready=%d remaining=%d missing=%d rejected=%s attempts=%d held=%d mode=%s"):format(
                         id,goal.ready,goal.remaining,goal.missing,tostring(goal.rejected),scan.wantedRoute.attempts or 1,
-                        held,goal.singleReserve and "single" or "recipe"))
+                        held,goal.treeLocked and "tree" or goal.singleReserve and "single" or "recipe"))
+                    if goal.manual then
+                        local reasons,step={},goal.blockedStep or {}
+                        for reason in pairs(goal.blockers or {}) do reasons[#reasons+1]=reason end
+                        table.sort(reasons)
+                        log(("route waiting goal=%s reasons=%s parents=%s+%s requiredSlots=%s"):format(
+                            id,table.concat(reasons,","),step.a or "-",step.b or "-",step.requiredSlots or "-"))
+                    end
                 end
             end
         end
@@ -818,10 +858,20 @@ local function step()
                     u.total,u.route,u.gap,u.none,u.busy,u.loss,u.batch))
             end
         end
+        if scan.lineagePreview and not pairSearch.matchesLineage(scan.lineagePreview,result) then
+            scan=nil
+            return message(tr("材料已有，但目前的亲本组合不满足配对或预留条件。","You have the materials, but no current pair meets the pairing and reserve requirements."))
+        end
         local scope,err=scan.preparedScope
         scan.preparedScope=nil
         if not scope then scope,err=scopes.new(scan,result) end
         if not scope then return problem(err or tr("无法核对整批预览", "Could not verify the batch preview.")) end
+        -- Apply the explicit build-only selection after cache lookup. The
+        -- regular F6 plan remains complete and independently selectable.
+        if scan.buildOnly then
+            local ok,why=scopes.change(scope,"builds")
+            if not ok then return problem(why) end
+        end
         readySearch={raw=scan.raw,rows=scope.rows,room=scan.roomKey,search=scan,scope=scope,resume=scan.resume}
         -- Discard the gesture that was in progress when the search finished.
         padInput:reset()
@@ -884,6 +934,9 @@ local function beginBatch(reviewRows)
     local current,whySettings=prefs:read()
     if not current then return problem(whySettings) end
     if current.generation~=pending.search.prefsGeneration then return problem(tr("亲本设置或技能预留已修改，请重新搜索", "Parent settings or talent reserves changed. Search again.")) end
+    if pending.search.lineagePreview and not pairSearch.matchesLineage(pending.search.lineagePreview,rows) then
+        return problem(tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again."))
+    end
     local job,err=batch.prepare(rows,pending.raw,roomKey,pending.search.policy,pending.search.originalStock)
     if not job then return problem(err) end
     local raw
@@ -898,12 +951,18 @@ local function beginBatch(reviewRows)
     if not run then return problem(err) end
     require("scan_reuse").clear(searchCache)
     run.backup=backup
+    run.fromPad=pending.search.fromPad
+    -- The last native "Continue synthesis?" choice controls whether the
+    -- empty parent screen will exist at all. The workshop needs that page.
+    run.returnToWorkshop=type(view.panel)=="function" and type(view.canAutoOpen)=="function"
     run.fastBatch=fastBatch
     run.wantClock=fastBatch and batchFiveX
     run.verifyOptions=verifyMatingOptions
     run.startSnapshot=raw
-    if current.wantedEnabled then
-        -- Keep ancestry for future goals until this save has every breedable rare entry.
+    if next(current.builds or {}) then
+        run.trackPedigree=true
+    elseif current.wantedEnabled then
+        -- Keep ancestry for future goals until this save has every breedable entry.
         local graph=require("species_route_graph")
         for id in pairs(db.species) do
             if not raw.registered[id] and graph.canPlan(db,id) then
@@ -1014,6 +1073,7 @@ local function execution()
         local row=run.job.rows[before]
         local species=db.species[row.species]
         if run.job.lastBornId then
+            require("build_favorites").newborn(run.verifiedRoster,run.job,db,log)
             tracker.born()
             if run.trackPedigree then
                 local ok,saved,why=pcall(require("species_routes").remember,run.startSnapshot,run.job.lastBornId,row.species,row.a,row.b,nil,run.verifiedRoster)
@@ -1240,7 +1300,7 @@ local function nav(action,explicitRow)
         elseif action=="toggle" then picker.quantity(choosing,1)
         elseif action=="filter" then picker.quantity(choosing,-1) end
         if pageName=="goals" and view.panel then
-            local m=goalView.build(choosing,rawRoster,db,skillIndex,target,nil,policy and policy.priorities)
+            local m=goalView.build(choosing,rawRoster,db,skillIndex,target,nil,policy and policy.priorities,policy and policy.wantedSpecies)
             if display(m) then return end
         end
         return showText(pc,{picker.text(choosing)})
@@ -1289,7 +1349,7 @@ local function reviewRecovery()
     local model,text,ready=require("recovery_view").build(report,raw,db,held)
     -- F6 and the review button see the same candidates. Neither can start a
     -- batch here, and the journal's authorisation remains unchanged.
-    lastRecovery={enabled=report.enabled,pairs=ready,foreign=report.foreign==true}
+    lastRecovery={enabled=report.enabled,pairs=ready,freshPreview=model.freshPreview}
     log(("history total=%d completed=%d ready=%d held=%d mismatch=%s damaged=%s"):format(
         report.total or 0,report.foreign and 0 or report.completed or 0,#ready,#(report.heldPairs or {}),
         tostring(report.foreign==true),tostring(report.damaged==true)))
@@ -1308,8 +1368,46 @@ local function refreshPrefs()
     if not settings then problem(err); return false end
     local ok,why=loadRules()
     if not ok then problem(why); return false end
-    policy=prefModule.policy(settings,db,skillIndex)
+    policy=prefModule.policy(settings,db,skillIndex,rawRoster and rawRoster.registered)
     return true
+end
+-- The birth can replace both the mating actor and its widgets. Leave the
+-- report passive until two probes see the same empty, actionable parent
+-- page. Never reopen a confirmed preview or start another search here.
+local function returnToWorkshop()
+    local request=returnMenu
+    if not enabled or pc or run or pending or scan or readySearch or pageName then
+        returnMenu=nil
+        return
+    end
+    if request.delay>0 then request.delay=request.delay-1; return end
+    request.delay=5
+    local owner,detected=searchRoom(true)
+    if not detected or hubOwnsInput(true,owner) or not view.canAutoOpen(owner) then
+        request.page=nil
+        return
+    end
+    if owner:GetWorld():GetAddress()~=request.world then return close() end
+    local key=room.identity(detected,true)
+    if not key or key~=request.page then request.page=key;return end
+    -- Some rooms become interactive before the paddock read succeeds.
+    -- Retry only this read during the passive notice, never the birth.
+    local read,raw,why=pcall(roster.snapshot)
+    if not read or not raw then
+        local err=tostring(read and why or raw)
+        if request.lastError~=err then log("workshop return: "..err); request.lastError=err end
+        request.page=nil
+        return
+    end
+    returnMenu,noticeUntil=nil,nil
+    pc,scene,rawRoster=owner,detected,raw
+    if not refreshPrefs() then return end
+    if view.beginParentSession then view.beginParentSession(detected._monster_mating) end
+    padInput:reset()
+    if padEnabled and request.fromPad and view.startPad then view.startPad() end
+    local model=ui.status(request.report)
+    table.insert(model.actions,1,ui.action("settings",tr("配对规则","Pairing rules")))
+    if not display(model) then finishWithNotice(request.report) end
 end
 local function listQuotas()
     if not refreshPrefs() then return end
@@ -1324,10 +1422,12 @@ local function drawWanted(screen,focusGoal)
     local current=pending and pending.search.wantedRoute
     local rows=pending and pending.rows
     local pedigree=pending and pending.search.raw and pending.search.raw.pedigree
+    if not pedigree and rawRoster and settings.wantedEnabled then
+        pedigree=rawRoster.pedigree or require("species_pedigree").known(rawRoster)
+    end
     if screen=="routeReserves" then
-        local m=wantedView.reserves(rawRoster,db,settings,current,rows,pedigree)
-        m.fields=wantedView.controls(settings).fields
-        if m.fields[2] then
+        local m=wantedView.reserves(rawRoster,db,settings,current,rows,pedigree,pending and pending.search)
+        if settings.wantedEnabled or next(settings.builds or {}) then
             m.actions={{id="search",label=tr("扫描牧场","Scan paddock")}}
             m.reserveHint=m.description or m.emptyText or m.title
         end
@@ -1341,7 +1441,8 @@ local function showWanted(screen,focusGoal)
     local err
     settings,err=prefs:read()
     if not settings then return problem(err) end
-    if settings.wantedEnabled then
+    if screen=="monsterSettings" then return display(wantedView.controls(settings)) end
+    if settings.wantedEnabled or (screen=="routeReserves" and next(settings.builds or {})) then
         local ok,why=loadRules()
         if not ok then return problem(why) end
         rawRoster,err=roster.snapshot()
@@ -1351,13 +1452,50 @@ local function showWanted(screen,focusGoal)
     if pending and settings.generation~=pending.search.prefsGeneration then pending=nil end
     return drawWanted(screen,focusGoal)
 end
+local function buildAction(action,id,values)
+    local editor=require("build_view")
+    local focus=action=="viewReserveBuild" and id
+    if action=="builds" or focus then
+        local raw,why=roster.snapshot()
+        if not raw then return problem(why) end
+        rawRoster=raw
+        if not refreshPrefs() then return end
+        require("build_favorites").refresh(raw,policy,db,log)
+        if pending and (pending.search.prefsGeneration~=settings.generation or not sameRoster(pending.raw,raw)) then pending=nil end
+        buildState={favoritesPath=prefs.path,favorites=require("team_favorites").read(prefs.path)}
+        action="builds"
+    elseif not buildState or pageName~="builds" then return end
+    local result,items=editor.action(buildState,action,id,values,settings.builds or {},db,skillIndex)
+    if focus and settings.builds and settings.builds[focus] then buildState.slot=focus end
+    if result=="back" then return dispatch("back") end
+    if result=="search" then
+        target=nil
+        return search(false,nil,nil,nil,nil,true)
+    end
+    if result=="save" then
+        local saved,err=prefs:setBuilds(items,settings.generation,db)
+        if not saved then return problem(err) end
+        settings,pending,resumeSearch=saved,nil,false
+        tracker.invalidate()
+        local live=next(saved.builds or {}) and roster.snapshot()
+        if live then rawRoster=live end
+        policy=prefModule.policy(settings,db,skillIndex,rawRoster.registered)
+        require("build_favorites").refresh(live,policy,db,log)
+    elseif result~="refresh" and result~="tree" then return end
+    local report,bound=require("build_planner").report(settings.builds,rawRoster,db,pending and pending.search,settings)
+    buildState.buildMaxPlus=settings.buildMaxPlus
+    if result=="tree" then
+        return view.openGuide(require("build_tree").guide(rawRoster,db,skillIndex,settings.builds[id],id,report[id],bound))
+    end
+    return display(editor.model(buildState,rawRoster,db,skillIndex,settings.builds or {},report,bound))
+end
 saveRules=function(values)
     if values.maxPointGap==-1 then values.maxPointGap=nil end
     local saved,err=prefs:filters(values)
     if not saved then return nil,err end
     settings,pending=saved,nil
-    tracker.reset()
-    policy=prefModule.policy(saved,db,skillIndex)
+    tracker.invalidate()
+    policy=prefModule.policy(saved,db,skillIndex,rawRoster and rawRoster.registered)
     log(("filters saved minLevel=%d maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s onlyTwoSkills=%s priorities=%s"):format(saved.minLevel,saved.maxPlus,tostring(saved.maxPointGap),
         tostring(saved.protectTeam),tostring(saved.protectFavorite),tostring(saved.protectMaxPlus),tostring(saved.onlyTwoSkills),table.concat(saved.priorities,">")))
     return saved
@@ -1370,7 +1508,35 @@ dispatch=function(action,id,values,reviewRows)
     values=values or {}
     if pending and pending.textReview then return end
     if action=="skills" then action="goals" end
-    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="quotas" or action=="recovery" or action=="wanted" or action=="monsters" or action=="routeReserves" or action=="locks" or action=="route" then
+    -- Gate before clearing the current page or loading the catalog. Keyboard
+    -- shortcuts, controller navigation and the cleanup link use this same path.
+    if action=="allowMonsters" or (action=="hideMonsters" and pageName=="monsterSettings") then
+        local reveal=action=="allowMonsters"
+        if reveal and type(id)~="table" then return end
+        local saved,err=prefs:setMonsterConsent(reveal,reveal and id.generation or settings.generation)
+        if not saved then return problem(err) end
+        -- The first reveal alone changes no pairing inputs. Preserve checked
+        -- rows only across this exact write, never across restored plans.
+        if reveal and pending and pending.search.prefsGeneration==id.generation
+            and not next(saved.wantedSpecies) and not next(saved.builds) then
+            pending.search.prefsGeneration=saved.generation
+        else pending=nil end
+        settings,buildState=saved,nil
+        tracker.invalidate()
+        if db then
+            require("species_routes").forgetRoutes(db)
+            policy=prefModule.policy(saved,db,skillIndex,rawRoster and rawRoster.registered)
+        end
+        action,id=reveal and id.screen or "back",nil
+    end
+    if action=="monsters" or action=="wanted" or action=="routeReserves" or action=="builds" or action=="monsterSettings" then
+        local saved,err=prefs:read()
+        if not saved then return problem(err) end
+        if not saved.monsterConsent then
+            return view.requestConfirmation(wantedView.spoilerPrompt(),{screen=action,generation=saved.generation})
+        end
+    end
+    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="quotas" or action=="recovery" or action=="wanted" or action=="monsters" or action=="routeReserves" or action=="builds" or action=="monsterSettings" or action=="locks" or action=="route" then
         editingTree,choosing,recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil,nil,nil
         textPriorities=nil
     end
@@ -1389,33 +1555,54 @@ dispatch=function(action,id,values,reviewRows)
         end
         return false
     end
+    if type(action)=="string" and action:sub(1,5)=="build" then return buildAction(action,id,values) end
     if action=="search" then return search(resumeSearch==true) end
-    if action=="monsters" or action=="wanted" or action=="routeReserves" then
+    if action=="monsters" or action=="wanted" or action=="routeReserves" or action=="monsterSettings" then
         return showWanted(action)
+    elseif action=="viewReserveBuild" and pageName=="routeReserves" then
+        return buildAction(action,id)
     elseif action=="viewReserveGoal" and pageName=="routeReserves" then
         return showWanted("wanted",id)
-    elseif (action=="enableWanted" or action=="disableWanted") and (pageName=="wanted" or pageName=="routeReserves") then
+    elseif ((action=="enableWanted" or action=="disableWanted") and pageName=="monsterSettings")
+        or (action=="enableWanted" and pageName=="wanted") then
         local saved,err=prefs:enableWanted(action=="enableWanted",settings.generation)
         if not saved then return problem(err) end
         pending=nil
-        tracker.reset()
+        tracker.invalidate()
         if not saved.wantedEnabled then require("species_routes").forgetRoutes(db) end
-        return showWanted()
-    elseif action=="toggleWantedLimits" and (pageName=="wanted" or pageName=="routeReserves") and settings.wantedEnabled then
+        return showWanted(pageName)
+    elseif action=="toggleBuildMaxPlus" and pageName=="monsterSettings" then
+        local saved,err=prefs:setBuildMaxPlus(not settings.buildMaxPlus,settings.generation)
+        if not saved then return problem(err) end
+        pending,resumeSearch=nil,false
+        tracker.invalidate()
+        if db and not saved.buildMaxPlus and next(saved.builds or {}) then
+            local live=roster.snapshot()
+            if live then
+                rawRoster=live
+                require("build_favorites").refresh(live,prefModule.policy(saved,db,skillIndex,live.registered),db,log)
+            end
+        end
+        return showWanted(pageName)
+    elseif action=="toggleWantedLimits" and pageName=="monsterSettings" and settings.wantedEnabled then
         local saved,err=prefs:setWantedIgnoreLimits(not settings.wantedIgnoreLimits,settings.generation)
         if not saved then return problem(err) end
         pending=nil
-        tracker.reset()
+        tracker.invalidate()
         require("species_routes").forgetRoutes(db)
         return showWanted(pageName)
+    elseif action=="lineagePreview" and pageName=="wanted" and pending and settings.wantedEnabled then
+        return search(false,nil,nil,nil,{id=id,raw=pending.raw,route=pending.search.wantedRoute,
+            generation=pending.search.prefsGeneration})
     elseif action=="treeLock" and pageName=="wanted" and settings.wantedEnabled then
         local snapshot,err=roster.snapshot()
         if not snapshot then return problem(err) end
         if not sameRoster(rawRoster,snapshot) then return showWanted("wanted",id) end
+        if db.species[id] and require("species_route_graph").grade(db.species[id].rank)==9 then return showWanted("wanted",id) end
         local saved,why=prefs:setTreeLock(id,not (settings.treeLocks or {})[id],settings.generation,db,snapshot.registered)
         if not saved then return problem(why) end
         pending=nil
-        tracker.reset()
+        tracker.invalidate()
         return showWanted("wanted",id)
     elseif (action=="addWanted" or action=="removeWanted") and pageName=="wanted" and settings.wantedEnabled then
         local snapshot,err=roster.snapshot()
@@ -1424,7 +1611,7 @@ dispatch=function(action,id,values,reviewRows)
         local saved,err=prefs:setWanted(id,action=="addWanted" and "add" or "remove",settings.generation,db,snapshot.registered)
         if not saved then return problem(err) end
         pending=nil
-        tracker.reset()
+        tracker.invalidate()
         return showWanted()
     elseif action=="settings" then
         if not refreshPrefs() then return end
@@ -1439,21 +1626,24 @@ dispatch=function(action,id,values,reviewRows)
         return search(resumeSearch)
     elseif action=="quotas" then return listQuotas()
     elseif action=="toggleQuotas" and pageName=="quotas" then
-        local saved,err=prefs:pauseQuotas(not policy.quotasPaused)
+        local saved,err=prefs:pauseQuotas(not policy.quotasPaused,settings.generation)
         if not saved then return problem(err) end
         pending=nil
+        tracker.invalidate()
         return listQuotas()
     elseif action=="editQuota" and pageName=="quotas" and db.skills[id] then
+        id=parentPolicy.key(policy,id)
         editingTree=id
-        local defaults=prefModule.policy({overrides={}},db,skillIndex)
-        return display(ui.quota(id,db.skills[id].name,policy.configuredThresholds[id] or 0,defaults.thresholds[id] or 0,policy.quotasPaused))
+        return display(ui.quota(id,db.skills[id].name,policy.configuredThresholds[id] or 0,policy.suggested[id] or 0,
+            policy.quotasPaused,policy.coopRare[id],policy.families[id]~=nil))
     elseif (action=="applyQuota" or action=="defaultQuota") and editingTree and pageName=="quota-"..editingTree then
         local n=action=="applyQuota" and values.copies or nil
         if action=="applyQuota" and math.type(n)~="integer" then return problem(tr("请输入 0 到 99 的整数", "Enter a whole number from 0 to 99.")) end
-        local saved,err=prefs:quota(editingTree,n)
+        local saved,err=prefs:quota(editingTree,n,policy.families[editingTree],settings.generation)
         if not saved then return problem(err) end
         log("skill reserve saved "..db.skills[editingTree].name.."="..tostring(n or "default"))
         pending=nil
+        tracker.invalidate()
         return listQuotas()
     elseif action=="goals" then return chooseGoal()
     elseif action=="cleanup" and pageName=="goals" then target=nil; return search(false)
@@ -1480,7 +1670,7 @@ dispatch=function(action,id,values,reviewRows)
     elseif action=="locks" then return openMaterials()
     elseif action=="route" then return showGoalRoute()
     elseif action=="recovery" then return reviewRecovery()
-    elseif action=="freshPreview" and recovery and lastRecovery and lastRecovery.foreign then
+    elseif action=="freshPreview" and recovery and lastRecovery and lastRecovery.freshPreview then
         return search(false)
     elseif action=="resume" and recovery and lastRecovery and #(lastRecovery.pairs or {})>0 then return search(true)
     elseif action=="discard" and recovery and lastRecovery and lastRecovery.enabled then
@@ -1519,9 +1709,16 @@ function shortcuts.find(owner,detected,page)
     if readySearch then return openResults(owner,detected,false) end
     if view.beginParentSession then view.beginParentSession(detected._monster_mating) end
     if pageName=="settings" then return editPriorities("save") end
+    if pageName=="builds" then
+        if buildState and buildState.draft then return end
+        -- The search shortcut is the combined plan on every roster page.
+        -- Only the explicit Preview builds button narrows the selection.
+        target=nil
+        return search(false,owner,detected)
+    end
     if pageName=="goals" and view.acceptTarget and view.acceptTarget() then return end
     if choosing then target=picker.choice(choosing); return search(false,owner,detected) end
-    if recovery and lastRecovery and lastRecovery.foreign then return search(false,owner,detected) end
+    if recovery and lastRecovery and lastRecovery.freshPreview then return search(false,owner,detected) end
     if recovery and (not lastRecovery or #(lastRecovery.pairs or {})==0) then return end
     -- Repeating F6 must match Search again even outside the recovery page.
     search(recovery==true or resumeSearch==true,owner,detected)
@@ -1674,8 +1871,10 @@ local function updateFrame()
     tracker.tick(enabled and tracker.enabled(scoutOverlay) and not (pc or scene or run or scan or readySearch or noticeUntil),
         moleDlc,hubOwnsInput,log,scoutPosition,prefs,reserve,journal)
     if noticeUntil and os.time()>=noticeUntil then
-        noticeUntil=nil
+        noticeUntil,returnMenu=nil,nil
         if not (pc or scene or pending or scan or run or pageName) then view.close() end
+    elseif returnMenu then
+        returnToWorkshop()
     end
     if pc and not run then
         local ok,blocked=pcall(checkHub)
@@ -1688,8 +1887,8 @@ local function updateFrame()
         showPreview()
         return false
     end
-    -- This Hub choice affects only scouting suggestions. Reuse the exact
-    -- scan and checked rows, and never interrupt a confirmation or a batch.
+    -- Update scouting suggestions without changing an approved pair.
+    -- The next scan can reprice missing ingredients for this DLC setting.
     if displayedMoleDlc~=moleDlc and pc and not run and not scan and
         (pageName=="wanted" or pageName=="routeReserves" or (pageName=="preview" and pending)) and
         not (view.confirming and view.confirming()) then
@@ -1747,4 +1946,4 @@ LoopInGameThreadWithDelay(16,function()
     end
     return false
 end)
-log("2.0.4 build 066 synthesis search loaded")
+log("2.6.2 build 089 synthesis search loaded")

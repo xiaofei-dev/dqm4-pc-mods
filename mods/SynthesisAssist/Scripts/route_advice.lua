@@ -131,7 +131,11 @@ local function prepare(c,plan,target)
     local requests,counts,seen,exact={},{},{},{}
     local practice=require("scout_training")
     local training,optional={},{}
-    local shortcuts,skip,covered,committed=paths.shortcuts(c,plan)
+    -- Only the workshop's checked goal policy authorizes spending reserves.
+    -- A registered X used by a different route has no preference of its own.
+    local policy=(c.route and c.route.scoutPolicy) or c.settings
+    local xRoute=policy and policy.xGoals and policy.xGoals[target] and c.registered and not c.registered[target]
+    local shortcuts,skip,covered,committed=paths.shortcuts(c,plan,xRoute)
     if committed and c.ledger and c.ledger.claims then
         c.ledger.claims.walked[target]=true
     end
@@ -211,7 +215,13 @@ local function prepare(c,plan,target)
                     for _,tag in ipairs({"reserve","allocated"}) do
                         if left>0 and why[tag] then
                             local n=math.min(left,counts and counts[tag] or left)
-                            optional[#optional+1]={id=id,n=n,optional=tag}
+                            if tag=="reserve" and xRoute then
+                                -- Charge available copies once, retaining any
+                                -- real shortfall shared with another goal.
+                                request(id,remaining(id,n))
+                            else
+                                optional[#optional+1]={id=id,n=n,optional=tag}
+                            end
                             left=left-n
                         end
                     end
@@ -328,12 +338,13 @@ end
 
 -- Defer family choices so even a later goal's fixed species is counted
 -- before an earlier goal can spend it as an interchangeable parent.
-function M.batch(c,targets,goals,final,ledger)
+local function evaluate(c,targets,goals,final,ledger)
     local pending,results={},{}
     c.ledger,c.familyQueue=ledger,{}
     if ledger.field then
         ledger.unlocks={}
         targets=paths.fieldOrder(c,targets)
+        paths.pinLineages(c,targets)
     end
     -- Record only the individuals actually charged by this walk. A shortcut
     -- can discard entire branches of the original recipe.
@@ -372,5 +383,42 @@ function M.batch(c,targets,goals,final,ledger)
         results[id]=finish(c,goals[id],pending[id]) or false
     end
     return results
+end
+
+-- A cheap family recipe can quote the same monster for several leaves.
+-- Settle the whole inventory before accepting it over direct scouting.
+-- Keep both walks isolated, including paid catches from the live tracker.
+function M.batch(c,targets,goals,final,ledger)
+    if not (ledger.field and c.graph.rank[targets[1]]==9 and #c.monsters>0) then
+        return evaluate(c,targets,goals,final,ledger)
+    end
+    local function copy(t)
+        local result={}
+        for k,v in pairs(t) do result[k]=v end
+        return result
+    end
+    local function forecast(preferReady)
+        local trial=copy(ledger)
+        trial.preferReady,trial.used,trial.claims=preferReady,copy(ledger.used),{}
+        if ledger.claims and ledger.claims.paid then trial.claims.paid=copy(ledger.claims.paid) end
+        local result=evaluate(c,targets,goals,final,trial)
+        local catches=trial.claims.incomplete and math.huge or 0
+        for _,advice in pairs(result) do
+            for _,item in ipairs(advice and advice.items or {}) do
+                if item.mode~="training" then catches=catches+item.count end
+            end
+        end
+        return {ledger=trial,result=result,catches=catches}
+    end
+    local best=forecast(true)
+    if best.catches>0 then
+        local direct=forecast(false)
+        if direct.catches<best.catches then best=direct end
+    end
+    c.ledger=best.ledger
+    if ledger.claims then
+        for k,v in pairs(best.ledger.claims) do ledger.claims[k]=v end
+    end
+    return best.result
 end
 return M

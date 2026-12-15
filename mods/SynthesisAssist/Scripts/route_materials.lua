@@ -11,23 +11,36 @@ local M={}
 function M.sample(s)
     if s.goal or s.onlyPairs or s.resume or not s.wantedRoute then return end
     local held=s.wantedRoute.held
+    local assigned,pins=s.wantedRoute.taskSlots or {},s.wantedRoute.pedigreePins or {}
     local pool={}
     for _,d in pairs(s.wantedRoute.goals) do
-        for uid in pairs(d.deferred or {}) do
-            if held[uid] and d.held[uid] then pool[uid]={} end
+        for uid,spec in pairs(d.deferred or {}) do
+            if held[uid] and d.held[uid] then
+                local m=s.byId and s.byId[uid]
+                pool[uid]={n=0,kind=spec.carry and m and m.kind}
+            end
         end
     end
     if not next(pool) then return end
     local function owner(e)
         if not e.routeOnly then
-            if not held[e.b] then return pool[e.a] end
-            if not held[e.a] then return pool[e.b] end
+            if not held[e.b] and not assigned[e.b] and not pins[e.b] then return pool[e.a] end
+            if not held[e.a] and not assigned[e.a] and not pins[e.a] then return pool[e.b] end
         end
     end
     for i,e in ipairs(s.input.pairs) do
         if i%256==0 then s.input.pulse() end
         local p=owner(e)
-        if p then p.n=(p.n or 0)+1 end
+        if p then
+            -- Anchor the sample at a witnessed same-species offer. A rare
+            -- legal carry should not fall between two sample positions.
+            if p.kind and not p.first then
+                for _,v in ipairs(e.children or {}) do
+                    if v.species==p.kind then p.first=p.n;break end
+                end
+            end
+            p.n=p.n+1
+        end
     end
     local sample={}
     for i,e in ipairs(s.input.pairs) do
@@ -36,7 +49,7 @@ function M.sample(s)
         if p then
             local j=p.i or 0
             p.i=j+1
-            if j*16%p.n<16 then sample[#sample+1]=e end
+            if (j-(p.first or 0))*16%p.n<16 then sample[#sample+1]=e end
         end
     end
     return sample
@@ -46,7 +59,7 @@ local function burden(s,skills,quota)
     local n=0
     for _,t in ipairs(skills) do
         local id=type(t)=="table" and t.id or t
-        if s.input.terminal[id] or quota[id]==0 then n=n+1 end
+        if s.input.terminal[id] or quota[safety.key(s.input.parentContext.policy,id)]==0 then n=n+1 end
     end
     return n
 end
@@ -87,7 +100,8 @@ local function roles(s,free,eligible,quota)
     end
     local spares={}
     for _,m in ipairs(s.eligible) do
-        if carrier(m.id) or (route.pedigreePins or {})[m.id] then free[m.id]=nil
+        -- A checklist credit is already committed, even without a hard lock.
+        if carrier(m.id) or (route.pedigreePins or {})[m.id] or (route.taskSlots or {})[m.id] then free[m.id]=nil
         elseif free[m.id] then spares[#spares+1]=m end
     end
     table.sort(spares,function(a,b) return a.id<b.id end)
@@ -97,12 +111,13 @@ local function roles(s,free,eligible,quota)
             if seen[uid] then result[uid]=nil
             elseif spec and eligible[uid] and route.held[uid] and not g.carriers[slot]
                 and not carrier(uid) and not (route.pedigreePins or {})[uid]
+                and not d.treeLocked and not (s.input.parentContext.policy.treeLocks or {})[target]
                 and not d.gateTrainingById and not d.shared and not shared[target]
                 and not (d.blockers and d.blockers.reserve and not spec.loose) then
                 local m=s.byId[uid]
                 local cost=burden(s,m.skills,quota)
                 local role={id=uid,kind=m.kind,target=target,goal=d,slot=slot,mate=spec.mate,spares={},
-                    carry=spec.loose and not spec.mate and d.missing>0}
+                    carry=(spec.loose or spec.carry) and not spec.mate and (d.missing or 0)>0}
                 local family={}
                 if spec.family and graph.familySlot(slot) then
                     for _,r in ipairs(g.rules[slot] or {}) do family[r[1]]=true end
@@ -131,6 +146,11 @@ local function rebind(route,role,other)
     route.held[uid],d.held[uid]=nil,nil
     if other then
         route.held[other],d.held[other]=true,role.slot
+    else
+        -- Keep exactly one checklist credit across preview, exclusion and
+        -- confirmation. The replacement is not a live parent this batch.
+        route.taskSlots=route.taskSlots or {}
+        route.taskSlots[uid]=role.kind
     end
     for _,group in pairs(d.supplyHolds or {}) do
         if group[uid] then
@@ -199,7 +219,8 @@ function M.invalid(s,rows)
             known=known or priority.known(s.raw,s.input.previousBirths) or {}
             local original=s.byId[r.materialParent]
             local skills=r.materialSpare and s.byId[r.materialSpare].skills or r.skills
-            if not quota or not worthwhile(s,r,original,known) or burden(s,skills,quota)>burden(s,original.skills,quota)
+            if not quota or (not r.materialSpare and r.species~=original.kind)
+                or not worthwhile(s,r,original,known) or burden(s,skills,quota)>burden(s,original.skills,quota)
                 or (r.materialMate and not safety.pair(s.byId[r.materialMate],s.byId[r.materialSpare],
                     s.input.parentContext.policy,quota)) then
                 invalid=invalid or {}

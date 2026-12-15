@@ -53,6 +53,7 @@ class RepeatScanTests(unittest.TestCase):
                 end
                 s.filterCounts=require('parent_policy').explain(raw.monsters,filter.policy,locks)
                 s.preparePreview=scopes.new
+                s.moleDlc=moleDlc
                 return s,search.reuse(s,cache,room)
             end
             function run(hit)
@@ -379,9 +380,18 @@ class RepeatScanTests(unittest.TestCase):
             assert(not direct.routeReused)
             checkActive(direct,rows)
             checkActive(run(true))
+            -- Changing DLC availability can change which branch needs
+            -- breeding. Never borrow a checked X route from another mode.
+            moleDlc=false
+            local changed,active=run(false)
+            assert(not changed.routeReused)
+            checkActive(changed,active)
+            moleDlc=true
+            checkActive(run(true))
             policy.treeLocks={q=true}
-            local locked,held=run(false)
-            assert(locked.routeReused and locked.wantedRoute.goals.q.treeLocked)
+            -- X trees are locked with or without a saved manual preference.
+            local locked,held=run(true)
+            assert(locked.reused and locked.wantedRoute.goals.q.treeLocked)
             checkActive(locked,held)
             locked.wantedRoute.goals.q.manual=true
             local routes=require('species_routes')
@@ -389,7 +399,7 @@ class RepeatScanTests(unittest.TestCase):
             assert(not locked.routeHint.plans.q)
             policy.treeLocks={}
             local restored,base=run(true)
-            assert(not restored.wantedRoute.goals.q.treeLocked)
+            assert(restored.wantedRoute.goals.q.treeLocked)
             assert(restored.routeHint.plans.q)
             routes.forgetPlan(db,'q')
             assert(not restored.routeHint.plans.q)
@@ -433,7 +443,26 @@ class RepeatScanTests(unittest.TestCase):
             raw.registered.q=true
             local completed,finished=run(false)
             assert(#completed.wanted==0 and #finished==0 and completed.total==0)
+            -- Abandon F5 and reopen the same ranch with the saved
+            -- selection still present. Only ordinary rules may apply.
+            subset=nil
+            policy.wantedIgnoreLimits=true
+            policy.treeLocks={q=true}
+            policy.xGoals={q=true}
+            raw.monsters[1].plus=100
+            local normal,clean=run(false)
+            local rules=normal.input.parentContext.policy
+            assert(not normal.wantedRoute and not normal.queryParents and not normal.unlockCandidate)
+            assert(not next(rules.treeLocks) and not next(rules.xGoals))
+            assert(not rules.wantedIgnoreLimits and #rules.wantedSpecies==0)
+            assert(#clean==1 and not clean[1].wantedTarget and not clean[1].xReserveLoss)
+            assert(#assert(search.subset(normal,active))==1)
+            assert(not search.firstOnly(normal,active[1].wantedTarget and active[1] or active[2]))
+            assert(run(true).reused)
+            -- Reopening an earlier save must enable X planning again.
             raw.registered.q=nil
+            checkActive(run(false))
+            subset={{a='a',b='b',species='q',wantedTarget='q'}}
             policy.wantedSpecies={}
             local removed,finished=run(false)
             assert(#removed.wanted==0 and #finished==0 and removed.total==0)

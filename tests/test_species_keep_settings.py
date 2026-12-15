@@ -168,7 +168,8 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
                 ['共闘ボス_ブオーン']=314,['ボス_タイジュ_グルゴーマ2']=604,
                 ['闘技場_共闘_S']=572}
             local expected=0
-            for _,s in pairs(data) do if s[3]=='S' or s[3]=='X' then expected=expected+1 end end
+            for _ in pairs(data) do expected=expected+1 end
+            assert(expected==580)
             local source=require('local_names_en').species
             StaticFindObject=function() end
             LoadAsset=function(path)
@@ -263,7 +264,8 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             assert(#settings.wantedSpecies==1 and settings.wantedSpecies[1]==x)
             settings=assert(store:enableWanted(false,16))
             assert(not settings.wantedEnabled and #store:read().wantedSpecies==0)
-            assert(#store:enableWanted(true,17).wantedSpecies==0)
+            local restored=assert(store:enableWanted(true,17))
+            assert(#restored.wantedSpecies==1 and restored.wantedSpecies[1]==x)
         """)
 
     def test_collected_entries_stay_out_of_planning_in_every_language(self):
@@ -286,13 +288,21 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
                     db.species[id]={rank=entry[3],name=assert(names.species[id],id)}
                 end
                 local page=view.model(raw,db,settings)
-                assert(#page.rows>8 and page.defaultFacet=='collected' and #page.actions==0,code)
+                assert(#page.rows==580 and page.defaultFacet=='collected' and #page.actions==0,code)
                 for _,r in ipairs(page.rows) do assert(r.facets.collected and #r.actions==0,code) end
                 local unseen=view.model({registered={},monsters={}},db,settings)
-                assert(#unseen.rows>8,code)
+                assert(#unseen.rows==580,code)
+                local advisory=0
                 for _,r in ipairs(unseen.rows) do
-                    assert(r.label==names.species[r.id] and r.actions[1].id=='addWanted',code)
+                    assert(r.label==names.species[r.id] and r.facets.unselected,code)
+                    if require('species_route_graph').canPlan(db,r.id) then
+                        assert(r.actions[1].id=='addWanted',code)
+                    else
+                        advisory=advisory+1
+                        assert(not r.actions[1] or r.actions[1].disabled,code)
+                    end
                 end
+                assert(advisory==9)
             end
         """)
 
@@ -369,7 +379,7 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             s=assert(store:read())
             assert(not s.wantedEnabled and #s.wantedSpecies==0 and not s.legacyWanted)
             assert(s.onlyTwoSkills and not store:enableWanted(true,s.generation))
-            local ui=require('wanted_view').model({}, {}, s)
+            local ui=require('wanted_view').controls(s)
             assert(not ui.rows and ui.fields[1].disabled and ui.fields[1].onToggle.disabled)
         """)
 
@@ -378,17 +388,19 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
         vm.execute(r"""
             local prefs=require('synthesis_settings')
             local store=prefs.open()
-            local db={species={},skills={}}
+            local db={species={T={rank='S',name='Goal',catalogId='竜王'}},skills={}}
             local raw={registered={},monsters={}}
             local s=assert(store:enableWanted(true,0))
-            local field=require('wanted_view').model(raw,db,s).fields[2]
+            local field=require('wanted_view').controls(s).fields[2]
             assert(field.id=='wantedIgnoreLimits' and not field.value and field.onToggle.id=='toggleWantedLimits')
             assert(not store:setWantedIgnoreLimits(true,0))
             s=assert(store:setWantedIgnoreLimits(true,s.generation))
             assert(store:read().wantedIgnoreLimits)
             assert(not store:quota('@settings.wantedIgnoreLimits',0))
             local p=prefs.policy(s,db,{},raw.registered)
-            assert(p.wantedIgnoreLimits and p.maxPlus==50 and p.maxPointGap==100 and p.protectMaxPlus)
+            assert(not p.wantedIgnoreLimits and p.maxPlus==50 and p.maxPointGap==100 and p.protectMaxPlus)
+            s=assert(store:setWanted('T','add',s.generation,db,raw.registered))
+            assert(prefs.policy(s,db,{},raw.registered).wantedIgnoreLimits)
             local rules=require('workshop_ui').settings(s)
             for _,f in ipairs(rules.fields) do if f.id=='onlyTwoSkills' then assert(f.disabled and f.caption) end end
             local filters={minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,onlyTwoSkills=true}
@@ -448,6 +460,47 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             s=assert(store:setTreeLock('T',true,s.generation,db,{}))
             s=assert(store:enableWanted(false,s.generation))
             assert(not next(store:read().treeLocks))
+            assert(store:enableWanted(true,s.generation).treeLocks.T)
+        """)
+
+    def test_live_x_exceptions_end_on_registration_without_changing_s_or_saved_preferences(self):
+        vm = test_entry.EntryTest.entry_vm(self)
+        vm.execute("""
+            local prefs=require('synthesis_settings')
+            local store=prefs.open()
+            local db={skills={},species={x={rank='X',name='Chiron',catalogId='ケイローン'},
+                s={rank='S',name='Dragonlord',catalogId='竜王'}}}
+            local raw={registered={},monsters={}}
+            local s=assert(store:enableWanted(true,0))
+            s=assert(store:setWanted('s','add',s.generation,db,raw.registered))
+            s=assert(store:setTreeLock('s',true,s.generation,db,raw.registered))
+            s=assert(store:setWanted('x','add',s.generation,db,raw.registered))
+            s=assert(store:setWantedIgnoreLimits(true,s.generation))
+            local function inspect()
+                local p=prefs.policy(s,db,{},raw.registered)
+                local picker={items={{}},cursor=1,copies=1}
+                local model=require('goal_view').build(picker,raw,db,{},nil,nil,nil,s.wantedSpecies)
+                local detail=model.goalSections(model.rows[1])
+                local locks=require('workshop_ui').materials(raw,db,{targets={}},s.wantedSpecies)
+                assert(locks.sections[2].text==detail[2].text)
+                return p,detail[1].text,detail[2].text
+            end
+            require('synth_locale').set('en')
+            local both,goals,skills=inspect()
+            assert(both.treeLocks.x and both.treeLocks.s and both.xGoals.x and both.wantedIgnoreLimits)
+            assert(goals:find('X goals go first',1,true) and skills:find('selected X goal',1,true))
+            raw.registered.x=true
+            local one,left,tip=inspect()
+            assert(one.wantedIgnoreLimits and not next(one.xGoals) and one.treeLocks.s and not one.treeLocks.x)
+            assert(#one.wantedSpecies==1 and one.wantedSpecies[1]=='s')
+            assert(left:find('Dragonlord',1,true) and not tip:find('selected X goal',1,true))
+            raw.registered.s=true
+            local none,empty,restored=inspect()
+            assert(not none.wantedIgnoreLimits and not next(none.treeLocks) and #none.wantedSpecies==0)
+            assert(empty:find('No selected goals',1,true) and restored==tip)
+            local unchanged=store:read()
+            assert(unchanged.generation==s.generation and unchanged.wantedIgnoreLimits)
+            assert(unchanged.treeLocks.s and #unchanged.wantedSpecies==2)
         """)
 
     def test_bestiary_history_frees_a_slot_even_after_the_monster_was_consumed(self):
@@ -482,5 +535,5 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             assert(not store:setWanted(another,'add',before,db,registry))
             assert(not store:setWanted(another,'add',s.generation,db,registry))
             s=assert(store:enableWanted(true,s.generation))
-            assert(#s.wantedSpecies==0 and #prefs.policy(s,db,{},registry).wantedSpecies==0)
+            assert(#s.wantedSpecies==graph.maxGoals and #prefs.policy(s,db,{},registry).wantedSpecies==graph.maxGoals)
         """)

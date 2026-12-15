@@ -19,23 +19,25 @@ local function signature(s)
     local filter=s.input.parentContext
     local eligible={}
     for _,m in ipairs(s.eligible) do eligible[m.id]=true end
-    if #s.wanted>0 and not s.raw.pedigree then
+    local builds=next(filter.policy.builds or {})~=nil
+    if (#s.wanted>0 or builds) and not s.raw.pedigree then
         s.raw.pedigree=require("species_pedigree").known(s.raw)
     end
     local scope=encode({save=s.raw.saveKey,session=s.raw.pairSession,registered=s.raw.registered,
         pedigree=s.raw.pedigree,locks=filter.blocked,stock=filter.stock})
-    -- Tree locks and scouting sources are applied AFTER checking the route.
-    -- All other rules, including reserve claims and order, affect its search.
+    -- Tree locks are applied after checking the route. On X routes a DLC
+    -- scout can also replace a missing branch during the search itself.
     local policy={}
     for k,v in pairs(filter.policy) do if k~="treeLocks" then policy[k]=v end end
     local plan=encode({policy=policy,goal=s.goal and {s.goal.target,s.goal.copies},wanted=s.wanted})
+    if next(filter.policy.xGoals or {}) then plan=plan..encode(s.moleDlc~=false) end
     local options=plan..encode({treeLocks=filter.policy.treeLocks,moleDlc=s.moleDlc~=false})
     local parts={}
     for i,m in ipairs(s.raw.monsters) do
         -- Even screened-out carriers contribute to species and talent stock.
         -- Wanted routes also consider trainable parents below the level floor.
         local data={id=m.id,kind=m.kind,individual=m.pairIdentity,eligible=eligible[m.id],allowed=s.input.roster[i].allowed,skills={}}
-        if eligible[m.id] or #s.wanted>0 or s.goal then
+        if eligible[m.id] or #s.wanted>0 or s.goal or builds then
             data.level,data.plus=m.level,m.plus
             data.free,data.effective=m.unspent,s.byId[m.id].unspent
             data.team,data.reserve,data.favorite,data.protected=m.party,m.reserve,m.favorite,m.protected
@@ -105,6 +107,7 @@ function M.lookup(s,cache,roomKey)
     cache.last,saved.used=saved,cache.serial
     local data=copy(saved.data,{})
     s.wantedRoute,s.withheld,s.exchange,s.discovery=data.route,data.withheld,data.exchange,data.discovery
+    s.buildReport=data.buildReport
     if data.hint then require("species_routes").rememberHint(s,data.hint) end
     s.materialReuse,s.refill=data.materialReuse,data.refill
     if s.filterCounts then s.filterCounts.pairStats=data.stats end
@@ -148,6 +151,7 @@ function M.store(s)
     end
     local g=s.goal
     local data={base=scope.base,selected=scope.rows,route=s.wantedRoute,hint=s.routeHint,
+        buildReport=s.buildReport,
         materialReuse=s.materialReuse,refill=s.refill,
         withheld=s.withheld,exchange=s.exchange,discovery=s.discovery,
         stats=s.filterCounts and s.filterCounts.pairStats,inherited={},

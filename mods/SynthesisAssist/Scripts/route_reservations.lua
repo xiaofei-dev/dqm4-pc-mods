@@ -1,10 +1,10 @@
--- The solver binds an entire candidate tree to price its missing ingredients.
--- Those bindings are evidence for the shopping list, not blanket permission
--- to withhold every leaf from ordinary pairing.
+-- Keep the exact bindings of active X trees and explicitly locked S
+-- trees. Only incomplete, unlocked S goals use the one-parent fallback.
 local graph=require("species_route_graph")
 local M={}
 
 local function missing(d,isX)
+    if d.finishedLineage then return false end
     if d.feasibility and d.feasibility.impossible then return true end
     if d.recruit and d.recruit.targetMissing then return true end
     -- A failed native offer is a gap too. A complete tree waiting for
@@ -36,8 +36,11 @@ function M.commit(scan)
     end
     for _,r in ipairs(route.rows) do busy[r.a],busy[r.b]=true,true end
     local held,paused={},{}
+    -- Preserve exact parents even when a blocked pair has no drawable branch.
+    -- tree_lock.apply prunes unused subtrees after route selection.
+    local locks=(route.scoutPolicy or {}).treeLocks or {}
     for target,d in pairs(route.goals) do
-        if missing(d,x(target)) then paused[#paused+1]=target
+        if not locks[target] and missing(d,x(target)) then paused[#paused+1]=target
         else
             for uid in pairs(d.held) do
                 if not busy[uid] and route.held[uid] then held[uid]=true end
@@ -64,8 +67,8 @@ function M.commit(scan)
                 if prefer(candidate,best) then best=candidate end
             end
         end
-        -- Only allow a swap to an existing equivalent spare. Never rely on
-        -- an unborn child to replace the one remaining parent.
+        -- An ordinary loose ingredient may return as its own species
+        -- after verification. Exact ancestry must stay on the living UID.
         local spec=best and d.deferred and d.deferred[best.id]
         d.singleReserve=true
         d.held,d.deferred,d.familyLeaves={},nil,nil
@@ -73,7 +76,9 @@ function M.commit(scan)
             d.held[best.id]=best.slot
             held[best.id]=true
             if spec and not spec.mate and not spec.family then
-                d.deferred={[best.id]={loose=false}}
+                local carry=(d.missing or 0)>0 and not g.carriers[best.slot] and not d.gateTrainingById
+                    and not (g.gates and g.gates[best.slot]) and not (g.lineage and g.lineage[best.slot])
+                d.deferred={[best.id]={loose=false,carry=carry or nil}}
             end
         end
         for _,r in ipairs(d.familyReserves or {}) do

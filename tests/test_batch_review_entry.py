@@ -40,8 +40,11 @@ class BatchReviewEntryTests(unittest.TestCase):
             local db={skills={},species={p={name='史莱姆',rank='G'},
                 done={name='Completed goal',rank='X',catalogId='ケイローン'}},counts={kinds=2,skills=5,skillPoints=5}}
             for id,name in pairs(names) do db.skills[id]={name=name} end
-            package.loaded.catalog={load=function() return db end}
-            package.loaded.upgrade_plan={new=function() return {upgradeable={}} end}
+            package.loaded.catalog={load=function() return db end,skillKey=require("catalog").skillKey}
+            package.loaded.upgrade_plan={new=function()
+                return {upgradeable={},caps={hp1=100,hp2=150,hp3=200,fire=150,wind=150},terminal={},
+                    recipes={nextSkills={hp1={'hp2'},hp2={'hp3'}},special={}}}
+            end}
             local function mon(id,tree)
                 return {id=id,kind='p',nickname='',level=50,plus=0,unspent=0,protected=false,
                     skills={{id=tree,points=0}}}
@@ -132,6 +135,10 @@ class BatchReviewEntryTests(unittest.TestCase):
                 error('no action '..id)
             end
             if mouse then
+                view.requestConfirmation=function(action,id)
+                    P.action(ui,action,id)
+                    return ui.confirm~=nil
+                end
                 view.panel=function(_,model,dispatch)
                     ui=P.bind(ui,model,dispatch); return true
                 end
@@ -233,6 +240,24 @@ class BatchReviewEntryTests(unittest.TestCase):
                     assert(started==1 and #consumed==2 and backupGates==1)
                 """)
 
+    def test_shared_reserve_screen_back_after_edit_rescans_without_submitting(self):
+        self.fixture(mouse=True).execute("""
+            ui.dispatch('quotas')
+            assert(ui.model.screen=='quotas' and #ui.model.rows==3)
+            ui.dispatch('editQuota','hp1')
+            assert(ui.model.screen=='quota-hp3' and ui.model.fields[1].value==0)
+            keys[8]()
+            assert(ui.model.screen=='quotas')
+            ui.dispatch('editQuota','hp3')
+            ui.dispatch('applyQuota',nil,{copies=1})
+            local prefs=assert(require('synthesis_settings').open():read())
+            assert(prefs.overrides.hp3==1 and not prefs.overrides.hp1)
+            assert(ui.model.screen=='quotas' and started==0)
+            local before=snapshots
+            keys[8]();retrieve()
+            assert(snapshots>before and started==0 and not ui.confirm)
+        """)
+
     def test_monster_category_preserves_pending_batch_selection_on_return(self):
         self.fixture(mouse=True).execute("""
             ui.dispatch('toggle','a')
@@ -245,7 +270,11 @@ class BatchReviewEntryTests(unittest.TestCase):
                 error('missing navigation '..id)
             end
             navigate('monsters',ui.model.tabs)
-            assert(ui.model.screen=='wanted' and #ui.model.subtabs==2)
+            assert(ui.confirm and ui.confirm.action.id=='allowMonsters')
+            P.confirm(ui,false)
+            assert(ui.model.screen=='preview' and action('all').reviewRows[1].a=='c')
+            navigate('monsters',ui.model.tabs); P.confirm(ui,true)
+            assert(ui.model.screen=='wanted' and #ui.model.subtabs==4 and ui.model.subtabs[3].id=='builds')
             navigate('routeReserves',ui.model.subtabs)
             assert(ui.model.screen=='routeReserves' and not ui.model.rows)
             keys[8]()
@@ -481,7 +510,7 @@ class BatchReviewEntryTests(unittest.TestCase):
             recoveryEnabled=true
             keys[5](); keys[6](); remaining()
             keys[6](); remaining()
-            ui.dispatch('wanted'); keys[6](); remaining()
+            ui.dispatch('wanted'); assert(ui.confirm); P.confirm(ui,true); keys[6](); remaining()
             ui.dispatch('wanted'); ui.dispatch('search'); remaining()
 
             local prefs=require('synthesis_settings').open()
@@ -670,6 +699,10 @@ class BatchReviewEntryTests(unittest.TestCase):
             setScouting(false,true);tick()
             assert(count==start+1)
             ui.dispatch('wanted')
+            assert(ui.confirm and ui.confirm.action.id=='allowMonsters')
+            P.confirm(ui,true)
+            assert(store:read().generation==generation+1)
+            generation=store:read().generation
             assert(seen.wanted==false)
             setScouting(true,false);tick()
             assert(seen.wanted==true and ui.model.screen=='wanted')

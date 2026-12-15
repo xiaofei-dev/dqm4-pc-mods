@@ -11,8 +11,22 @@ local speciesGraph = require("species_route_graph")
 local reuse=require("scan_reuse")
 local pairCache=require("pair_cache")
 local M = {}
+-- Rechecking a selection cannot turn a cleanup pair into a build.
+-- Keep the exact approved intermediate as well as the finished species.
+local function bindBuildPins(s,rows)
+    if not s.buildSlots then return end
+    s.buildPins={}
+    for _,r in ipairs(rows) do
+        if r.buildSlot then
+            local required={}
+            for id in pairs(r.buildRequired) do required[id]=true end
+            s.buildPins[r.buildSlot]={a=r.a,b=r.b,species=r.species,final=r.buildFinal,required=required}
+        end
+    end
+end
 function M.reuse(s,cache,roomKey)
     if not reuse.lookup(s,cache,roomKey) then return false end
+    bindBuildPins(s,s.preparedScope.base)
     s.preferTwo=s.input.smart and not (s.goal or s.onlyPairs or s.resume)
     -- The saved scope holds only values. Reattach the extra inheritance
     -- requirements to these exact parent IDs for F9 and filter edits.
@@ -28,11 +42,73 @@ end
 local grade=speciesGraph.grade
 M.grade=grade
 
+-- A separate, opt-in preview for the final two living carriers. No other
+-- pair may spend the lower defaults. A manual floor and the last copy of
+-- each reserved talent are still protected. Nothing is written to prefs.
+function M.lineagePair(raw,db,settings,route,id,pedigree)
+    local plan=route and route.goals[id]
+    if not (plan and plan.finishedLineage and plan.manual and plan.missing==0
+        and plan.blockers.reserve and plan.blockedStep and route.scoutPolicy)
+        or raw.registered[id] or settings.quotasPaused then return end
+    local step=plan.branches[1]
+    if not step or step.out~=id or plan.branches[2] then return end
+    local a,b=step.leftUid,step.rightUid
+    if not (a and b and a~=b and plan.held[a] and plan.held[b] and route.held[a] and route.held[b]) then return end
+    local x,y
+    for _,m in ipairs(raw.monsters) do
+        if m.id==a then x=m elseif m.id==b then y=m end
+    end
+    if not (x and y) then return end
+    local ancestry=pedigree or raw.pedigree or require("species_pedigree").known(raw)
+    local function slot(uid)
+        local p=ancestry[uid]
+        return p and p[1] and p[2] and speciesGraph.carrier(p[1],p[2])
+    end
+    if slot(a)~=step.a or slot(b)~=step.b then return end
+    local valid=false
+    for _,r in ipairs(speciesGraph.build(db).rules[id] or {}) do
+        if step.a==r[1] and step.b==r[2] then valid=true;break end
+    end
+    if not valid then return end
+    local p=safety.copy(route.scoutPolicy)
+    if not p then return end
+    local reduce={}
+    for _,m in ipairs({x,y}) do
+        for _,s in ipairs(m.skills or {}) do
+            local skill=type(s)=="table" and s.id or s
+            skill=safety.key(p,skill)
+            if not p.coopRare[skill] and (p.thresholds[skill] or 0)>1 and (settings.overrides or {})[skill]==nil
+                and (p.custom or {})[skill]==nil then
+                reduce[skill]=p.thresholds[skill]
+                p.thresholds[skill]=1
+            end
+        end
+    end
+    if next(reduce) and safety.pair(x,y,safety.forRow(p,{wantedTarget=id}),safety.budget(safety.stock(raw.monsters),p)) then
+        return {a=a,b=b,species=id,wantedTarget=id,reduce=reduce}
+    end
+end
+
+function M.matchesLineage(pair,rows)
+    local r=rows and rows[1]
+    return r and #rows==1 and r.species==pair.species and r.wantedTarget==pair.species
+        and ((r.a==pair.a and r.b==pair.b) or (r.a==pair.b and r.b==pair.a))
+end
+
 -- Isolate potential parents before loading recipe tables. Keep all other
 -- monsters in the roster for the later "would this skill disappear?" check.
-function M.prepare(raw,settings,originalStock)
+function M.prepare(raw,settings,originalStock,pair)
     local policy,why=safety.copy(settings)
     if not policy then return nil,why end
+    if pair then
+        policy.wantedSpecies={pair.species}
+        for id,floor in pairs(pair.reduce) do
+            if not policy.coopRare[id] and not (policy.custom or {})[id] and policy.thresholds[id]==floor and settings.suggested and settings.suggested[id]==floor then
+                policy.thresholds[id]=1
+            end
+        end
+    end
+    safety.bindBuilds(policy,raw.monsters,raw)
     policy.priorities=preferences.normalize(settings and settings.priorities)
     local stock=safety.capStock(safety.stock(raw.monsters),originalStock)
     local quota=safety.budget(stock,policy)
@@ -167,12 +243,14 @@ end
 
 -- A full-rank skill already carried by both parents costs one copy when they
 -- are paired. Count the net change so a spare or a different pairing can save it.
-local function bestInvestment(index,plans,held,previous,innate,survives,goalSkill,claims,a,b,stock,thresholds,carry)
+local function bestInvestment(index,plans,held,previous,innate,survives,goalSkill,claims,a,b,stock,thresholds,carry,context,desired)
     local best,bestScore,must
+    local grouped=context and context.sharedFloors
     if carry then
         for id in pairs(carry) do
             local n=held[id]
-            if not n or (n>1 and (not thresholds[id] or (stock[id] or 0)-n+1<thresholds[id])) then return end
+            if not n or (n>1 and not (grouped and context.policy.family[id])
+                and (not thresholds[id] or (stock[id] or 0)-n+1<thresholds[id])) then return end
         end
     end
     for _,plan in ipairs(plans) do
@@ -183,19 +261,26 @@ local function bestInvestment(index,plans,held,previous,innate,survives,goalSkil
             if innate then available[innate]=true end
             for id in pairs(held) do available[id]=true end
             for id in pairs(plan.targetSet) do available[id]=true end
-            local ok,ids=materials.required(claims,a,b,held,available,goalSkill,stock,thresholds,carry)
+            local ok,ids=materials.required(claims,a,b,held,available,goalSkill,stock,thresholds,carry or desired)
             if not ok then goto nextPlan end
             required=ids
         end
         -- The three slots are shared by explicit goals, protected copies and
         -- future recipe materials. Reject an impossible edge before matching.
-        if carry or next(thresholds) then
+        if carry or desired or next(thresholds) or grouped then
             required=required or {}
+            if desired then
+                for id in pairs(desired) do
+                    if not held[id] and id~=innate and not plan.targetSet[id] then goto nextPlan end
+                    required[id]=true
+                end
+            end
             if carry then for id in pairs(carry) do required[id]=true end end
             if goalSkill then required[goalSkill]=true end
             for id,n in pairs(held) do
                 if thresholds[id] and (stock[id] or 0)-n<thresholds[id] then required[id]=true end
             end
+            if grouped and not safety.pinFamilies(held,context.policy,context.quota,required,plan.targetSet,innate) then goto nextPlan end
             local seats=0
             for _ in pairs(required) do seats=seats+1 end
             if seats>3 then goto nextPlan end
@@ -206,8 +291,14 @@ local function bestInvestment(index,plans,held,previous,innate,survives,goalSkil
         -- first seat the existing graduates and refit the same claims. The
         -- original ingredient can cover its own floor and its future use
         -- in one slot. Keep the fallback only after scoring the actual fit.
-        if available and not carry and score.graduates<0 and previous<=3 then
+        if available and not carry and not desired and score.graduates<0 and previous<=3 then
             local fits,pinned=materials.required(claims,a,b,held,available,goalSkill,stock,thresholds,index.terminal)
+            if fits and grouped then
+                fits=safety.pinFamilies(held,context.policy,context.quota,pinned,plan.targetSet,innate)
+                local seats=0
+                for _ in pairs(pinned) do seats=seats+1 end
+                fits=fits and seats<=3
+            end
             if fits then
                 local alternate=scoreSlots(index,plan,held,innate,goalSkill,pinned,stock,survives,thresholds,previous)
                 if alternate.graduates>=0 and alternate.coverage>=0 then
@@ -245,7 +336,7 @@ local function carryFor(scan,a,b,child)
     end
 end
 
-local function smartPreview(scan,a,b,child,retained,goalSkill)
+local function smartPreview(scan,a,b,child,retained,goalSkill,unlock,desired)
     local index=scan.index
     local first,second=planningParents(scan,a,b)
     local plans,err=index:options(first,second)
@@ -253,9 +344,19 @@ local function smartPreview(scan,a,b,child,retained,goalSkill)
     local held,previous=parentSkills(index,first,second)
     local innate=scan.db.species[child].innate
     local stock=scan.input.parentContext.stock
-    local thresholds=scan.input.parentContext.policy.thresholds
+    local thresholds=scan.input.parentContext.singleThresholds
     local carry=carryFor(scan,a,b,child)
-    local plan,_,required=bestInvestment(index,plans,held,previous,innate,retained,goalSkill,scan.claims,a,b,stock,thresholds,carry)
+    local plan,_,required=bestInvestment(index,plans,held,previous,innate,retained,goalSkill,scan.claims,a,b,stock,thresholds,carry,scan.input.parentContext,desired)
+    if not plan and desired then
+        -- The build consumes the saved materials on purpose. Keep its
+        -- exact target IDs pinned even when waiving unrelated reserves.
+        plan,_,required=bestInvestment(index,plans,held,previous,innate,retained,nil,nil,a,b,stock,{},nil,nil,desired)
+    end
+    if not plan and unlock then
+        -- Only a pinned first-registration route may outvote reserve claims.
+        -- The native preview below still determines the available slots.
+        plan,_,required=bestInvestment(index,plans,held,previous,innate,retained,nil,nil,a,b,stock,scan.input.parentContext.unlockThresholds or {})
+    end
     if not plan then
         if not goalSkill then return nil,tr("所选配对不能推进预留的技能材料，请重新搜索", "The selected pairs cannot advance reserved talent materials. Search again.") end
         local tree=scan.db.skills[goalSkill]
@@ -294,8 +395,9 @@ local function smartPreview(scan,a,b,child,retained,goalSkill)
     end
     if goalSkill and points[goalSkill]==nil then return nil,tr("游戏预演缺少目标技能 ", "The game preview is missing the target talent: ")..goalSkill end
     for id in pairs(required or {}) do
-        if points[id]==nil then
-            if held[id] and (thresholds[id] or (carry and carry[id])) then profile.noRoom=true
+        if ((desired and desired[id]) or (not desired and
+            (not unlock or (scan.input.parentContext.unlockThresholds or {})[id]))) and points[id]==nil then
+            if held[id] and (thresholds[id] or (carry and carry[id]) or (scan.input.parentContext.policy.family or {})[id]) then profile.noRoom=true
             else return nil,tr("游戏预演缺少预留材料的进阶技能 ", "The game preview is missing the evolved talent needed for reserves: ")..id end
         end
     end
@@ -325,20 +427,28 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
     local scan={raw=raw,db=db,byId=filtered.byId,input=input,eligible=eligible,species={},inherited=inherited,rankUpKnown=skillIndex~=nil,
         children=children,childrenBatch=childrenBatch,chunkSize=8,queryCalls=0,readSkills=readSkills,index=skillIndex,projections={},
         i=1,j=2,checked=0,total=#eligible*(#eligible-1)//2,excluded={gap=0,reserve=0},gapByParent={}}
-    scan.wanted={}
-    local seen={}
-    for _,id in ipairs(filtered.policy.wantedSpecies or {}) do
-        if speciesGraph.canPlan(db,id) and not raw.registered[id] and not seen[id] and #scan.wanted<speciesGraph.maxGoals then
-            scan.wanted[#scan.wanted+1],seen[id]=id,true
-        end
-    end
+    -- Persisted selections can outlive their entries. The live goal set
+    -- also governs subset review, cached policy keys and numeric overrides.
+    scan.wanted=speciesGraph.bindGoals(filtered.policy,db,raw.registered)
+    filtered.routePolicy,filtered.unlockPolicy,filtered.unlockThresholds=nil,nil,nil
     if #scan.wanted>0 then
+        if next(filtered.policy.xGoals) then
+            raw.pedigree=raw.pedigree or require("species_pedigree").known(raw)
+        end
         filtered.routePolicy=safety.routePolicy(filtered.policy)
         local routeParents={}
         for _,m in ipairs(raw.monsters) do
             if not (filtered.blocked and filtered.blocked[m.id]) and safety.eligible(m,filtered.routePolicy,filtered.quota) then
                 routeParents[#routeParents+1]=m
             end
+        end
+        if next(filtered.policy.xGoals) then
+            filtered.unlockPolicy=safety.unlockPolicy(filtered.policy.wantedIgnoreLimits and filtered.routePolicy or filtered.policy)
+            filtered.unlockThresholds={}
+            for id in pairs(filtered.policy.coopRare or {}) do
+                filtered.unlockThresholds[id]=filtered.policy.thresholds[id]
+            end
+            scan.unlockCandidate=speciesGraph.unlockCandidates(db,filtered.policy.xGoals,raw.pedigree,routeParents)
         end
         scan.queryParents=routeParents
         scan.total=#routeParents*(#routeParents-1)//2
@@ -352,9 +462,16 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
         return carryFor(scan,row.a,row.b,row.species) or (scan.resume and scan.onlyPairs) or
             (scan.preferTwo and #row.skills==3 and (#scan.byId[row.a].skills==2 or #scan.byId[row.b].skills==2))
     end
-    if input.smart and next(filtered.policy.thresholds) then
+    -- The quota of a linear family is not a requirement to produce its
+    -- highest tier. Reserve specific donors only for independent recipes.
+    filtered.singleThresholds,filtered.sharedFloors={},false
+    for id,n in pairs(filtered.policy.thresholds) do
+        if filtered.policy.families and filtered.policy.families[id] then filtered.sharedFloors=true
+        else filtered.singleThresholds[id]=n end
+    end
+    if input.smart and next(filtered.singleThresholds) then
         local donors=filtered.policy.wantedIgnoreLimits and scan.queryParents or eligible
-        scan.claims,err=materials.assign(skillIndex,donors,filtered.policy.thresholds,
+        scan.claims,err=materials.assign(skillIndex,donors,filtered.singleThresholds,
             safety.stock(raw.monsters))
         if not scan.claims then return nil,err end
         filtered.policy.materialClaims=scan.claims
@@ -371,6 +488,24 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
             for _,m in ipairs(eligible) do if not scan.goal.protectedTarget[m.id] then available[#available+1]=m end end
         end
         if #scan.wanted==0 then scan.eligible,scan.total=available,#available*(#available-1)//2 end
+    end
+    if input.smart and not config and next(filtered.policy.builds or {}) then
+        local pending={}
+        for slot in pairs(filtered.policy.builds) do pending[slot]=true end
+        for _,slot in pairs(filtered.policy.buildLocks) do pending[slot]=nil end
+        if next(pending) then scan.buildSlots,scan.buildExtras=pending,{} end
+        -- Add eligible bodies to the native query only. They stay out of
+        -- cleanup, route recipes, and ordinary talent donor selection.
+        if filtered.policy.buildAnchors then
+            scan.routeParents=scan.queryParents or eligible
+            local query={table.unpack(scan.routeParents)}
+            for _,m in ipairs(raw.monsters) do
+                if not (filtered.blocked and filtered.blocked[m.id]) and safety.anchorEligible(m,filtered.policy) then
+                    query[#query+1]=m
+                end
+            end
+            scan.queryParents,scan.total=query,#query*(#query-1)//2
+        end
     end
     if input.smart then
         input.flexibility=function(a,b)
@@ -391,8 +526,8 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
             scan.projections=b
         end
     end
-    input.resolveSkills = function(a,b,child,retained,goalSkill)
-        if input.smart then return smartPreview(scan,a,b,child,retained,goalSkill) end
+    input.resolveSkills = function(a,b,child,retained,goalSkill,unlock,desired)
+        if input.smart then return smartPreview(scan,a,b,child,retained,goalSkill,unlock,desired) end
         if readSkills then
             local native,err = previewSkills(scan,a,b,child)
             if not native then return nil,err end
@@ -425,6 +560,19 @@ local function sameSpend(a,b)
 end
 
 local function finalizeRow(s,row)
+    if row.buildSlot then
+        local inherited={}
+        for _,id in ipairs(row.skills) do inherited[id]=true end
+        for id in pairs(row.buildRequired) do
+            if not inherited[id] then return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.") end
+        end
+        local p=s.input.parentContext.policy
+        local target=row.buildFinal and p.buildCaps and p.buildCaps[row.buildSlot]
+        if target then
+            local _,_,after=preferences.enhancement(s.byId[row.a],s.byId[row.b],target.rank)
+            row.buildNeedsEnhancement=after and after<target.cap or nil
+        end
+    end
     local carry=carryFor(s,row.a,row.b,row.species)
     if carry then
         local inherited={}
@@ -495,6 +643,40 @@ local function leanChildren(s,choices,children)
     return children
 end
 
+-- Reserve-only edges are temporary. Reuse repeated native child lists
+-- without retaining a second cache or scoring an entire paddock twice.
+local function buildOffer(s,pair,choices)
+    local list=s.buildExtras
+    local previous=list[#list]
+    local children=previous and previous.children
+    if children and #children==#choices then
+        for j,id in ipairs(choices) do
+            if children[j].species~=id then children=nil;break end
+        end
+    else children=nil end
+    if not children then
+        local why
+        children,why=leanChildren(s,choices)
+        if not children then return nil,why end
+    end
+    local e={a=pair[1],b=pair[2],children=children,buildCandidate=true}
+    if pair.buildSlot then e.buildSlot=pair.buildSlot end
+    list[#list+1]=e
+    return true
+end
+
+local function enhancementOffer(filter,a,b,candidate)
+    local p=filter.policy
+    local slot=p.buildAnchors[a.id] or p.buildAnchors[b.id]
+    local goal=p.builds[slot]
+    if not goal or (candidate.buildSlot and candidate.buildSlot~=slot) then return end
+    local row={a=a.id,b=b.id,buildSlot=slot,buildTarget=goal.species,species=goal.species,buildFinal=true,buildRequired={}}
+    for _,id in ipairs(goal.skills) do row.buildRequired[id]=true end
+    if not safety.validBuildGain(p,row,a,b) or not safety.pair(a,b,safety.forRow(p,row),filter.quota) then return end
+    candidate.buildSlot,candidate.species=slot,goal.species
+    return true
+end
+
 -- Keep the exact hard talent rejections until the final route assignments
 -- are known. A bit per possible partner avoids a second quadratic pass.
 local function rememberReserve(s,pair)
@@ -514,7 +696,7 @@ local function rememberReserve(s,pair)
     end
 end
 
-local function record(s, pair, choices, detailed, routeReason)
+local function record(s, pair, choices, detailed, routeReason, approvedX)
     if #choices==0 then return true end
     if routeReason then s.hasRouteOnly=true end
     local filter=s.input.parentContext
@@ -522,7 +704,8 @@ local function record(s, pair, choices, detailed, routeReason)
     local talentOffer=not routeReason and not pair.wantedTarget and s.goal and s.goal.before<s.goal.copies and
         not (s.goal.protectedTarget[pair[1]] or s.goal.protectedTarget[pair[2]])
     if s.goal and not talentOffer and #s.wanted==0 then return true end
-    local offer={a=pair[1],b=pair[2],children={},routeReason=routeReason,routeOnly=routeReason and true}
+    local offer={a=pair[1],b=pair[2],children={},routeReason=routeReason,routeOnly=routeReason and true,
+        xOnly=routeReason=="unlock" or nil}
     if not detailed and (s.input.sparseCleanup or (routeReason and not filter.policy.wantedIgnoreLimits)) then
         local children,err=leanChildren(s,choices,offer.children)
         if not children then return nil,err end
@@ -539,6 +722,7 @@ local function record(s, pair, choices, detailed, routeReason)
         held,previous=parentSkills(s.index,first,second)
     end
     local byInnate,children={},{}
+    local missed
     local function score(innate,goal)
         local key=innate or false
         if not byInnate[key] then byInnate[key]={} end
@@ -546,7 +730,7 @@ local function record(s, pair, choices, detailed, routeReason)
         local k=goal or false
         if cache[k]==nil then
             local context=s.input.parentContext
-            local _,scored=bestInvestment(s.index,plans,held,previous,innate,nil,goal,s.claims,pair[1],pair[2],context.stock,context.policy.thresholds,pair.carrySkills)
+            local _,scored=bestInvestment(s.index,plans,held,previous,innate,nil,goal,s.claims,pair[1],pair[2],context.stock,context.singleThresholds,pair.carrySkills,context)
             cache[k]=scored or false
         end
         return cache[k]
@@ -565,7 +749,32 @@ local function record(s, pair, choices, detailed, routeReason)
         local candidate={graduates=0,coverage=0,combos=0,upgrades=0,route=0,cost=0,progress=0}
         if plans then
             local scored=score(s.db.species[key].innate,nil)
-            if not scored then goto nextChild end
+            if not scored and (not detailed or approvedX) and s.unlockCandidate and s.unlockCandidate(a,b,key) then
+                -- A material claim can also consume a slot before the
+                -- normal quota check. Isolate the exceptional child.
+                local _,relaxed=bestInvestment(s.index,plans,held,previous,s.db.species[key].innate,
+                    nil,nil,nil,pair[1],pair[2],filter.stock,filter.unlockThresholds or {})
+                if relaxed and (approvedX or offer.xOnly) then
+                    scored=relaxed
+                elseif relaxed and not detailed then
+                    local extra={a=offer.a,b=offer.b,children={},routeOnly=true,xOnly=true,routeReason=routeReason or "unlock"}
+                    goals.offerChild(extra,child,relaxed,nil,a,b)
+                    s.input.pairs[#s.input.pairs+1]=goals.finishOffer(extra)
+                    s.hasRouteOnly=true
+                end
+            end
+            if not scored then
+                -- This pair passed the initial reserves, but an evolution
+                -- claim or a particular child's slots failed ordinary scoring.
+                if s.buildExtras and not detailed and not routeReason and not s.onlyPairs then
+                    if not missed then
+                        missed={}
+                        s.buildExtras[#s.buildExtras+1]={a=offer.a,b=offer.b,children=missed,buildCandidate=true}
+                    end
+                    missed[#missed+1]=child
+                end
+                goto nextChild
+            end
             candidate.graduates,candidate.combos,candidate.upgrades=scored.graduates,scored.combos,scored.upgrades
             candidate.route=scored.route or 0
             candidate.coverage=scored.coverage
@@ -601,8 +810,8 @@ end
 -- ordinary cleanup gets a smaller graph. Pick evenly distributed partners
 -- for *each* parent and alternatives for every distinct new entry, after
 -- taking all current and future route materials out of circulation.
-local function shortlist(s)
-    local input,info=s.input,s.wantedRoute or {}
+local function shortlist(s,assignments)
+    local input,info=s.input,assignments or s.wantedRoute or {}
     local raw,needed,counts,degree,seen=input.pairs,{},{},{},{}
     local known=preferences.known(s.raw,input.previousBirths) or {}
     local held=info.held or {}
@@ -679,7 +888,7 @@ local function scanChunk(s,size)
     local pairs={}
     local filter=s.input.parentContext
     local parents=s.queryParents or s.eligible
-    local reasons={}
+    local reasons,builds={}
     for i=1,size do
         local candidate
         if s.onlyPairs then
@@ -700,11 +909,33 @@ local function scanChunk(s,size)
             elseif reason=="reserve" then
                 rememberReserve(s,candidate)
             end
-            if filter.routePolicy and reason~="reserve" and (not s.onlyPairs or candidate.wantedTarget)
-                and safety.pair(a,b,filter.routePolicy,filter.quota) then
-                pairs[#pairs+1]=candidate
-                reasons[#pairs]=reason or (filter.policy.protectMaxPlus and (a.plus==100 or b.plus==100) and "maxed") or "maxPlus"
+            if filter.routePolicy and (not s.onlyPairs or candidate.wantedTarget) then
+                local route,why=false,reason
+                if reason~="reserve" then route,why=safety.pair(a,b,filter.routePolicy,filter.quota) end
+                if route then
+                    pairs[#pairs+1]=candidate
+                    reasons[#pairs]=reason or (filter.policy.protectMaxPlus and (a.plus==100 or b.plus==100) and "maxed") or "maxPlus"
+                elseif why=="reserve" and (reason=="reserve" or filter.policy.wantedIgnoreLimits)
+                    and s.unlockCandidate and s.unlockCandidate(a,b)
+                    and (not s.onlyPairs or safety.isUnlock(filter.policy,candidate))
+                    and safety.pair(a,b,filter.unlockPolicy,filter.quota) then
+                    pairs[#pairs+1]=candidate
+                    reasons[#pairs]="unlock"
+                end
             end
+        end
+        -- Reserve is checked only after both parents, level, plus and SP
+        -- gap pass. Query once even if X needs a different, filtered subset
+        -- of this same offer. F5 build pairs never enter ordinary matching.
+        if s.buildExtras and ((filter.policy.buildAnchors and
+                (filter.policy.buildAnchors[a.id] or filter.policy.buildAnchors[b.id]) and
+                (not s.onlyPairs or (s.resume and candidate.buildSlot)) and enhancementOffer(filter,a,b,candidate)) or
+            (not s.onlyPairs and reason=="reserve") or
+            (s.resume and candidate.buildSlot and (allowed or reason=="reserve"))) then
+            if pairs[#pairs]~=candidate then pairs[#pairs+1]=candidate end
+            builds=builds or {}
+            builds[#pairs]=true
+            reasons[#pairs]=reasons[#pairs] or "build"
         end
     end
     if #pairs==0 then s.checked=s.checked+size; return true end
@@ -712,15 +943,29 @@ local function scanChunk(s,size)
     if not results then return nil,err end
     for i,pair in ipairs(pairs) do
         local choices=results[i]
-        if pair.wantedTarget or pair.carrySkills then
+        if pair.wantedTarget or pair.carrySkills or pair.buildSlot then
             local exact={}
             for _,child in ipairs(choices) do
                 if child==pair.species then exact[1]=child;break end
             end
             choices=exact
         end
-        local ok,why=record(s,pair,choices,nil,reasons[i])
-        if not ok then return nil,why end
+        if builds and builds[i] and #choices>0 then
+            local ok,why=buildOffer(s,pair,choices)
+            if not ok then return nil,why end
+        end
+        if reasons[i]=="unlock" then
+            local exact={}
+            for _,child in ipairs(choices) do
+                local a,b=filter.originalById[pair[1]],filter.originalById[pair[2]]
+                if s.unlockCandidate(a,b,child) then exact[#exact+1]=child end
+            end
+            choices=exact
+        end
+        if reasons[i]~="build" then
+            local ok,why=record(s,pair,choices,nil,reasons[i])
+            if not ok then return nil,why end
+        end
     end
     s.checked=s.checked+size
     return true
@@ -739,10 +984,17 @@ function M.restrict(s,requested)
         local goal=s.goal
         local approved=not p.wantedTarget or (wanted[p.wantedTarget] and p.species)
         if p.carrySkills then approved=s.input.smart and not p.wantedTarget and p.species end
-        local parents=p.wantedTarget and routeParents or eligible
+        if p.buildSlot then
+            approved=s.buildSlots and s.buildSlots[p.buildSlot] and p.species and safety.isBuild(s.input.parentContext.policy,p)
+        end
+        local parents=(p.wantedTarget or (p.buildSlot and s.input.parentContext.policy.buildAnchors)) and routeParents or eligible
+        if approved and s.input.parentContext.policy.buildAnchors then
+            approved=safety.validBuildGain(s.input.parentContext.policy,p,s.byId[p.a],s.byId[p.b])
+        end
         if approved and parents[p.a] and parents[p.b] and (#s.wanted>0 or not goal or (goal.before<goal.copies and
             not goal.protectedTarget[p.a] and not goal.protectedTarget[p.b])) then
-            allowed[#allowed+1]={p.a,p.b,wantedTarget=p.wantedTarget,species=p.species,carrySkills=p.carrySkills}
+            allowed[#allowed+1]={p.a,p.b,wantedTarget=p.wantedTarget,wantedFinal=p.wantedFinal,xRouteGoal=p.xRouteGoal,species=p.species,carrySkills=p.carrySkills,
+                buildSlot=p.buildSlot,buildFinal=p.buildFinal,buildRequired=p.buildRequired}
             if p.carrySkills then
                 s.enhancePins=s.enhancePins or {}
                 s.enhancePins[p.a]=p
@@ -818,10 +1070,13 @@ local function keepRouteOffers(s)
         local previous=recovery[e.a]
         if not e.routeOnly and not (previous and previous.wantedTarget) then return true end
         local pin=pins[e.a]
-        if e.routeOnly and not s.input.parentContext.policy.wantedIgnoreLimits then return false end
         if not pin or pins[e.b]~=pin then return false end
+        local policy=s.input.parentContext.policy
+        if e.xOnly and not safety.isUnlock(policy,pin) then return false end
+        if e.routeOnly and e.routeReason~="unlock" and not policy.wantedIgnoreLimits then return false end
         if s.onlyPairs then
-            if not previous or previous~=recovery[e.b] or previous.wantedTarget~=pin.wantedTarget or previous.species~=pin.species then return false end
+            if not previous or previous~=recovery[e.b] or previous.wantedTarget~=pin.wantedTarget or previous.species~=pin.species
+                or previous.xRouteGoal~=pin.xRouteGoal then return false end
         end
         for _,child in ipairs(e.children) do
             if child.species==pin.species then e.children={child};return true end
@@ -851,9 +1106,15 @@ local function finish(s)
         if not s.onlyPairs and not s.resume then require("scout_tasks").protect(s) end
         keepRouteOffers(s)
     end
+    local builds
+    if next(s.input.parentContext.policy.builds or {}) then
+        builds=require("build_planner").plan(s,planningParents,M.subset)
+        s.buildExtras=nil
+    end
+    local assignments=builds or s.wantedRoute
     if s.input.sparseCleanup then
-        materialPairs=require("route_materials").sample(s)
-        local ok,offers=shortlist(s)
+        if not builds then materialPairs=require("route_materials").sample(s) end
+        local ok,offers=shortlist(s,assignments)
         if not ok then return nil,offers end
         cleanupOffers=offers
     end
@@ -885,9 +1146,9 @@ local function finish(s)
     s.input.pulse("score",0,#s.input.pairs)
     local routed,ids,edges={}
     if (s.filterCounts or s.input.smart) and not s.goal and not s.onlyPairs then
-        if s.wantedRoute then
-            for id in pairs(s.wantedRoute.held) do routed[id]=true end
-            for _,r in ipairs(s.wantedRoute.rows) do routed[r.a],routed[r.b]=true,true end
+        if assignments then
+            for id in pairs(assignments.held) do routed[id]=true end
+            for _,r in ipairs(assignments.rows) do routed[r.a],routed[r.b]=true,true end
         end
         s.input.reportGraph=function(order,graph) ids,edges=order,graph end
     end
@@ -902,7 +1163,7 @@ local function finish(s)
             rows,err=planner.subset(s.input,rows)
             if rows then s.input.withheld=(s.goal.withheld or 0)+(err or 0) end
         end
-    elseif s.wantedRoute then rows,err=wantedRoutes.apply(s.input,s.wantedRoute,planner)
+    elseif assignments then rows,err=wantedRoutes.apply(s.input,assignments,planner)
     else rows,err=planner.plan(s.input) end
     s.input.reportGraph=nil
     if not rows then return nil,err end
@@ -912,16 +1173,16 @@ local function finish(s)
         local done,why=finalizeRow(s,row)
         if not done then return nil,why end
     end
-    if ids and edges and s.input.smart and not s.goal and not s.onlyPairs and not s.resume and #s.eligible>=2*#rows+2 then
+    if not builds and ids and edges and s.input.smart and not s.goal and not s.onlyPairs and not s.resume and #s.eligible>=2*#rows+2 then
         rows,s.exchange=require("pair_exchange").improve(s,rows,ids,edges,routed,M.subset)
         s.input.withheld=math.max(0,(s.input.withheld or 0)-s.exchange.added)
     end
-    if not s.goal and not s.onlyPairs and not s.resume then
+    if not builds and not s.goal and not s.onlyPairs and not s.resume then
         rows,s.discovery=require("pair_exchange").discover(s,rows,M.subset,materialPairs)
     end
     local routeClaims=routed
     if s.wantedRoute then
-        if not s.input.sparseCleanup or materialPairs then
+        if not builds and (not s.input.sparseCleanup or materialPairs) then
             rows=require("route_materials").extend(s,rows,M.subset,materialPairs,record)
         end
         wantedRoutes.finalize(s.wantedRoute,rows)
@@ -929,7 +1190,7 @@ local function finish(s)
         for id in pairs(s.wantedRoute.held) do routed[id]=true end
         for _,r in ipairs(s.wantedRoute.rows) do routed[r.a],routed[r.b]=true,true end
     end
-    if s.input.smart and not s.goal and not s.onlyPairs and not s.resume and #s.eligible>2*#rows then
+    if not builds and s.input.smart and not s.goal and not s.onlyPairs and not s.resume and #s.eligible>2*#rows then
         rows=require("enhancement_pairs").extend(s,rows,M.subset,cleanupOffers or s.input.pairs,routeClaims)
     end
     cleanupOffers=nil
@@ -943,6 +1204,7 @@ local function finish(s)
     end
     -- Scope construction may repeat the native inheritance checks when
     -- reserves withheld a pair. Keep it inside the same cancellable budget.
+    bindBuildPins(s,rows)
     if s.preparePreview then
         s.input.pulse("review",0,#rows)
         s.preparedScope,err=s.preparePreview(s,rows)
@@ -982,7 +1244,8 @@ function M.step(s,count,budgetSeconds)
         s.verifyRoute=function(r)
             local filter=s.input.parentContext
             local regular,reason=safety.pair(filter.originalById[r.a],filter.originalById[r.b],filter.policy,filter.quota)
-            local ok,edge=record(s,{r.a,r.b},{r.species},true,not regular and (reason or "maxPlus") or nil)
+            local unlock=safety.isUnlock(filter.policy,r)
+            local ok,edge=record(s,{r.a,r.b},{r.species},true,not regular and (unlock and "unlock" or reason or "maxPlus") or nil,unlock)
             if not ok then return nil,edge end
             r.scoredEdge=edge
             return edge~=nil
@@ -1043,10 +1306,28 @@ end
 -- exception only follows the exact native recipe verified for this scan.
 local function authorizedPin(s,row)
     local filter=s.input.parentContext
-    if not filter or not row.wantedTarget or not filter.policy.wantedIgnoreLimits then return true end
-    if safety.pair(filter.originalById[row.a],filter.originalById[row.b],filter.policy,filter.quota) then return true end
+    local locked=s.wantedRoute and s.wantedRoute.treeLocksByUid
+    local fixed=locked and (locked[row.a] or locked[row.b])
+    if row.buildSlot then
+        if fixed or not filter or not safety.isBuild(filter.policy,row) then return false end
+        if not safety.validBuildGain(filter.policy,row,filter.originalById[row.a],filter.originalById[row.b]) then return false end
+        if not s.buildPins then return true end -- During the planner's own native trials.
+        local pin=s.buildPins[row.buildSlot]
+        if not pin or pin.a~=row.a or pin.b~=row.b or pin.species~=row.species or pin.final~=row.buildFinal then return false end
+        for id in pairs(pin.required) do if row.buildRequired[id]~=true then return false end end
+        for id in pairs(row.buildRequired) do if not pin.required[id] then return false end end
+        return true
+    end
+    if not filter or not row.wantedTarget then return not fixed and not row.xRouteGoal end
+    local registered=s.raw.registered
+    if not s.wantedRoute or not s.wantedRoute.goals[row.wantedTarget] or registered[row.wantedTarget]
+        or (row.wantedFinal and registered[row.species]) then return false end
+    if row.xRouteGoal and not safety.isUnlock(filter.policy,row) then return false end
+    if not fixed and not safety.isUnlock(filter.policy,row) and (not filter.policy.wantedIgnoreLimits
+        or safety.pair(filter.originalById[row.a],filter.originalById[row.b],filter.policy,filter.quota)) then return true end
     for _,pin in ipairs(s.wantedRoute and s.wantedRoute.rows or {}) do
-        if row.a==pin.a and row.b==pin.b and row.species==pin.species and row.wantedTarget==pin.wantedTarget then return true end
+        if row.a==pin.a and row.b==pin.b and row.species==pin.species and row.wantedTarget==pin.wantedTarget
+            and row.wantedFinal==pin.wantedFinal and row.xRouteGoal==pin.xRouteGoal then return true end
     end
     return false
 end
@@ -1075,12 +1356,12 @@ function M.subset(s,requested)
 end
 
 function M.firstOnly(s,first)
-    if not authorizedPin(s,first) then return nil,tr("这一步的稀有图鉴路线已改变，请重新扫描。","The rare-entry step has changed. Search again.") end
+    if not authorizedPin(s,first) then return nil,tr("此图鉴路线已改变，请重新扫描。","This Monsterpedia route has changed. Search again.") end
     local row,err=planner.firstOnly(s.input,first)
     if not row then return nil,err end
     local done,why=finalizeRow(s,row)
     if done and row.materialParent and require("route_materials").invalid(s,{row}) then
-        return nil,tr("这一步的稀有图鉴路线已改变，请重新扫描。","The rare-entry step has changed. Search again.")
+        return nil,tr("此图鉴路线已改变，请重新扫描。","This Monsterpedia route has changed. Search again.")
     end
     return done,why
 end

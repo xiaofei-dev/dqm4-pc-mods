@@ -47,6 +47,22 @@ local function bornSignature(m)
     for i,s in ipairs(m.skills) do ids[i],points[i]=s.id,s.points end
     return signature(m.kind,ids,points)
 end
+-- Compare raw IDs rather than names, catalogue completion or unrelated
+-- preference generations. The order is part of the user's saved build.
+local function buildKey(goal)
+    return goal and line(goal.species,table.unpack(goal.skills))
+end
+local function recordedSkills(sig)
+    local child,required=fields(sig),{}
+    if #child<2 or #child>4 or child[1]=="" then return end
+    for i=2,#child do
+        local pair=fields(child[i])
+        local points=tonumber(pair[2])
+        if #pair~=2 or pair[1]=="" or required[pair[1]] or not points or points<0 or points%1~=0 then return end
+        required[pair[1]]=true
+    end
+    return required
+end
 local function makeBase(state)
     local lines={line("SAJ1",state.gen,state.mode,state.target,state.copies,state.saveKey,state.mixed and 1 or 0)}
     if state.original then
@@ -57,9 +73,15 @@ local function makeBase(state)
     for id in pairs(state.registered) do lines[#lines+1]=line("K",id) end
     for _,r in ipairs(state.rows) do
         local row=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
-        -- Ordinary SAJ1 rows are unchanged. Only an enhancement promise
-        -- requires the extra field, so older builds cannot ignore it on F5.
-        if r.carrySkills and next(r.carrySkills) then
+        -- F records a direct X unlock, including one on another goal's route.
+        -- X records an ingredient that may itself be a selected S goal.
+        if r.buildSlot then
+            row=row.."\t"..line("B",line(r.buildSlot,r.buildFinal and 1 or 0,r.buildKey))
+        elseif r.xRouteGoal then
+            row=row.."\t"..line("X",r.wantedFinal and 1 or 0)
+        elseif r.xFinal then
+            row=row.."\t"..line("F",1)
+        elseif r.carrySkills and next(r.carrySkills) then
             local ids={}
             for id in pairs(r.carrySkills) do ids[#ids+1]=id end
             table.sort(ids)
@@ -86,9 +108,26 @@ local function parse(blob)
         elseif v[1]=="O" and #v==3 and s.original and not s.original[v[2]] then s.original[v[2]]=v[3]
         elseif v[1]=="M" and #v==3 and not s.anchors[v[2]] then s.anchors[v[2]]=v[3]
         elseif v[1]=="K" and #v==2 then s.registered[v[2]]=true
-        elseif v[1]=="R" and (#v==11 or #v==12 or #v==13) and phases[v[9]] and v[2]~=v[3] then
-            local carry
-            if v[13] then
+        elseif v[1]=="R" and #v>=11 and #v<=14 and phases[v[9]] and v[2]~=v[3] then
+            local carry,routeGoal,final,xFinal
+            local slot,isFinal,key,required
+            if #v==14 then
+                local species=fields(v[8])[1]
+                if not species or species=="" then return nil end
+                if v[13]=="B" then
+                    local info=fields(v[14])
+                    if v[12]~="" or #info~=3 or not info[1]:match("^[1-4]$")
+                        or (info[2]~="0" and info[2]~="1") or info[3]=="" then return nil end
+                    slot,isFinal,key=tonumber(info[1]),info[2]=="1",info[3]
+                    required=recordedSkills(v[8])
+                    if not required then return nil end
+                elseif v[12]=="" then return nil
+                elseif v[13]=="F" and v[14]=="1" then
+                    xFinal,final=true,true
+                elseif v[13]=="X" and species~=v[12] and (v[14]=="0" or v[14]=="1") then
+                    routeGoal,final=v[12],v[14]=="1"
+                else return nil end
+            elseif v[13] then
                 local listed,ids,child={},fields(v[13]),fields(v[8])
                 if v[12]~="" or not child[1] or child[1]=="" or #ids<1 or #ids>3 then return nil end
                 for i=2,#child do listed[fields(child[i])[1]]=true end
@@ -99,7 +138,9 @@ local function parse(blob)
                 end
             end
             s.rows[#s.rows+1]={a=v[2],b=v[3],beforeA=v[4],beforeB=v[5],afterA=v[6],afterB=v[7],
-                signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil,carrySkills=carry}
+                signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil,
+                buildSlot=slot,buildFinal=isFinal,buildKey=key,buildRequired=required,
+                xRouteGoal=routeGoal,xFinal=xFinal,wantedFinal=final,carrySkills=carry}
         else return nil end
     end
     if not s.gen then return nil end
@@ -188,6 +229,7 @@ function J:discard()
     return true
 end
 local function inspect(state,raw,policy)
+    local finished=safety.bindBuilds(policy,raw.monsters,raw)
     local report={enabled=false,completed=0,spent=0,uncertain=0,pending=0,changed=0,pairs={},held={},
         total=state and #state.rows or 0,spentIds={},spentPairs={},heldPairs={},skippedPairs={},receipts={},text=""}
     if report.total==0 then
@@ -195,7 +237,7 @@ local function inspect(state,raw,policy)
         return report
     end
     report.mode,report.target,report.copies,report.mixed=state.mode,state.target,state.copies,state.mixed
-    local by,dead,births,consumed={},{},{},{}
+    local by,dead,births,consumed,bornSpecies={},{},{},{},{}
     local allDone=true
     for _,m in ipairs(raw.monsters) do by[m.id]=m end
     for _,r in ipairs(state.rows) do
@@ -216,6 +258,7 @@ local function inspect(state,raw,policy)
             end
         end
         if r.phase=="born" and r.child~="" then births[r.child]=r.identity end
+        if r.phase=="born" or report.receipts[r.a] then bornSpecies[fields(r.signature)[1]]=true end
     end
     -- Collect every mismatch before exposing any original pairs. These are
     -- counts only: names, UIDs, save keys and talent keys stay out of logs.
@@ -296,7 +339,29 @@ local function inspect(state,raw,policy)
     end
     for _,r in ipairs(state.rows) do
         local a,b=by[r.a],by[r.b]
-        local rowPolicy=safety.forRow(policy,r)
+        -- Only the recorded child can qualify on a fresh F5 preview. Rebuild
+        -- the decision from today's goals and Monsterpedia, not a saved waiver.
+        local species=(r.wantedTarget or r.carrySkills or r.buildSlot) and fields(r.signature)[1] or nil
+        local final=r.wantedFinal
+        if r.wantedTarget and final==nil then
+            -- Older records did not distinguish shared X births from other
+            -- steps. A newly registered result cannot safely be replayed as
+            -- an ordinary pair just because it dropped out of today's goals.
+            final=policy.xGoals[species] or (not state.registered[species] and
+                (raw.registered[species] or bornSpecies[species]))
+        end
+        local candidate={a=r.a,b=r.b,wantedTarget=r.wantedTarget,wantedFinal=final,
+            buildSlot=r.buildSlot,buildRequired=r.buildRequired,buildFinal=r.buildFinal,
+            buildTarget=r.buildSlot and policy.builds[r.buildSlot] and policy.builds[r.buildSlot].species,
+            xRouteGoal=r.xRouteGoal,species=species,carrySkills=r.carrySkills}
+        local rowPolicy=safety.forRow(policy,candidate)
+        local active=(not r.xFinal or rowPolicy.xUnlock) and
+            batch.activeRoute(candidate,rowPolicy,raw.registered,bornSpecies) and
+            a and b and safety.validBuildGain(policy,candidate,a,b)
+        if r.buildSlot then
+            active=active and r.buildKey==buildKey(policy.builds[r.buildSlot])
+                and batch.validBuild(candidate,policy,r.buildRequired,finished)
+        end
         local phase=r.phase
         local safe=false
         if phase=="born" then
@@ -315,7 +380,7 @@ local function inspect(state,raw,policy)
                 report.spentIds[r.a],report.spentIds[r.b]=true,true
                 safe=true
             elseif phase=="pending" then
-                if safety.pair(a,b,rowPolicy,quota) then
+                if active and safety.pair(a,b,rowPolicy,quota) then
                     report.pending=report.pending+1
                     if fa~=r.beforeA or fb~=r.beforeB then report.changed=report.changed+1 end
                     safe=true
@@ -325,13 +390,19 @@ local function inspect(state,raw,policy)
                 report.held[r.a],report.held[r.b]=true,true
             end
         else report.changed=report.changed+1 end
-        if safe and safety.pair(a,b,rowPolicy,quota) then
-            report.pairs[#report.pairs+1]={a=r.a,b=r.b,spent=phase~="pending",wantedTarget=r.wantedTarget,
-                species=(r.wantedTarget or r.carrySkills) and fields(r.signature)[1] or nil,carrySkills=r.carrySkills}
+        if safe and active and safety.pair(a,b,rowPolicy,quota) then
+            candidate.spent=phase~="pending"
+            report.pairs[#report.pairs+1]=candidate
+            if r.buildSlot then finished[r.buildSlot]=true end
         elseif phase~="born" and not report.receipts[r.a] and not report.held[r.a] then
             -- A changed fingerprint alone does not disqualify a pair. Count
             -- only parents that actually failed the current eligibility check.
             report.skippedPairs[#report.skippedPairs+1]={a=r.a,b=r.b}
+            if r.buildSlot then
+                report.routeNotice=tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+            elseif not active and r.wantedTarget then
+                report.routeNotice=tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again.")
+            end
         end
         if report.spentIds[r.a] then report.spentPairs[#report.spentPairs+1]={a=r.a,b=r.b} end
         if report.held[r.a] then report.heldPairs[#report.heldPairs+1]=heldPair(r) end
@@ -351,6 +422,7 @@ local function inspect(state,raw,policy)
         report.text=(tr("上次批次：已出生 %d 对，已加点待配 %d 对，待配 %d 对，待核实 %d 对", "Last batch: %d born, %d with points assigned awaiting synthesis, %d pending, %d to verify")):format(
             report.completed,report.spent,report.pending,report.uncertain)
         if report.changed>0 then report.text=report.text..(tr("；状态有变化 %d 对", ". Changed pairs: %d")):format(report.changed) end
+        if report.routeNotice then report.text=report.text.."\n"..report.routeNotice end
         for _,item in ipairs({{tr("已加点", "Points assigned"),report.spentPairs},{tr("待核实", "Needs verification"),report.heldPairs}}) do
             if #item[2]>0 then
                 local names={}
@@ -386,7 +458,7 @@ function J:begin(job,raw,opts)
         return nil,tr("当前牧场无法续做该记录，请重新搜索", "Cannot resume this record with the current paddock. Search again.")
     end
     local reuse=report.enabled and not report.foreign
-    local allowed,claimed={},{}
+    local allowed,claimed,claimedSlots={},{},{}
     if opts.resuming then
         for _,r in ipairs(report.pairs) do
             allowed[r.a],allowed[r.b]=r,r
@@ -414,8 +486,19 @@ function J:begin(job,raw,opts)
     for _,r in ipairs(job.rows) do
         if opts.resuming then
             local old=allowed[r.a]
-            if not old or old~=allowed[r.b] or r.a==r.b then
+            if not old or old~=allowed[r.b] or r.a==r.b or old.xRouteGoal~=r.xRouteGoal or old.buildSlot~=r.buildSlot or
+                (old.wantedFinal or old.xRouteGoal or r.policy.xUnlock) and
+                (not r.policy.xUnlock or (old.wantedFinal==true)~=(r.wantedFinal==true)
+                    or old.wantedTarget~=r.wantedTarget or old.species~=r.species) then
                 return nil,tr("续做配对已变化，请重新预览", "A recovery pairing changed. Preview it again.")
+            end
+            if old.buildSlot then
+                local inherited={}
+                for _,id in ipairs(r.skills) do inherited[id]=true end
+                if r.species~=old.species or r.buildFinal~=old.buildFinal or
+                    not batch.validBuild(old,job.policy,inherited,{}) then
+                    return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+                end
             end
             if old.carrySkills then
                 local inherited={}
@@ -433,17 +516,23 @@ function J:begin(job,raw,opts)
         end
         if reuse and (report.held[r.a] or report.held[r.b]) then return nil,tr("这只亲本上次提交或加点结果待核实", "Check the last submission or point allocation for this parent.") end
         claimed[r.a],claimed[r.b]=true,true
+        if r.buildSlot then claimedSlots[r.buildSlot]=true end
         local paid=opts.resuming and report.spentIds[r.a]
         if paid then r.resumeSpent=true end
         s.rows[#s.rows+1]={a=r.a,b=r.b,beforeA=job.expected[r.a],beforeB=job.expected[r.b],
             afterA=paid and job.expected[r.a] or (r.after and r.after[r.a] or ""),
             afterB=paid and job.expected[r.b] or (r.after and r.after[r.b] or ""),
             signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity="",
-            wantedTarget=r.wantedTarget,carrySkills=r.carrySkills}
+            buildSlot=r.buildSlot,buildFinal=r.buildFinal,buildKey=buildKey(job.policy.builds[r.buildSlot]),
+            wantedTarget=r.wantedTarget,xRouteGoal=r.xRouteGoal,wantedFinal=r.wantedFinal,carrySkills=r.carrySkills,
+            xFinal=r.policy.xUnlock and not r.xRouteGoal and r.wantedFinal}
     end
     if reuse then
         for _,r in ipairs(previous.rows) do
-            if not claimed[r.a] and not claimed[r.b] then
+            -- A fresh selection supersedes an unstarted step in the same
+            -- build slot. Keep all spent or uncertain rows for reconciliation.
+            if not claimed[r.a] and not claimed[r.b] and
+                not (claimedSlots[r.buildSlot] and r.phase=="pending" and not report.held[r.a]) then
                 -- Carry the unfinished rows the player did not select on this
                 -- confirmation, including uncertain submissions. Finished rows
                 -- retain their receipt, never becoming candidates again.

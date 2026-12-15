@@ -73,7 +73,7 @@ function M.sortBySeries(rows)
 end
 
 local function customMinimum(stage)
-    if stage.quota~=stage.suggested then
+    if stage.custom or stage.quota~=stage.suggested then
         return (tr("手动设置 %d 份","Custom minimum: %d")):format(stage.quota)
     end
 end
@@ -98,10 +98,15 @@ local function recommendation(stage)
             or (info.evolved and tr("进阶技能","Evolved talent") or tr("备用配法","Alternative build"))
     end
     if total>0 then lines[#lines+1]=table.concat(modes,"  ·  ") end
-    if (total>0 or info.coopRare) and stage.suggested>total then
+    if total>0 and not info.coopRare and stage.suggested>total then
         lines[#lines+1]=tr("额外培养备用","Extra training copies").." ×"..(stage.suggested-total)
     end
     return table.concat(lines,"\n")
+end
+
+function M.buildReserveHelp()
+    return tr("毕业制作可动用技能预留，包括在线共斗技能及其衍生技能的最后一份。按 F9 核对具体技能。",
+        "Builds can use reserves, even the last copy of an online co-op talent or its evolution. Press F9 to see which talents you would lose.")
 end
 
 local function finishRow(row,chain,paused)
@@ -111,33 +116,44 @@ local function finishRow(row,chain,paused)
         keep=custom and (custom.."\n"..tr("预留已暂停。","Reserves are paused."))
             or (tr("已设置 %d 份，当前暂停生效。","Minimum set to %d. Reserves are paused.")):format(row.quota)
     elseif row.quota==0 then keep=custom or tr("未设置最低份数。","No minimum set.")
+    elseif row.info and row.info.coopRare and row.held<=row.quota then
+        keep=tr("现有 %d 份，普通配对全部保留。","Owned: %d. Regular pairs protect all copies."):format(row.held)
     elseif row.held<row.quota then keep=(tr("现有 %d 份，还差 %d 份。","Owned: %d. Still needed: %d.")):format(row.held,row.quota-row.held)
     elseif row.held==row.quota then keep=(tr("现有 %d 份，刚好达到下限。","Owned: %d, exactly the minimum.")):format(row.held)
     else keep=(tr("现有 %d 份，超出下限 %d 份。","Owned: %d. Available above the minimum: %d.")):format(row.held,row.held-row.quota) end
     if custom and row.quota>0 and not paused then keep=custom.."\n"..keep end
-    row.sections={{label=tr("本阶预留","Minimum for this tier"),text=keep}}
+    if row.info and row.info.coopRare and row.quota>0 and not paused then
+        keep=keep.."\n"..tr("若无法保住预留份数，X 级路线也会跳过该配对。","Even X routes skip a pair if it would cost a protected copy.")
+    end
+    if row.info and row.info.coopRare then keep=keep.."\n"..M.buildReserveHelp() end
+    row.sections={{label=row.shared and tr("全线最低份数","Minimum across tiers") or tr("本阶预留","Minimum for this tier"),text=keep}}
     row.memberIds={}
     local aliases,stages,reasons={},{},{}
+    local source
     for _,stage in ipairs(chain) do
         row.memberIds[#row.memberIds+1]=stage.id
         aliases[#aliases+1]=stage.label.." "..stage.id.." "..(names[narrow(stage.id)] or "").." "..M.boosterAlias(stage.label)
         if stage.group<7 then aliases[#aliases+1]=stage.family..stage.tier end
         row.facets.owned=row.facets.owned or stage.held>0
         row.facets.reserved=row.facets.reserved or stage.quota>0
-        local summary=(tr("%s　持有 %d","%s   Owned: %d")):format(stage.label,stage.held)
-        local override=stage~=row and customMinimum(stage)
+        local summary=(tr("%s　持有 %d","%s   Owned: %d")):format(stage.label,stage.stageHeld)
+        local override=not row.shared and stage~=row and customMinimum(stage)
         if override then summary=summary.."  ·  "..override
-        elseif stage.quota>0 then summary=summary..(tr("　预留 %d","   Reserved: %d")):format(stage.quota) end
+        elseif not row.shared and stage.quota>0 then summary=summary..(tr("　预留 %d","   Reserved: %d")):format(stage.quota) end
         stages[#stages+1]=summary
-        if stage.info then reasons[#reasons+1]=recommendation(stage) end
-        if stage~=row and (stage.quota>0 or stage.suggested>0) then
+        if stage.info and not row.shared then reasons[#reasons+1]=recommendation(stage) end
+        if row.shared and stage.info and stage.info.team and stage.stageSuggestion==row.suggested then source=stage end
+        if not row.shared and stage~=row and (stage.quota>0 or stage.suggested>0) then
             row.detailActions[#row.detailActions+1]={id="editQuota",targetId=stage.id,label=tr("调整","Edit ")..stage.label..tr("预留"," reserve")}
         end
     end
     row.keywords=table.concat(aliases," ")
     if #chain>1 then
         row.sections[#row.sections+1]={label=tr("升级顺序与库存","Evolution line and stock"),text=table.concat(stages,"\n")}
-        if row.quota>row.held then
+        if row.shared then
+            reasons[1]=tr("推荐全线预留 %d 份。各阶合并计算，升级不消耗预留。填 0 取消。","Suggested minimum across all tiers: %d. Upgrades keep the same copy. Set 0 to remove the minimum."):format(row.suggested)
+            if source then reasons[2]=recommendation(source) end
+        elseif row.quota>row.held then
             row.sections[#row.sections+1]={label=tr("低阶材料","Lower-tier ingredients"),text=paused and tr("预留已暂停。","Reserves are paused.") or
                 tr("按最高阶缺口保护可用的低阶材料，允许继续向上升级。","If the final tier is below its target, usable lower tiers are protected and can still evolve.")}
         end
@@ -154,7 +170,7 @@ function M.list(items,raw,policy,index)
     local t={screen="quotas",title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,pageSize=8,rows={},
         searchHint=tr("搜索技能或系列，如「智力」或「HP4」","Find a talent or line, e.g. Wisdom or HP4"),
         description=paused and tr("全部技能预留已暂停。下表保留你的设置，当前按原优先级配对。","Reserves are paused. Your settings are saved and normal pairing priorities apply.") or
-            (next(quotas) and tr("列表显示最高阶。选中后可分别调整第 3、4 阶的预留。","Select the final tier to set separate minimums for tiers III and IV.") or
+            (next(quotas) and tr("单线升级的各阶合计持有和预留，双材料技能单独计算。","Linear upgrades share one stock count and minimum. Fusion talents count separately.") or
             tr("所有预留均为 0，当前按原优先级配对。","All reserves are zero. Normal pairing priorities apply.")),
         columns={{label=tr("技能树","Talent")},{label=tr("持有","Owned"),width=56},{label=tr("预留","Minimum"),width=56}},
         facets=M.facets(true),
@@ -162,11 +178,14 @@ function M.list(items,raw,policy,index)
     local byId={}
     for _,tree in ipairs(items) do
         local group,family,tier=series(tree)
-        local n,quota=held[tree.id] or 0,quotas[tree.id] or 0
+        local shared=policy.families and policy.families[tree.id]~=nil
+        local n,quota=shared and parents.poolCount(held,policy,tree.id) or held[tree.id] or 0,quotas[tree.id] or 0
         byId[tree.id]={id=tree.id,label=tree.name,heading=tree.name,group=group,family=family,tier=tier,
             pageGroup=group<8 and (group.."/"..family) or nil,
-            cap=index and index.caps and index.caps[tree.id],held=n,quota=quota,
+            cap=index and index.caps and index.caps[tree.id],held=n,stageHeld=held[tree.id] or 0,shared=shared,quota=quota,
             suggested=policy.suggested and policy.suggested[tree.id] or 0,
+            stageSuggestion=policy.stageSuggestions and policy.stageSuggestions[tree.id],
+            custom=policy.custom and policy.custom[tree.id]~=nil,
             info=policy.reserveDetails and policy.reserveDetails[tree.id],
             cells={{text=tostring(n),role=n>0 and "title" or "hint"},
                 {text=tostring(quota),role=quota>0 and not paused and "ok" or "hint"}},
@@ -184,7 +203,6 @@ function M.list(items,raw,policy,index)
                 previous=chains.before[previous]
             end
             finishRow(row,chain,paused)
-            -- A stocked lower tier can coexist with a missing final tier.
             row.facets.missing=row.held==0
             for _,stage in ipairs(chain) do if fusion[stage.id] then row.facets.fusion=true end end
             t.rows[#t.rows+1]=row
@@ -194,11 +212,13 @@ function M.list(items,raw,policy,index)
     return t
 end
 
-function M.editor(id,name,n,defaultN,paused)
+function M.editor(id,name,n,defaultN,paused,coopRare,shared)
+    local suggestion=shared and tr("推荐全线预留 %d 份。各阶合并计算，升级不消耗预留。填 0 取消。","Suggested minimum across all tiers: %d. Upgrades keep the same copy. Set 0 to remove the minimum.")
+        or tr("推荐预留 %d 份。填 0 取消此技能的预留。","Suggested minimum: %d. Set 0 to remove this minimum.")
     return {screen="quota-"..id,title=name,
         description=(paused and tr("预留已暂停。以下设置会在启用后生效。","Reserves are paused. This setting takes effect when you enable them. ") or "")..
-            (tr("推荐预留 %d 份。填 0 取消本阶下限，升级材料随上阶缺口调整。","Suggested minimum: %d. Set 0 to remove the minimum for this tier. Lower tiers are protected as needed for higher tiers.")):format(defaultN),
-        fields={{id="copies",label=tr("本阶最低份数","Minimum copies"),type="number",value=n,min=0,max=99}},
+            suggestion:format(defaultN)..(coopRare and "  "..M.buildReserveHelp() or ""),
+        fields={{id="copies",label=shared and tr("全线最低份数","Minimum across tiers") or tr("本阶最低份数","Minimum copies"),type="number",value=n,min=0,max=99}},
         actions={{id="applyQuota",label=tr("保存预留","Save minimum")},{id="defaultQuota",label=tr("恢复推荐值","Use suggested")},
             {id="quotas",label=tr("返回技能列表","Back to talents"),back=true,discardEdits=true}}}
 end

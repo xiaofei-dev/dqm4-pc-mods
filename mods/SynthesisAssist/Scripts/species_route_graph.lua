@@ -64,9 +64,9 @@ end
 -- A recipe must be able to register the species for the first time. Test
 -- this against the complete recipe catalogue, never the player's inventory,
 -- the current pair offers or the set of ingredients already loaded by a UI.
-local rare,outputs,usable={},{},{}
+local entries,outputs,usable={},{},{}
 for _,s in pairs(data.species) do
-    if s[3]=="S" or s[3]=="X" then rare[s[1]]=true end
+    entries[s[1]]=ranks[s[3]]
 end
 local function possible(out,slot,rank)
     if type(slot)=="number" then return slot~=out and data.species[slot]~=nil end
@@ -82,19 +82,27 @@ for i,r in ipairs(data.recipes) do
         and (not r[2] or possible(out,a,r[2]) or possible(out,b,r[2]))
         and (not r[5] or (possible(out,r[5]) and possible(out,r[6]))) then
         usable[i]=true
-        local s=data.species[out]
-        if s[3]=="S" or s[3]=="X" then outputs[s[1]]=true end
+        outputs[data.species[out][1]]=true
     end
 end
 
-function M.isRareEntry(db,id)
+-- The catalog includes gifts and wild-only species. They can be viewed but
+-- cannot occupy a synthesis slot or reserve parents without a first recipe.
+function M.isEntry(db,id)
     local row=db and db.species and db.species[id]
-    if not row or (M.grade(row.rank) or 0)<8 or M.internal(id) then return false end
+    if not row or M.internal(id) then return false end
     local key=row.catalogId or id
-    return rare[key]==true and playableIds(db)[key]==id
+    local rank,base=M.grade(row.rank),entries[key]
+    if not rank or not base then return false end
+    -- Keep existing high-rank bindings, but never turn a mismatched lower
+    -- tier (e.g. another form bound by name) into a targeted X exception.
+    return (rank==base or rank>=8 and base>=8) and playableIds(db)[key]==id
+end
+function M.isRareEntry(db,id)
+    return M.isEntry(db,id) and M.grade(db.species[id].rank)>=8
 end
 function M.canPlan(db,id)
-    if not M.isRareEntry(db,id) then return false end
+    if not M.isEntry(db,id) then return false end
     return outputs[db.species[id].catalogId or id]==true
 end
 function M.goals(db,ids,registered)
@@ -106,6 +114,139 @@ function M.goals(db,ids,registered)
         end
     end
     return result
+end
+
+-- Resolve against the current roster on every search. No per-save
+-- approval survives registration or removing a target.
+function M.xGoals(db,goals,registered)
+    local x={}
+    for _,id in ipairs(goals) do
+        if registered and not registered[id] and M.grade(db.species[id].rank)==9 then x[id]=true end
+    end
+    return x
+end
+
+-- Automatic X locks are derived from live entries, never saved as
+-- individual monster IDs or merged into the player's manual preferences.
+function M.treeLocks(goals,xGoals,manual)
+    local result={}
+    for _,id in ipairs(goals) do
+        if xGoals[id] or (manual and manual[id]) then result[id]=true end
+    end
+    return result
+end
+
+-- A completed build can overlap a four-grandparent carrier. Keep the
+-- named ancestry of selected X goals available when another copy fits.
+-- Do not expand generic family slots into every possible species.
+local function buildCarriers(policy,db)
+    if not next(policy.builds or {}) or not next(policy.xGoals) then return end
+    local g=M.build(db)
+    local seen,carriers={},{}
+    local function visit(id)
+        if not id or seen[id] or M.familySlot(id) then return end
+        seen[id]=true
+        if (g.carriers or {})[id] then carriers[id]=true end
+        for _,r in ipairs(g.rules[id] or {}) do
+            visit(r[1]); visit(r[2])
+        end
+    end
+    for id in pairs(policy.xGoals) do visit(id) end
+    return next(carriers) and carriers or nil
+end
+
+-- Field advice, workshop planning and recovery must agree even when
+-- the saved preferences came from a different save. Only the working
+-- policy changes. Never persist derived locks or the filtered list.
+function M.bindGoals(policy,db,registered)
+    local goals=M.goals(db,policy.wantedSpecies,registered)
+    policy.wantedSpecies=goals
+    policy.xGoals=M.xGoals(db,goals,registered)
+    policy.buildCarriers=buildCarriers(policy,db)
+    policy.treeLocks=M.treeLocks(goals,policy.xGoals,policy.treeLocks)
+    if not goals[1] then policy.wantedIgnoreLimits=false end
+    return goals
+end
+
+-- Index candidate parent kinds for the entire ancestry. This is a query
+-- filter only. The game must actually return the child, and the solver must
+-- bind both individual parents to a concrete step of a selected X goal.
+function M.unlockCandidates(db,x,ancestry,monsters)
+    if not next(x) then return end
+    local g=M.build(db)
+    local names,slots,known,seen,four={},{},{},{},{}
+    local function pair(map,a,b,out)
+        map[a]=map[a] or {}
+        map[b]=map[b] or {}
+        local choices=map[a][b] or {}
+        map[a][b],map[b][a]=choices,choices
+        choices[out]=true
+    end
+    local present,families={},{}
+    for _,m in ipairs(monsters or {}) do present[m.kind]=true end
+    local function members(slot)
+        if not M.familySlot(slot) then return {slot} end
+        if not families[slot] then
+            local list={}
+            for _,r in ipairs(g.rules[slot] or {}) do
+                if present[r[1]] then list[#list+1]=r[1] end
+            end
+            families[slot]=list
+        end
+        return families[slot]
+    end
+    -- Stop general family expansion at existing stock. Traversing from a
+    -- generic family through every member and back into its own families
+    -- would send almost every cleanup pair to the game again. Named recipes
+    -- and all three four-grandparent partitions stay indexed even for spares.
+    local frontier={}
+    local function need(id)
+        if not id or frontier[id] or present[id] then return end
+        frontier[id]=true
+        if M.familySlot(id) and #members(id)>0 then return end
+        for _,r in ipairs(g.rules[id] or {}) do need(r[1]);need(r[2]) end
+    end
+    for id in pairs(x) do need(id) end
+    local function visit(id)
+        if not id or seen[id] then return end
+        seen[id]=true
+        for _,r in ipairs(g.rules[id] or {}) do
+            local a,b=r[1],r[2]
+            if b then
+                if g.carriers[a] and g.carriers[b] then
+                    pair(slots,a,b,id)
+                    four[id]=true
+                elseif M.familySlot(a) or M.familySlot(b) then
+                    if frontier[id] then
+                        for _,left in ipairs(members(a)) do
+                            for _,right in ipairs(members(b)) do pair(names,left,right,id) end
+                        end
+                    end
+                else
+                    -- Either parent's species can carry a newly made lineage.
+                    pair(names,a,b,g.carriers[id] and true or id)
+                end
+            end
+            if b or frontier[id] then visit(a);visit(b) end
+        end
+    end
+    for id in pairs(x) do
+        if not g.rules[id] or not g.rules[id][1] then return function() return true end end
+        visit(id)
+    end
+    for uid,parents in pairs(ancestry or {}) do
+        if parents[1] and parents[2] then known[uid]=carrier(parents[1],parents[2]) end
+    end
+    return function(a,b,child)
+        local choices=names[a.kind] and names[a.kind][b.kind]
+        if choices and (not child or choices[true] or choices[child]) then return true end
+        if not next(slots) then return false end
+        local left,right=known[a.id],known[b.id]
+        if left and not slots[left] or right and not slots[right] then return false end
+        if not left or not right then return not child or four[child] end
+        local out=slots[left][right]
+        return out and (not child or out[child])
+    end
 end
 
 -- MonsterRank, MonsterMating_PlusValueCorrection and the five nonzero

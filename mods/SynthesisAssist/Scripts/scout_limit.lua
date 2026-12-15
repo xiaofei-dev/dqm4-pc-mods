@@ -26,6 +26,28 @@ local function portion(row,n)
     return part
 end
 
+-- Display one neutral queue, but keep each original goal's allocation
+-- available to the field tracker when a goal is finished independently.
+function M.combined(sections,claims)
+    if not sections[1] then return sections end
+    claims.fullSections=claims.fullSections or sections
+    local items,byKey={},{}
+    for _,group in ipairs(sections) do
+        for _,row in ipairs(group.members) do
+            local key=M.key(row)
+            local index=byKey[key]
+            if index then
+                items[index]=portion(items[index],items[index].count+row.count)
+            else
+                items[#items+1]=row
+                byKey[key]=#items
+            end
+        end
+    end
+    local label=#sections==1 and sections[1].talentTasks and sections[1].label or tr("怪物","Monsters")
+    return {{label=label,role="gold",scouting=true,members=items}}
+end
+
 local function note(n,done)
     if done then return tr("还有 %d 只 · 按 F6 查看下一批","%d left · F6 for next batch"):format(n) end
     return tr("后续 %d 只 · 本批抓完按 F6","%d more · F6 when done"):format(n)
@@ -35,7 +57,7 @@ end
 -- dragon" can pay for an invisible, rank-specific dragon first and make
 -- the player catch more than 100 to finish their first batch.
 local function priority(r)
-    if r.mode=="training" then return end
+    if r.mode=="training" or r.mode=="talent" then return end
     if r.mode=="optional" then return 4 end
     if not r.family then return 1 end
     return r.rank and 2 or 3
@@ -152,7 +174,7 @@ function M.hud(plan,items,refresh)
             later=later+n
             if n<row.count then
                 current[#current+1]=portion(row,row.count-n)
-                if row.mode~="training" then done=false end
+                if row.mode~="training" and row.mode~="talent" then done=false end
             end
         end
         if refresh and done then current,later,plan.deferred,done=items,0,nil,false end

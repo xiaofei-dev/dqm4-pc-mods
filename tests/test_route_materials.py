@@ -86,12 +86,23 @@ class RouteMaterialTests(unittest.TestCase):
             assert(#r==0 and s.wantedRoute.held.a and s.wantedRoute.held.b)
         """)
 
-    def test_unborn_copy_cannot_replace_the_last_parent_of_an_incomplete_goal(self):
+    def test_last_ordinary_parent_can_improve_without_losing_one_checklist_credit(self):
         self.vm.execute("""
             g.rules.T={{'A','B'}}
             local s,r=plan({member('a','A'),member('x','X')},{ax={'A','Z'}})
-            assert(#r==0 and s.wantedRoute.held.a and s.wantedRoute.goals.T.singleReserve)
-            assert(s.materialReuse.carried==0 and s.wantedRoute.goals.T.ready==0)
+            assert(#r==1 and r[1].routeCarry=='T' and r[1].species=='A' and r[1].materialParent=='a')
+            assert(s.wantedRoute.taskSlots.a=='A' and not s.wantedRoute.held.a)
+            assert(s.materialReuse.carried==1 and s.wantedRoute.goals.T.ready==0)
+            assert(verify(s,r)[1].routeCarry=='T')
+            local settings={wantedEnabled=true,wantedSpecies={'T'}}
+            for _,selected in ipairs({r,{}}) do
+                local claims={}
+                require('wanted_view').scouting(s.raw,s.db,settings,s.wantedRoute,selected,nil,nil,claims)
+                assert(claims.owners.a and not claims.owners.x)
+            end
+            local waiting,none=plan({member('n','A',5,1),member('b','B')},{nb={'T'}})
+            local goal=waiting.wantedRoute.goals.T
+            assert(#none==0 and goal.missing==0 and goal.blockers.training)
             local after,nextRows=plan({member('n','A',5),member('b','B')},{nb={'T'}})
             assert(#nextRows==1 and nextRows[1].wantedTarget=='T')
         """)
@@ -104,10 +115,22 @@ class RouteMaterialTests(unittest.TestCase):
                 assert(#r==0 and s.wantedRoute.held.a)
             end
             check(nil,'Z')
+            check({minLevel=30,maxPlus=50,treeLocks={T=true}},'A')
             check({minLevel=30,maxPlus=4,wantedIgnoreLimits=true},'A')
             check(nil,'A',member('b','B',0,20))
             g.gates={T={'A',40}}
             check(nil,'A')
+        """)
+
+    def test_special_lineage_is_not_an_ordinary_carry_or_a_free_partner(self):
+        self.vm.execute("""
+            g.rules.T={{'A','B'}}
+            g.carriers[G.carrier('M','F')]={'M','F'}
+            for _,uid in ipairs({'a','x'}) do
+                require('species_pedigree').known=function() return {[uid]={'M','F'}} end
+                local s,r=plan({member('a','A'),member('x','X')},{ax={'A'}})
+                assert(#r==0 and s.wantedRoute.held.a)
+            end
         """)
 
     def test_regular_limits_and_last_talents_apply_to_extra_pairs(self):
@@ -138,6 +161,13 @@ class RouteMaterialTests(unittest.TestCase):
             local sample=require('route_materials').sample(scan)
             assert(#sample==16)
             for _,r in ipairs(sample) do assert(tonumber(r.b) and not r.routeOnly) end
+            scan.byId={a=member('a','A')}
+            scan.wantedRoute.goals.T.deferred.a={carry=true}
+            scan.wantedRoute.taskSlots={['1']='A'}
+            input.pairs[1].children={{species='A'}}
+            input.pairs[3].children={{species='A'}}
+            sample=require('route_materials').sample(scan)
+            assert(#sample==16 and sample[1]==input.pairs[3])
             scan.goal={}
             assert(not require('route_materials').sample(scan))
         """)
@@ -158,7 +188,7 @@ class RouteMaterialTests(unittest.TestCase):
             assert(scan.wantedRoute.held.spare and not scan.wantedRoute.held.a)
         """)
 
-    def test_four_targets_compete_for_one_spare(self):
+    def test_four_targets_share_only_one_spare_or_carry_their_own_copy(self):
         self.vm.execute("""
             local targets={'T','V','W','Y'}
             local stock={member('spare','A')}
@@ -186,4 +216,17 @@ class RouteMaterialTests(unittest.TestCase):
             end
             assert(#rows==1 and not seen[rows[1].a] and not seen[rows[1].b])
             verify(scan,rows)
+
+            -- Without an extra copy each goal needs its own same-kind birth.
+            table.remove(stock,1)
+            for _,children in pairs(offers) do children[2]='A' end
+            scan,rows=search(stock,function(a,b) return offers[a..b] or offers[b..a] or {} end,
+                {minLevel=30,maxPlus=50,wantedSpecies=targets},nil,nil,true)
+            assert(#rows==4 and scan.materialReuse.carried==4)
+            local credits={}
+            for _,r in ipairs(verify(scan,rows)) do
+                assert(r.species=='A' and not credits[r.routeCarry])
+                credits[r.routeCarry]=scan.wantedRoute.taskSlots[r.materialParent]
+            end
+            for _,k in ipairs(targets) do assert(credits[k]=='A') end
         """)

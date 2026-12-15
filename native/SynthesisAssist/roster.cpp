@@ -2,6 +2,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <intrin.h>
 #include <array>
 #include <charconv>
 #include <cstdint>
@@ -291,6 +292,8 @@ bool bestiary(std::string& out, Ptr save, TextFor kind,ReadIssue* issue=nullptr)
     });
 }
 
+#include "build_favorites.hpp"
+
 // Process-local enum names are immutable. Keep copied strings only. Never
 // retain pointers to game-owned strings, a save or individual objects here.
 struct ScoutNames {
@@ -409,6 +412,23 @@ static Ptr activeSave(Ptr base,const char*& error) {
 // These exports are synchronous on the game thread only.
 static RosterProof lastRoster;
 static U64 nextGeneration=0;
+
+extern "C" __declspec(dllexport) int roster_favorite_build(lua_State* state) {
+    RC::LuaMadeSimple::Lua lua(state);
+    const Ptr base=image();
+    const char* error=nullptr;
+    if (base && RC::Unreal::IsInGameThread() && lua.is_string(1)) {
+        auto currentSave=[&]() { return activeSave(base,error); };
+        if (favoriteBuild(lua.get_string(1),lastRoster,currentSave,base,pairLevel,
+                reinterpret_cast<TextFor>(base+0x4644d90),reinterpret_cast<TextFor>(base+0x46492c0))) {
+            lua.set_bool(true);
+            return 1;
+        }
+    }
+    lua.set_nil();
+    lua.set_string("build favorite could not be verified");
+    return 2;
+}
 
 extern "C" __declspec(dllexport) int roster_scout_snapshot(lua_State* state) {
     RC::LuaMadeSimple::Lua lua(state);

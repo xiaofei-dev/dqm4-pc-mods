@@ -28,6 +28,49 @@ local function branch(route,goal)
     return plan,nil,goal
 end
 
+M.branch=branch
+
+-- A species can also be its own descendant. Only the living individual's
+-- recorded parents establish a four-grandparent slot.
+function M.lineageSlot(c,uid)
+    local parents=uid and c.pedigree and c.pedigree[uid]
+    if parents and parents[1] and parents[2] and c.kindByUid[uid] then
+        return graph.carrier(parents[1],parents[2])
+    end
+end
+
+-- Before F6, prefer the legal grouping with the most known offspring.
+-- This is display-only. It cannot reserve a parent or change a scanned plan.
+function M.reference(c,goal)
+    local g=c.graph
+    local best,ids,score=nil,nil,0
+    for _,rule in ipairs(g.rules[goal] or {}) do
+        local left,right=rule[1],rule[2]
+        if g.carriers[left] and g.carriers[right] then
+            if not c.lineages then
+                c.lineages={}
+                for uid in pairs(c.pedigree or {}) do
+                    local key=M.lineageSlot(c,uid)
+                    if key then
+                        local list=c.lineages[key] or {}
+                        list[#list+1]=uid
+                        c.lineages[key]=list
+                    end
+                end
+                for _,list in pairs(c.lineages) do
+                    table.sort(list,function(a,b) return tostring(a)<tostring(b) end)
+                end
+            end
+            local a=(c.lineages[left] or {})[1]
+            local b=(c.lineages[right] or {})[left==right and 2 or 1]
+            local n=(a and 1 or 0)+(b and 1 or 0)
+            if n>score then best,ids,score=rule,{a,b},n end
+            if n==2 then break end
+        end
+    end
+    return best,ids
+end
+
 local function forGoal(row,goal,plan)
     return row.species==goal or row.wantedTarget==goal or (row.alsoTargets and row.alsoTargets[goal])
         or (plan.shared and plan.shared[row.species])
@@ -38,6 +81,7 @@ end
 -- may reserve an arbitrary extra copy of a species.
 local function inventory(raw,goal,route,selected,claims)
     local byId,materials,others,offers={},{},{},{}
+    local suppliers={}
     local original=(route.goals or {})[goal] or {}
     local plan,root,owner=branch(route,goal)
     local policy=route.scoutPolicy or {}
@@ -101,6 +145,8 @@ local function inventory(raw,goal,route,selected,claims)
             local s=i and plan.branches[i]
             if not s or seen[i] or cuts[i] then return end
             seen[i]=true
+            if s.leftForecast then suppliers[s.leftForecast]=true end
+            if s.rightForecast then suppliers[s.rightForecast]=true end
             bind(s.leftUid,s.leftSlot or s.a)
             bind(s.rightUid,s.rightSlot or s.b)
             descend(s.leftStep)
@@ -109,16 +155,41 @@ local function inventory(raw,goal,route,selected,claims)
         descend(root)
         if owner==goal then
             for uid,slot in pairs(plan.held or {}) do
-                if not materials[uid] then bind(uid,slot) end
+                if not materials[uid] then bind(uid,slot,plan.failedInputs and plan.failedInputs[uid]) end
             end
         end
     end
-    return materials,byId,offers,plan,root,owner
+    return {goal=goal,materials=materials,byId=byId,offers=offers,plan=plan,root=root,owner=owner,
+        suppliers=suppliers}
 end
 
-function M.materials(raw,db,goal,route,selected,claims)
+-- A shared future child has no living UID. Its own checked tree supplies
+-- the parents, not a second walk through the catalogue. Keep the local
+-- inventories separate so a sibling can't borrow one of those parents.
+local function checkedTrees(raw,goal,route,selected,claims,charged)
+    local seen,all={},{}
+    local function visit(id)
+        if seen[id] then return end
+        seen[id]=true
+        local view=inventory(raw,id,route,selected,claims)
+        for uid,slot in pairs(view.materials) do
+            all[uid]=slot
+            if charged then charged[uid]=id end
+        end
+        for supplier in pairs(view.suppliers) do
+            local plan=(route.goals or {})[supplier]
+            if plan and not (raw.registered or {})[supplier] then
+                view.suppliers[supplier]=visit(supplier)
+            else view.suppliers[supplier]=nil end
+        end
+        return view
+    end
+    return visit(goal),all
+end
+
+function M.materials(raw,db,goal,route,selected,claims,charged)
     if not (raw and db and goal and route) or (raw.registered or {})[goal] then return {} end
-    local slots=inventory(raw,goal,route,selected,claims or route.scoutClaims or {})
+    local _,slots=checkedTrees(raw,goal,route,selected,claims or route.scoutClaims or {},charged)
     return slots
 end
 
@@ -174,18 +245,22 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
     end
     local function live(uid,slot)
         local m=c.byId[uid]
-        if not (m and c.materials[uid]) or used[uid] then return end
+        local carrier=g.carriers[slot]
+        if not m or used[uid] then return end
+        local met=carrier and M.lineageSlot(c,uid)==slot
+        if not (c.materials[uid] or c.preview and met) then return end
         used[uid]=true
-        if not fixed[uid] then available=available-1 end
-        local locked=options.locked and options.locked[uid]
+        if c.materials[uid] and not fixed[uid] then available=available-1 end
+        local locked=options.locked and options.locked[uid] or route.treeLocksByUid and route.treeLocksByUid[uid]
         local held=locked or (route.held or {})[uid] or (route.taskSlots or {})[uid]
         local item=entry(slot,held and "held" or "owned",m.kind)
         item.uid,item.level,item.locked=uid,m.level,locked and true or nil
         item.owned=c.stock[m.kind]
         local level=(plan.gateTrainingById or {})[uid] or plan.minLevel or (route.scoutPolicy or {}).minLevel or 10
         if m.level and m.level<level then item.threshold=level end
-        if g.carriers[slot] then
-            local parents=c.pedigree[uid] or g.carriers[slot]
+        if carrier then
+            item.lineageMet=met or nil
+            local parents=c.pedigree[uid] or carrier
             if parents[1] and parents[2] then
                 item.first=entry(parents[1],"history")
                 item.second=entry(parents[2],"history")
@@ -289,6 +364,13 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
         visited[i]=true
         local function child(side,kind)
             local slot=s[side.."Slot"] or kind
+            local supplier=s[side.."Forecast"]
+            if supplier then
+                local view=c.suppliers[supplier]
+                if not view then return entry(slot,"unknown") end
+                c.suppliers[supplier]=nil
+                return c.render(view)
+            end
             local row=byParent[s[side.."Parent"]]
             if row then
                 local node=selected(row,kind)
@@ -311,6 +393,15 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
         result.first=child("left",s.a)
         result.second=child("right",s.b)
         return result
+    end
+    if c.preview then
+        local recipe,ids=M.reference(c,goal)
+        if recipe then
+            local item=entry(goal,"reference")
+            item.first=live(ids[1],recipe[1]) or project(recipe[1],2)
+            item.second=live(ids[2],recipe[2]) or project(recipe[2],2)
+            return item
+        end
     end
     return walk(root,goal,1)
 end
@@ -365,6 +456,7 @@ local function pages(c,root)
         reference=tr("参考配方","Example recipe"),
     }
     local function status(node)
+        if node.lineageMet then return tr("血统已满足","Lineage met") end
         if node.threshold then return "Lv."..node.level.." → "..node.threshold end
         if node.locked then return tr("已锁定","Locked") end
         if node.state=="owned" then return labels.owned.." "..node.owned end
@@ -378,6 +470,7 @@ local function pages(c,root)
     end
     local function picture(node,depth)
         local item={name=node.name,state=node.state,uid=node.uid,kind=node.kind,owned=node.owned,
+            lineageMet=node.lineageMet,
             amount=node.amount,branch=node.number,locked=node.locked,level=node.level,threshold=node.threshold,
             caption=(depth==1 and "" or marker(node))..status(node)..quantity(node)}
         if node.first and depth<3 then
@@ -389,7 +482,8 @@ local function pages(c,root)
     local function details(node)
         local text=marker(node)..node.name.."  ·  "..status(node)
         if node.uid then
-            if node.threshold and node.locked then text=text.."  ·  "..tr("已锁定","Locked") end
+            if node.lineageMet and node.threshold then text=text.."  ·  Lv."..node.level.." → "..node.threshold end
+            if (node.threshold or node.lineageMet) and node.locked then text=text.."  ·  "..tr("已锁定","Locked") end
             if node.level and not node.threshold then text=text.."  ·  Lv."..node.level end
             text=tr("%s（个体编号 %s）","%s (ID %s)"):format(text,node.uid)
         elseif node.state=="scout" and node.kind and require("scout_path").source(c,node.kind) then
@@ -432,27 +526,36 @@ end
 
 function M.build(raw,db,goal,route,selected,claims,options)
     options,route=options or {},route or {}
-    if not (raw and db and db.species and db.species[goal]) or (raw.registered or {})[goal] then
+    if not (raw and db and db.species and db.species[goal]) or (not options.build and (raw.registered or {})[goal]) then
         return {rows={},materials={},steps=0,count=0}
     end
     claims=claims or route.scoutClaims or {}
-    local materials,byId,offers,plan,root,owner=inventory(raw,goal,route,selected,claims)
+    local tree,materials=checkedTrees(raw,goal,route,selected,claims)
     local tr=require("synth_locale").t
     local g=graph.build(db)
     if not (g.carriers and g.rules) then
         -- Incomplete catalogue snapshots can still display the known pairs.
         g=setmetatable({carriers=g.carriers or {},rules=g.rules or {}},{__index=g})
     end
-    local c={db=db,graph=g,tr=tr,registered=raw.registered or {},moleDlc=options.moleDlc,
-        materials=materials,byId=byId,offers=offers,kindByUid={},stock={},pedigree=options.pedigree or raw.pedigree or {},
-        preview=not (route.goals and route.goals[goal]),familyName=function(group,rank) return familyLabel(tr,group,rank) end}
-    for uid,m in pairs(byId) do
-        if materials[uid] or c.preview then
-            c.kindByUid[uid]=m.kind
-            c.stock[m.kind]=(c.stock[m.kind] or 0)+1
+    local function render(c)
+        c.db,c.graph,c.tr,c.render=db,g,tr,render
+        c.registered,c.moleDlc=raw.registered or {},options.moleDlc
+        c.kindByUid,c.stock,c.pedigree={},{},options.pedigree or raw.pedigree or {}
+        c.preview=not (route.goals and route.goals[c.goal])
+        c.familyName=function(group,rank) return familyLabel(tr,group,rank) end
+        for uid,m in pairs(c.byId) do
+            if c.materials[uid] or c.preview then
+                c.kindByUid[uid]=m.kind
+                c.stock[m.kind]=(c.stock[m.kind] or 0)+1
+            end
         end
+        local node=reconstruct(c,raw,c.goal,route,c.plan,c.root,c.owner,claims,options)
+        if c.truncated then tree.truncated=true end
+        return node
     end
-    return pages(c,reconstruct(c,raw,goal,route,plan,root,owner,claims,options))
+    local node=render(tree)
+    tree.materials=materials
+    return pages(tree,node)
 end
 
 return M

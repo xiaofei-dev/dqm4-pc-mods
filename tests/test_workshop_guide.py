@@ -20,7 +20,7 @@ class WorkshopGuideTests(unittest.TestCase):
     def test_complete_localized_sections_and_current_shortcuts(self):
         self.lua.execute("""
             local codes=L.option('').values
-            local ids={'start','rules','goals','reserves','monsters','review','recovery','gamepad'}
+            local ids={'start','rules','goals','reserves','monsters','review','recovery','gamepad','builds'}
             local starts={}
             assert(#codes==9 and G.button()=='Guide')
             for _,code in ipairs(codes) do
@@ -76,9 +76,51 @@ class WorkshopGuideTests(unittest.TestCase):
                 local help=tips.action('eligibility','preview')
                 assert(entry:find(L.t('详情','Details'),1,true) and entry:find(help,1,true),code)
                 assert(not help:find('50',1,true),code)
+                local pairs=rows[5].sections[2].text
+                assert(pairs:find(L.t("怪物路线","Monster routes"),1,true),code)
+                assert(pairs:find(tips.action("facet_monsterRoute","preview"),1,true),code)
                 local gamepad=rows[8].sections
                 assert(pad.description():match('1[.,]2') and gamepad[1].text:match('1[.,]2'),code)
                 assert(gamepad[3].text:find('B',1,true) and pad.legend('number'):find('A/B',1,true),code)
+            end
+        """)
+
+    def test_builds_topic_matches_menu_and_rebound_search_in_each_language(self):
+        self.lua.execute("""
+            L.setKeys('Num 3','Pause')
+            local seen={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local m=G.model('builds')
+                local topic
+                for _,row in ipairs(m.rows) do
+                    if row.id==m.selectedId then topic=row end
+                end
+                local title=L.t('毕业制作','Monster builds')
+                assert(topic.id=='builds' and topic.label==title,code)
+                local s=topic.sections
+                assert(s[1].text:find(L.t('怪物','Monsters')..' → '..title,1,true),code)
+                assert(s[1].text:find('4') and not seen[s[1].text],code)
+                seen[s[1].text]=true
+                assert(s[2].label:find('Num 3',1,true) and s[2].text:find('F9',1,true),code)
+                assert(s[3].text:find('+100',1,true),code)
+                local fields=require('wanted_view').controls({wantedEnabled=true}).fields
+                local fromSettings=G.model('monsterSettings')
+                assert(fromSettings.selectedId=='monsters',code)
+                for _,row in ipairs(fromSettings.rows) do
+                    if row.id=='monsters' then
+                        assert(row.label==L.t('图鉴目标','Monsterpedia goals'),code)
+                        assert(row.sections[1].text:find(fields[1].label,1,true),code)
+                        assert(row.sections[1].text:find(fields[2].label,1,true),code)
+                        assert(row.sections[1].text:find(fields[4].label,1,true),code)
+                        assert(row.sections[1].text:find(L.t('只考虑两条技能树','Exactly two talent trees'),1,true),code)
+                        local goals=row.sections[2].text
+                        assert(goals:find(L.t('全部评级','All ranks'),1,true),code)
+                        assert(goals:find('4') and goals:find('G') and goals:find('X'),code)
+                        assert(row.sections[3].text:find('7') and row.sections[3].text:find('2'),code)
+                    end
+                end
+                assert(s[3].text:find(fields[3].label,1,true),code)
             end
         """)
 
@@ -87,7 +129,8 @@ class WorkshopGuideTests(unittest.TestCase):
             local sources={preview='start',status='start',unknown='start',settings='rules',
                 goals='goals',route='goals',quotas='reserves',['quota-12']='reserves',
                 locks='reserves',wanted='monsters',wantedDone='monsters',
-                confirm='review',review='review',recovery='recovery',gamepad='gamepad'}
+                routeReserves='monsters',monsterSettings='monsters',
+                confirm='review',review='review',recovery='recovery',gamepad='gamepad',builds='builds'}
             for source,id in pairs(sources) do
                 local calls=0
                 local m=G.model(source)
@@ -105,7 +148,7 @@ class WorkshopGuideTests(unittest.TestCase):
             for _,code in ipairs(L.option('').values) do
                 L.set(code)
                 local m=G.model('gamepad')
-                assert(m.selectedId=='gamepad' and m.pageSize==8,code)
+                assert(m.selectedId=='gamepad' and m.pageSize==#m.rows,code)
                 local steps=m.rows[8].sections
                 local nav=steps[1].label..' '..steps[1].text
                 local actions=steps[2].text

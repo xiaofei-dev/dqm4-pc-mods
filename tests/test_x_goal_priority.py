@@ -22,7 +22,7 @@ class XGoalPriorityTests(unittest.TestCase):
             end
             function only(t)
                 local key=next(t)
-                return key and not next(t,key)
+                return key and not next(t,key) and key
             end
             function tree(level,missing)
                 local stock={mon('a','A',level),mon('b','B',level),mon('c','C',level)}
@@ -36,7 +36,22 @@ class XGoalPriorityTests(unittest.TestCase):
                 for _,tree in ipairs(trees) do m.skills[#m.skills+1]={id=tree,points=0} end
                 return m
             end
-            function smart(minimum,copy,deny,extra)
+            function nativeTalents(scan)
+                function scan.readSkills(a,b)
+                    local seen,skills={},{}
+                    for _,uid in ipairs({a,b}) do
+                        for _,item in ipairs(scan.byId[uid].skills) do
+                            if not seen[item.id] then
+                                skills[#skills+1]={id=item.id,points=0}
+                                seen[item.id]=true
+                            end
+                        end
+                    end
+                    return {slots=math.min(#skills,3),skills=skills}
+                end
+                return scan
+            end
+            function smart(minimum,copy,deny,extra,asS)
                 local mons={carrier('a','A',{'L','M'}),carrier('b','B',{'Plain'}),
                     carrier('c','C',{copy and 'L' or 'N'})}
                 if extra then
@@ -45,8 +60,12 @@ class XGoalPriorityTests(unittest.TestCase):
                     mons[4]=m
                 end
                 local stub,raw=race(mons,{AS={{'A','B'}},ZX={{'A','C'}}},
-                    {ab={'AS'},ac={'ZX'}},{'AS','ZX'},nil,minimum)
+                    {ab={'AS'},ac={'ZX'}},asS and {'ZX'} or {'AS','ZX'},nil,minimum)
                 local db=stub.db
+                if asS then
+                    db.species.ZX.rank='S'
+                    db.wantedGraph.rank.ZX=G.grade('S')
+                end
                 db.evolutions,db.recipeGroups,db.maxPoints={},{},{}
                 for _,id in ipairs({'L','M','N','Plain'}) do
                     db.skills[id]={name=id}
@@ -102,6 +121,99 @@ class XGoalPriorityTests(unittest.TestCase):
             end
         """)
 
+    def test_each_subset_of_four_registrations_releases_exactly_its_own_exceptions(self):
+        self.vm.execute("""
+            local wanted,ranks,rules,offers,floors={},{},{},{},{}
+            local stock={mon('e','E'),mon('f','F')}
+            offers.ef={'Plain'}
+            for i=1,4 do
+                local x,a,b='X'..i,'A'..i,'B'..i
+                wanted[i],ranks[x],rules[x],offers[a..b]=x,'X',{{a,b}},{x}
+                for _,uid in ipairs({a,b}) do
+                    stock[#stock+1]=carrier(uid,uid,{uid..'1',uid..'2'})
+                    floors[uid..'1'],floors[uid..'2']=1,1
+                end
+            end
+            local base,g,raw=source(stock,rules,offers,wanted,ranks,{Plain=true},nil,floors)
+            for id,sp in pairs(base.db.species) do g.rank[id]=G.grade(sp.rank) end
+            local saved={wantedSpecies=wanted,wantedIgnoreLimits=true,thresholds=floors}
+            for mask=0,16 do
+                local open=0
+                for i,id in ipairs(wanted) do
+                    raw.registered[id]=(mask & (1<<(i-1)))~=0 or nil
+                    if not raw.registered[id] then open=open+1 end
+                end
+                local filter=assert(P.prepare(raw,saved))
+                local s=nativeTalents(assert(P.begin(raw,base.db,nil,base.children,base.readSkills,nil,filter)))
+                local rows=run(s)
+                assert(#rows==open+1 and #s.wanted==open,mask)
+                assert((s.wantedRoute~=nil)==(open>0) and filter.policy.wantedIgnoreLimits==(open>0))
+                local seen={}
+                for _,r in ipairs(assert(P.subset(s,rows))) do
+                    if r.wantedTarget then
+                        assert(r.wantedFinal and r.xReserveLoss and not raw.registered[r.species])
+                        assert(filter.policy.treeLocks[r.species] and s.wantedRoute.treeLocksByUid[r.a])
+                    else
+                        assert(r.species=='Plain' and not r.xReserveLoss)
+                    end
+                    seen[r.species]=true
+                end
+                assert(seen.Plain)
+                for _,id in ipairs(wanted) do
+                    assert(seen[id]==filter.policy.xGoals[id] and seen[id]==filter.policy.treeLocks[id])
+                    assert((not seen[id])==(raw.registered[id]==true))
+                end
+            end
+            assert(#saved.wantedSpecies==4 and saved.wantedIgnoreLimits)
+        """)
+
+    def test_four_equal_targets_use_the_shared_parent_for_the_immediate_unlock(self):
+        self.vm.execute("""
+            local grades={A1='X',B1='X',C1='X',D1='X'}
+            for _,wanted in ipairs({{'A1','B1','C1','D1'},{'C1','D1','B1','A1'}}) do
+                local s=source({mon('a','A'),mon('b','B'),mon('c','C'),mon('d','D'),mon('e','E')},
+                    {A1={{'Step','D'}},Step={{'A','B'}},B1={{'A','C'}},C1={{'E','F'}},D1={{'E','G'}}},
+                    {ab={'Step'},ac={'B1'}},wanted,grades)
+                local rows=run(s)
+                assert(#rows==1 and rows[1].species=='B1' and rows[1].wantedFinal)
+            end
+        """)
+
+    def test_blocked_s_lineages_do_not_restart_even_with_spare_adult_grandparents(self):
+        self.vm.execute("""
+            local ab,cd=G.carrier('A','B'),G.carrier('C','D')
+            local roster={carrier('a','A',{'L','M','N'}),carrier('b','D',{'P','Q','R'}),
+                mon('c','C'),mon('d','D'),mon('e','A'),mon('f','B')}
+            local s,g=source(roster,{Final={{ab,cd}},[ab]={{'A','B'}},[cd]={{'C','D'}}},
+                {cd={'D'},ef={'A'},ab={'Final'}},{'Final'},{Final='S'},nil,
+                {a={'A','B'},b={'D','C'}},{L=1,M=1,N=1,P=1,Q=1,R=1})
+            g.carriers[ab],g.carriers[cd]={'A','B'},{'C','D'}
+            g.rank[ab],g.rank[cd]=nil,nil
+            local rows=run(s)
+            local plan=s.wantedRoute.goals.Final
+            assert(plan.finishedLineage and plan.remaining==1 and plan.missing==0)
+            assert(plan.blockers.reserve and plan.blockedStep.requiredSlots==6)
+            assert(plan.held.a==ab and plan.held.b==cd and not plan.singleReserve)
+            assert(count(rows,'wantedTarget','Final')==0)
+        """)
+
+    def test_unique_lineage_cannot_be_spent_as_an_ordinary_copy_by_a_peer(self):
+        self.vm.execute("""
+            local ab,cd=G.carrier('A','B'),G.carrier('C','D')
+            for _,spare in ipairs({false,true}) do
+                local roster={mon('a','A'),mon('b','E')}
+                if spare then roster[3]=mon('c','A') end
+                local s,g=source(roster,{Final={{ab,cd}},Peer={{'A','E'}},[ab]={{'A','B'}},[cd]={{'C','D'}}},
+                    {ab={'Peer'},bc={'Peer'}},{'Peer','Final'},{Final='X',Peer='X'},nil,{a={'A','B'}})
+                g.carriers[ab],g.carriers[cd]={'A','B'},{'C','D'}
+                g.rank[ab],g.rank[cd]=nil,nil
+                local rows=run(s)
+                assert(s.wantedRoute.held.a and s.wantedRoute.goals.Final.held.a==ab)
+                assert(#rows==(spare and 1 or 0))
+                if spare then assert(rows[1].species=='Peer' and rows[1].a~='a' and rows[1].b~='a') end
+            end
+        """)
+
     def test_x_beats_s_offered_on_the_exact_same_pair(self):
         self.vm.execute("""
             local s=race({mon('a','A'),mon('b','B')},{AS={{'A','B'}},ZX={{'A','B'}}},
@@ -124,7 +236,7 @@ class XGoalPriorityTests(unittest.TestCase):
             end
         """)
 
-    def test_missing_or_unselected_x_does_not_displace_a_ready_s(self):
+    def test_missing_x_claims_its_ingredient_only_while_selected(self):
         self.vm.execute("""
             for _,wanted in ipairs({{'AS','ZX'},{'AS'}}) do
                 local stock={mon('a','A'),mon('b','B')}
@@ -132,7 +244,11 @@ class XGoalPriorityTests(unittest.TestCase):
                 local s=race(stock,{AS={{'A','B'}},ZX={{'A','C'}}},
                     {ab={'AS'},ac={'ZX'}},wanted)
                 local rows=run(s)
-                assert(#rows==1 and rows[1].species=='AS' and rows[1].wantedTarget=='AS')
+                if #wanted==1 then
+                    assert(#rows==1 and rows[1].species=='AS' and rows[1].wantedTarget=='AS')
+                else
+                    assert(#rows==0 and s.wantedRoute.goals.ZX.held.a and s.wantedRoute.treeLocksByUid.a)
+                end
             end
         """)
 
@@ -142,7 +258,7 @@ class XGoalPriorityTests(unittest.TestCase):
                 {AS={{'A','B'}},ZX={{'A','C'}}},{},{'AS','ZX'})
             assert(#run(s)==0)
             local info=s.wantedRoute
-            assert(only(info.held) and info.goals.ZX.held.a and info.goals.ZX.singleReserve)
+            assert(only(info.held) and info.goals.ZX.held.a and info.goals.ZX.treeLocked)
             assert(not info.goals.AS.held.a)
         """)
 
@@ -175,7 +291,7 @@ class XGoalPriorityTests(unittest.TestCase):
                 local rows=run(s)
                 local d=s.wantedRoute.goals.ZX
                 if lock then
-                    assert(#rows==1 and rows[1].species=='AS' and not d.held.c)
+                    assert(#rows==0 and d.held.a and not d.held.c and d.treeLocked)
                 else
                     assert(#rows==0 and d.held.a and d.held.c and not d.singleReserve)
                     assert(d.manual and d.blockers.training and d.ready==0 and d.missing==0)
@@ -220,12 +336,13 @@ class XGoalPriorityTests(unittest.TestCase):
             assert(not next(s.wantedRoute.held))
         """)
 
-    def test_incomplete_x_reserves_one_and_complete_x_reserves_each_concrete_input(self):
+    def test_incomplete_and_complete_x_reserve_each_concrete_input(self):
         self.vm.execute("""
             local partial=tree(5,true)
             assert(#run(partial)==0)
             local d=partial.wantedRoute.goals.ZX
-            assert(d.missing>0 and d.singleReserve and only(d.held) and only(partial.wantedRoute.held))
+            assert(d.missing>0 and d.treeLocked and not d.singleReserve)
+            for _,id in ipairs({'a','b','c'}) do assert(d.held[id] and partial.wantedRoute.treeLocksByUid[id]) end
             local complete=tree(5,false)
             assert(#run(complete)==0)
             local full=complete.wantedRoute.goals.ZX
@@ -248,7 +365,161 @@ class XGoalPriorityTests(unittest.TestCase):
             verifyStock(s,checked,minimum)
         """)
 
-    def test_native_inheritance_failure_pauses_the_complete_x_and_keeps_just_one_parent(self):
+    def test_final_x_breaches_only_the_unavoidable_duplicate_copy(self):
+        self.vm.execute("""
+            for _,spare in ipairs({false,true}) do
+                local s=smart({L=2,M=1},true,nil,spare)
+                local rows=run(s)
+                assert(#rows==1 and rows[1].species=='ZX' and rows[1].wantedFinal)
+                local r=rows[1]
+                local kept={}
+                for _,id in ipairs(r.skills) do kept[id]=true end
+                assert(kept.L and kept.M)
+                if spare then
+                    assert(not r.xReserveLoss)
+                else
+                    assert(only(r.xReserveLoss)=='L' and r.xReserveLoss.L==1)
+                end
+                verifyStock(s,rows,{L=spare and 2 or 1,M=1})
+            end
+        """)
+
+    def test_final_x_keeps_as_many_reserved_talents_as_native_preview_allows(self):
+        self.vm.execute("""
+            for _,reason in ipairs({'missing','slots'}) do
+                local s=smart({L=1,M=1,N=1},false,reason)
+                local rows=run(s)
+                local r=assert(rows[1])
+                assert(#rows==1 and r.species=='ZX' and r.wantedFinal)
+                local missing=assert(only(r.xReserveLoss))
+                assert(r.xReserveLoss[missing]==1 and (reason~='missing' or missing=='M'))
+                local kept={}
+                for _,id in ipairs(r.skills) do kept[id]=true end
+                for _,id in ipairs({'L','M','N'}) do assert((id==missing)==(not kept[id])) end
+            end
+        """)
+
+    def test_direct_x_prefers_the_equivalent_safe_pair(self):
+        self.vm.execute("""
+            for _,first in ipairs({true,false}) do
+                local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'L','T'}),carrier('c','C',{'N'})}
+                if not first then stock[2],stock[3]=stock[3],stock[2] end
+                local s=nativeTalents(race(stock,{ZX={{'A','B'},{'A','C'}}},
+                    {ab={'ZX'},ac={'ZX'}},{'ZX'},nil,{L=2,M=1,N=1}))
+                local rows=run(s)
+                assert(#rows==1 and rows[1].species=='ZX' and rows[1].wantedFinal)
+                assert(rows[1].a~='b' and rows[1].b~='b' and not rows[1].xReserveLoss)
+                verifyStock(s,rows,{L=2,M=1,N=1})
+            end
+        """)
+
+    def test_native_preview_prefers_a_safe_alternative_unseen_by_the_slot_estimate(self):
+        self.vm.execute("""
+            local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'Q','T'}),carrier('c','C',{'N'})}
+            local minimum={L=1,M=1,N=1}
+            local s=nativeTalents(race(stock,{ZX={{'A','B'},{'A','C'}}},
+                {ab={'ZX'},ac={'ZX'}},{'ZX'},nil,minimum))
+            -- Both pairs appear safe before the game's preview. AB omits M.
+            local normal=s.readSkills
+            function s.readSkills(a,b)
+                if a=='b' or b=='b' then
+                    return {slots=2,skills={{id='L',points=0},{id='Q',points=0}}}
+                end
+                return normal(a,b)
+            end
+            local rows=run(s)
+            assert(#rows==1 and rows[1].species=='ZX' and rows[1].wantedFinal)
+            assert(rows[1].a~='b' and rows[1].b~='b' and not rows[1].xReserveLoss)
+            verifyStock(s,rows,minimum)
+        """)
+
+    def test_native_preview_prefers_losing_one_copy_over_two_when_no_safe_pair_exists(self):
+        self.vm.execute("""
+            local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'Q','T'}),carrier('c','C',{'N'})}
+            local s=race(stock,{ZX={{'A','B'},{'A','C'}}},
+                {ab={'ZX'},ac={'ZX'}},{'ZX'},nil,{L=1,M=1,N=1})
+            function s.readSkills(a,b)
+                if a=='b' or b=='b' then
+                    return {slots=2,skills={{id='Q',points=0},{id='T',points=0}}}
+                end
+                return {slots=2,skills={{id='L',points=0},{id='N',points=0}}}
+            end
+            local rows=run(s)
+            assert(#rows==1 and rows[1].species=='ZX' and rows[1].wantedFinal)
+            assert(rows[1].a~='b' and rows[1].b~='b' and only(rows[1].xReserveLoss)=='M')
+            verifyStock(s,rows,{L=1,N=1})
+        """)
+
+    def test_x_exception_is_once_per_goal_not_per_offer_or_per_recipe(self):
+        self.vm.execute("""
+            local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'N','P'}),
+                carrier('c','C',{'Q','R'}),carrier('d','D',{'S','T'})}
+            local minimum={L=1,M=1,N=1,P=1,Q=1,R=1,S=1,T=1}
+            local s=nativeTalents(race(stock,{ZX={{'A','B'},{'C','D'}}},
+                {ab={'Extra','ZX'},cd={'ZX','Extra'}},{'ZX'},nil,minimum))
+            local rows=run(s)
+            assert(#rows==1 and rows[1].species=='ZX' and rows[1].wantedFinal)
+            local id=assert(only(rows[1].xReserveLoss))
+            assert(minimum[id]==1 and rows[1].xReserveLoss[id]==1)
+            local selected=assert(P.subset(s,rows))
+            assert(#selected==1 and selected[1].xReserveLoss[id]==1)
+            local again=nativeTalents(race(stock,{ZX={{'A','B'},{'C','D'}}},
+                {ab={'Extra','ZX'},cd={'ZX','Extra'}},{'ZX'},{ZX=true},minimum))
+            assert(#run(again)==0)
+        """)
+
+    def test_reserve_breach_never_leaks_to_an_unselected_x_or_other_offspring(self):
+        self.vm.execute("""
+            for _,output in ipairs({'AS','OtherX','A'}) do
+                local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'N','P'})}
+                local s=nativeTalents(source(stock,{AS={{'A','B'}},ZX={{'A','B'}}},
+                    {ab={output}},{'AS','ZX'},{AS='S',ZX='X',OtherX='X'},nil,nil,
+                    {L=1,M=1,N=1,P=1}))
+                assert(#run(s)==0,output)
+            end
+        """)
+
+    def test_cached_x_breach_disappears_when_goal_is_removed_or_registered(self):
+        self.vm.execute("""
+            local minimum={L=1,M=1,N=1,P=1}
+            local fixture=nativeTalents(race({carrier('a','A',{'L','M'}),carrier('b','B',{'N','P'})},
+                {ZX={{'A','B'}}},{ab={'ZX'}},{'ZX'},nil,minimum))
+            local cache={}
+            local function scan(wanted,hit)
+                local p=assert(P.prepare(fixture.raw,{maxPlus=3,wantedSpecies=wanted,thresholds=minimum}))
+                local s=assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,fixture.readSkills,nil,p))
+                s.preparePreview=require('selection_scope').new
+                assert(P.reuse(s,cache,'room')==hit)
+                return run(s)
+            end
+            local first=scan({'ZX'},false)
+            assert(#first==1 and first[1].xReserveLoss)
+            local repeated=scan({'ZX'},true)
+            assert(#repeated==1 and repeated[1].xReserveLoss)
+            assert(#scan({},false)==0)
+            fixture.raw.registered.ZX=true
+            assert(#scan({'ZX'},false)==0)
+        """)
+
+    def test_reserve_exception_keeps_parent_level_and_numeric_filters_independent(self):
+        self.vm.execute("""
+            local fixture=nativeTalents(race({carrier('a','A',{'L','M'}),carrier('b','B',{'N','P'})},
+                {ZX={{'A','B'}}},{ab={'ZX'}},{'ZX'}))
+            local a=fixture.raw.monsters[1]
+            local function scan(ignore)
+                local p=assert(P.prepare(fixture.raw,{maxPlus=3,wantedSpecies={'ZX'},
+                    thresholds={L=1,M=1,N=1,P=1},wantedIgnoreLimits=ignore}))
+                return run(assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,fixture.readSkills,nil,p)))
+            end
+            a.plus=100
+            assert(#scan(false)==0)
+            local allowed=scan(true)
+            assert(#allowed==1 and allowed[1].wantedFinal and allowed[1].xReserveLoss)
+            a.level=1
+            assert(#scan(true)==0)
+        """)
+
+    def test_intermediate_x_spends_a_last_copy_absent_from_the_native_options(self):
         self.vm.execute("""
             local stock={mon('a','A'),mon('b','B'),mon('c','C'),mon('d','D')}
             for i=2,#stock do stock[i].skills={{id='u',points=0},{id='v',points=0}} end
@@ -259,14 +530,16 @@ class XGoalPriorityTests(unittest.TestCase):
             local s=assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,preview,nil,fixture.input.parentContext))
             local rows=run(s)
             local d=s.wantedRoute.goals.ZX
-            assert(d.missing==0 and d.manual and d.ready==0 and d.blockers.reserve)
-            assert(d.singleReserve and only(d.held) and only(s.wantedRoute.held))
-            for _,row in ipairs(rows) do
-                assert(not row.wantedTarget and row.a~='a' and row.b~='a')
+            assert(d.missing==0 and not d.manual and d.ready==2 and #rows==2)
+            local reviewed=assert(P.subset(s,rows))
+            assert(#reviewed==2)
+            for _,row in ipairs(reviewed) do
+                assert(row.xRouteGoal=='ZX' and not row.wantedFinal)
+                if row.species=='Left' then assert(row.xReserveLoss.t==1) end
             end
         """)
 
-    def test_four_grandparent_x_rebinds_a_rejected_carrier_before_yielding_to_s(self):
+    def test_four_grandparent_x_retries_a_rejected_carrier_and_advances_the_other(self):
         self.vm.execute("""
             local ac,bd=G.carrier('A','C'),G.carrier('B','D')
             local rules={AS={{'A','B'}},ZX={{ac,bd}},[ac]={{'A','C'}},[bd]={{'B','D'}}}
@@ -290,27 +563,111 @@ class XGoalPriorityTests(unittest.TestCase):
                     assert(d.ready==2 and d.missing==0 and s.wantedRoute.pedigreePins.c)
                     for _,row in ipairs(rows) do assert(row.a~=rejected and row.b~=rejected) end
                 else
-                    assert(#rows==1 and rows[1].species=='AS' and d.singleReserve and only(d.held))
+                    assert(#rows==1 and rows[1].species=='bar' and rows[1].xRouteGoal=='ZX')
+                    assert(d.ready==1 and d.treeLocked and d.held.a and d.held.c)
+                    assert(#assert(P.subset(s,rows))==1)
+                    for _,bad in ipairs({{a='a',b='c',species='foo'},{a='b',b='d',species='bar'}}) do
+                        assert(#assert(P.subset(s,{bad}))==0 and not P.firstOnly(s,bad))
+                    end
                 end
             end
         """)
 
-    def test_one_inherited_copy_may_cover_a_floor_only_with_enough_live_stock(self):
+    def test_two_registered_carriers_for_nested_four_way_and_cap_checks(self):
+        self.vm.execute("""
+            local ac,bd=G.carrier('A','C'),G.carrier('B','D')
+            for _,sibling in ipairs({'available','missing','training'}) do
+                local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'P','Q'}),
+                     carrier('c','C',{'N','O'}),carrier('d','D',{'R','S'})}
+                if sibling~='missing' then stock[5]=mon('e','E',sibling=='training' and 1 or 20) end
+                local rules={ZX={{'Mid','E'}},Mid={{ac,bd}},[ac]={{'A','C'}},[bd]={{'B','D'}}}
+                local fixture=race(stock,rules,{ac={'same'},bd={'same'},ab={'other'}},
+                    {'ZX'},{same=true},{L=1,M=1,N=1,O=1,P=1,Q=1,R=1,S=1})
+                local g=fixture.db.wantedGraph
+                g.carriers[ac],g.carriers[bd]={'A','C'},{'B','D'}
+                g.rank[ac],g.rank[bd]=nil,nil
+                local s=nativeTalents(assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,
+                    fixture.readSkills,nil,fixture.input.parentContext)))
+                local rows=run(s)
+                assert(#rows==2,sibling..' '..#rows)
+                local d=s.wantedRoute.goals.ZX
+                assert(d.ready==2 and (sibling~='missing' or d.missing>0))
+                local seen={}
+                for _,row in ipairs(rows) do
+                    assert(row.wantedTarget=='ZX' and row.xRouteGoal=='ZX' and row.species=='same')
+                    assert(not row.wantedFinal and only(row.xReserveLoss))
+                    assert(not seen[row.a] and not seen[row.b])
+                    seen[row.a],seen[row.b]=true,true
+                end
+                assert(#assert(P.subset(s,rows))==2)
+                local r=rows[1]
+                local forged={a=r.a,b=r.b,species='other',wantedTarget='ZX',xRouteGoal='ZX',wantedFinal=false}
+                assert(#assert(P.subset(s,{forged}))==0)
+                assert(#assert(P.subset(s,{rows[2]}))==1)
+            end
+        """)
+
+    def test_large_roster_relaxes_only_the_checked_intermediate_pair(self):
+        self.vm.execute("""
+            local stock={carrier('a','A',{'L','M'}),carrier('b','B',{'N','O'}),mon('c','C'),
+                carrier('d','D',{'P','Q'}),carrier('e','E',{'R','S'})}
+            for i=1,240 do stock[#stock+1]=mon('f'..i,'F') end
+            local fixture,raw=race(stock,{ZX={{'Left','C'}},Left={{'A','B'}}},
+                {ab={'Left','Other'},de={'Other'}},{'ZX'},nil,{L=1,M=1,N=1,O=1,P=1,Q=1,R=1,S=1})
+            local db=fixture.db
+            db.evolutions,db.recipeGroups,db.maxPoints={},{},{}
+            for _,id in ipairs({'L','M','N','O','P','Q','R','S','t','u'}) do
+                db.skills[id],db.maxPoints[id]={name=id},100
+            end
+            for _,entry in pairs(db.species) do entry.innate='t' end
+            local idx=assert(require('upgrade_plan').new(db))
+            local s=nativeTalents(assert(P.begin(raw,db,idx,fixture.children,fixture.readSkills,nil,
+                fixture.input.parentContext)))
+            local rows=run(s)
+            assert(s.input.sparseCleanup and #rows==1 and rows[1].species=='Left')
+            local verified=assert(P.subset(s,rows))
+            assert(#verified==1 and verified[1].xRouteGoal=='ZX' and only(verified[1].xReserveLoss))
+        """)
+
+    def test_intermediate_x_respects_ownership_and_does_not_approve_other_species(self):
+        self.vm.execute("""
+            for _,case in ipairs({'ready','team','level','locked','registered','other'}) do
+                local a=carrier('a','A',{'L','M'})
+                if case=='team' then a.party,a.protected=true,true end
+                if case=='level' then a.level=1 end
+                local fixture=race({a,carrier('b','B',{'N','O'}),mon('c','C')},
+                    {ZX={{'Left','C'}},Left={{'A','B'}}},
+                    {ab=case=='other' and {'Other'} or {'Other','Left'}},{'ZX'},
+                    {ZX=case=='registered'},{L=1,M=1,N=1,O=1})
+                if case=='locked' then fixture.input.parentContext.blocked={a=true} end
+                local s=nativeTalents(assert(P.begin(fixture.raw,fixture.db,nil,fixture.children,
+                    fixture.readSkills,nil,fixture.input.parentContext)))
+                local rows=run(s)
+                if case=='ready' then
+                    assert(#rows==1 and rows[1].species=='Left' and rows[1].xRouteGoal=='ZX')
+                    assert(only(rows[1].xReserveLoss))
+                else
+                    for _,r in ipairs(rows) do assert(not r.xRouteGoal and not r.xReserveLoss,case) end
+                end
+            end
+        """)
+
+    def test_s_needs_an_inherited_copy_and_enough_live_stock_to_cover_a_floor(self):
         self.vm.execute("""
             local minimum={L=2,M=1}
             for _,spare in ipairs({true,false}) do
-                local s=smart(minimum,true,nil,spare)
+                local s=smart(minimum,true,nil,spare,true)
                 local rows=run(s)
                 assert(count(rows,'species','ZX')==(spare and 1 or 0))
                 verifyStock(s,rows,minimum)
             end
         """)
 
-    def test_missing_native_option_or_insufficient_slots_cannot_bypass_minimums(self):
+    def test_s_missing_native_option_or_insufficient_slots_cannot_bypass_minimums(self):
         self.vm.execute("""
             for _,reason in ipairs({'missing','slots'}) do
                 local minimum={L=1,M=1,N=1}
-                local s=smart(minimum,false,reason)
+                local s=smart(minimum,false,reason,nil,true)
                 local rows=run(s)
                 assert(count(rows,'species','ZX')==0)
                 verifyStock(s,rows,minimum)

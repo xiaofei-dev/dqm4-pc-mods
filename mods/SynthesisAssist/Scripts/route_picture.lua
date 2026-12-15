@@ -3,6 +3,7 @@
 local locale=require("synth_locale")
 local tr=locale.t
 local grammar=require("species_route_graph")
+local trees=require("plan_tree")
 local M={}
 
 function M.forGoal(step,id,plan)
@@ -25,10 +26,15 @@ end
 function M.build(c,goal,plan)
     -- A shortage proof supersedes the discarded branch. Put the explanation
     -- first for blocked routes rather than suggesting that they can run.
-    if plan and (plan.manual or plan.unresolved or (plan.feasibility and plan.feasibility.impossible)) then return end
+    local paused=plan and (plan.manual or plan.unresolved or (plan.feasibility and plan.feasibility.impossible))
     local g=c.graph
     local births,branches,held={},{},{}
-    if plan then
+    local source,root=plan
+    local recipe,ids
+    if not plan then
+        recipe,ids=trees.reference(c,goal)
+    else
+        if plan.shared and c.route then source,root=trees.branch(c.route,goal) end
         for _,row in ipairs(c.rows or {}) do
             if M.forGoal(row,goal,plan) then
                 local a,b=c.kindByUid[row.a],c.kindByUid[row.b]
@@ -37,12 +43,26 @@ function M.build(c,goal,plan)
                 end
             end
         end
-        for _,step in ipairs(plan.branches or {}) do
-            local queue=branches[step.out] or {}
-            queue[#queue+1]=step
-            branches[step.out]=queue
+        -- An embedded goal can borrow its owner's steps, but never its
+        -- unrelated siblings. Bind the same individual as the full tree.
+        local steps=source.branches or {}
+        local included={}
+        local function include(i)
+            local step=steps[i]
+            if not step or included[i] then return end
+            included[i]=true
+            include(step.leftStep)
+            include(step.rightStep)
         end
-        for uid,slot in pairs(plan.held or {}) do
+        if source~=plan then include(root) end
+        for i,step in ipairs(steps) do
+            if source==plan or included[i] then
+                local queue=branches[step.out] or {}
+                queue[#queue+1]=step
+                branches[step.out]=queue
+            end
+        end
+        for uid,slot in pairs(source.held or {}) do
             local kind=c.kindByUid[uid]
             if kind and c.held and c.held[uid] then
                 local key=g.carriers[slot] and slot or kind
@@ -65,7 +85,8 @@ function M.build(c,goal,plan)
             end
         end
     end
-    local nextCarrier={}
+    local used={}
+    local verified=false
     local queue={{slot=goal}}
     local expanded=0
     -- Breadth first keeps *both* sides of a four-grandparent recipe visible.
@@ -73,30 +94,40 @@ function M.build(c,goal,plan)
     for _,node in ipairs(queue) do
         local key=node.slot
         local carrier=g.carriers[key]
-        local birth=not node.fixed and live(key)
-        local branch=not (birth or node.fixed) and branches[key] and table.remove(branches[key])
+        local uid=node.uid
+        local existing=carrier and uid and not used[uid] and trees.lineageSlot(c,uid)==key
+        local birth=not (node.fixed or existing) and live(key)
+        local branch=not (birth or node.fixed or existing) and branches[key] and table.remove(branches[key])
         local parents,first,second,kind
         if birth then
             kind,parents=birth.row.species,{birth.a,birth.b}
             first,second=lineage(c,birth.row)
             node.state="batch"
+            -- A missing sibling does not invalidate a selected, runnable branch.
+            if (plan.missing or 0)>0 or (plan.blockers or {}).missing then verified=true end
         elseif node.fixed then
             kind,parents=key,node.history
         else
             if branch then
                 parents={branch.a,branch.b}
             elseif node==queue[1] then
-                parents=plan and plan.recipe or (not plan and (g.rules[key] or {})[1])
+                parents=plan and plan.recipe or (not plan and (recipe or (g.rules[key] or {})[1]))
             end
             if carrier then
-                local pedigree=plan and plan.pedigree and plan.pedigree[key]
-                if not branch and pedigree then
-                    local index=(nextCarrier[key] or 0)+1
-                    nextCarrier[key]=index
-                    kind=pedigree[index]
+                if not (uid or branch) and source then
+                    for id,slot in pairs(source.held or {}) do
+                        if slot==key and not used[id] and trees.lineageSlot(c,id)==key then
+                            uid,existing=id,true
+                            break
+                        end
+                    end
+                end
+                if existing then
+                    used[uid]=true
+                    kind=c.kindByUid[uid]
+                    node.uid,node.lineageMet,node.history=uid,true,true
                 end
                 parents=parents or carrier
-                node.history=kind~=nil
             else
                 kind=key
             end
@@ -110,6 +141,7 @@ function M.build(c,goal,plan)
         if not item and carrier then item={name=tr("子代","Offspring")} end
         if not item or not item.name then return end
         node.kind,node.name=item.kind,item.name
+        if node.lineageMet then verified=true end
         node.slot=nil
         if parents and parents[1] and parents[2] and expanded<3 then
             local fixed=birth~=nil or node.history
@@ -117,6 +149,15 @@ function M.build(c,goal,plan)
             node.second={slot=parents[2],fixed=fixed,history=second}
             if birth then
                 node.first.state,node.second.state="parent1","parent2"
+                if first and second then
+                    node.first.uid,node.second.uid=birth.row.a,birth.row.b
+                    node.first.lineageMet,node.second.lineageMet=true,true
+                end
+            elseif branch then
+                if g.carriers[parents[1]] then node.first.uid=branch.leftUid end
+                if g.carriers[parents[2]] then node.second.uid=branch.rightUid end
+            elseif node==queue[1] and ids then
+                node.first.uid,node.second.uid=ids[1],ids[2]
             end
             queue[#queue+1]=node.first
             queue[#queue+1]=node.second
@@ -124,10 +165,13 @@ function M.build(c,goal,plan)
         end
         node.fixed,node.history=nil,nil
     end
-    if queue[1].first then return queue[1] end
+    if queue[1].first and (not paused or verified) then return queue[1] end
 end
 
 local function caption(node,root)
+    if node.lineageMet then
+        return node.caption or tr("血统已满足","Lineage met"),"rankX","check"
+    end
     if node.caption then
         local batch=node.state=="batch"
         local ink=root and (batch and "routeInk" or "routeGold")
@@ -177,7 +221,7 @@ end
 
 local function card(U,d,node,root,compact,span)
     local batch=node.state=="batch"
-    local held=node.state=="held"
+    local held=node.state=="held" or node.lineageMet
     local stacked=compact or root
     local bg=root and "routeGoal" or (batch and "routeBatch") or (held and "routeReserve") or "routeNode"
     local edge=root and "routeGold" or (batch and "accent") or (held and "routeRim") or "frame"

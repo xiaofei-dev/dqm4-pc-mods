@@ -84,8 +84,16 @@ local function actual(s,rows,score)
         local final=s.input.terminal[id]
         if final then score.graduates=score.graduates+d end
         local n=context.stock[id] or 0
-        local limit=math.max(final and 1 or 0,context.policy.thresholds[id] or 0)
+        local grouped=context.policy.family and context.policy.family[id]
+        local limit=math.max(final and 1 or 0,not grouped and context.policy.thresholds[id] or 0)
         score.coverage=score.coverage+math.min(n+d,limit)-math.min(n,limit)
+    end
+    for id,d in pairs(rules.poolUse(delta,context.policy)) do
+        local floor=context.policy.families and context.policy.families[id] and context.policy.thresholds[id]
+        if floor then
+            local n=rules.poolCount(context.stock,context.policy,id)
+            score.coverage=score.coverage+math.min(n+d,floor)-math.min(n,floor)
+        end
     end
     return score
 end
@@ -398,6 +406,7 @@ function M.discover(s,rows,review,materialPairs)
             local r={a=e.a,b=e.b,species=c.species,name=c.name,rank=c.rank}
             if pin then
                 r.wantedTarget,r.wantedFinal,r.alsoTargets=pin.wantedTarget,pin.wantedFinal,pin.alsoTargets
+                r.xRouteGoal=pin.xRouteGoal
                 replaced[pin]=true
             end
             added[#added+1],chosen[r],taken[e.a],taken[e.b]=r,c,true,true

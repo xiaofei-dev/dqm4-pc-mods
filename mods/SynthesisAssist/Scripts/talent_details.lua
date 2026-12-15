@@ -20,7 +20,7 @@ function M.get(db, id)
         local label = labels[code]
         if value then
             totals[code] = (totals[code] or 0) + value
-            rows[#rows+1] = {sp=sp, kind="stat", name=label.." +"..value,
+            rows[#rows+1] = {sp=sp, kind="stat", stat=code, name=label.." +"..value,
                 description=labels.sum.." "..label.." +"..totals[code]}
         else
             local kind = code:sub(1, 1) == "a" and "ability" or "trait"

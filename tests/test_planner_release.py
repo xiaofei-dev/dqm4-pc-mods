@@ -87,7 +87,7 @@ class PlannerReleaseTests(unittest.TestCase):
             spare=data | {"roster":ranch+[monster(3,["Master"],protected=True)],"priorities":list(order)}
             self.assertEqual([r["species"] for r in self.plan(spare)],["discovery"])
 
-    def test_distinct_teams_and_manual_zero_keep_tier_three_editable(self):
+    def test_distinct_teams_and_tier_overrides_share_one_editor_in_each_locale(self):
         self.vm.execute("""
             local settings=require('synthesis_settings')
             local view=require('reserve_view')
@@ -107,14 +107,16 @@ class PlannerReleaseTests(unittest.TestCase):
                 end
                 local p=settings.policy({overrides={}},db,index)
                 assert(not p.thresholds['MPアップ1'] and not p.thresholds['MPアップ2'])
-                assert(p.thresholds['MPアップ3']==8 and p.thresholds['MPアップ4']==8)
+                assert(not p.thresholds['MPアップ3'] and p.thresholds['MPアップ4']==8)
                 local config={overrides={['MPアップ3']=0,['MPアップ4']=7}}
                 p=settings.policy(config,db,index)
                 assert(not p.thresholds['MPアップ3'] and p.thresholds['MPアップ4']==7)
-                local model=view.list(items,{monsters={}},p,index)
+                local model=view.list(items,{monsters={{skills={'MPアップ1','MPアップ3'}},{skills={'MPアップ2'}}}},p,index)
                 local row=model.rows[1]
                 assert(#model.rows==1 and row.id=='MPアップ4' and row.quota==7)
-                assert(#row.detailActions==2 and row.detailActions[2].targetId=='MPアップ3')
+                assert(#row.detailActions==1 and row.detailActions[1].id=='editQuota')
+                assert(row.held==3 and row.stageHeld==0 and not row.facets.missing and row.cells[1].text=='3')
+                assert(#row.memberIds==4 and row.sections[2].text:find(items[1].name,1,true))
                 assert(row.sections[#row.sections].text:find(locale.t('共斗','Co-op')..' ×4',1,true))
                 config.quotasPaused=true
                 p=settings.policy(config,db,index)
@@ -140,12 +142,13 @@ class PlannerReleaseTests(unittest.TestCase):
             local p=settings.policy({overrides={}},db,index)
             local limits=p.thresholds
             assert(limits.unique==2 and not limits.encounter and limits.duplicate==1)
-            assert(limits.advanced==2 and limits.top==2 and limits.fusion==2 and limits.fusion2==2)
-            assert(limits.base==1 and limits.a==1 and limits.b==1 and not limits['呪文'])
+            assert(not limits.advanced and limits.top==2 and not limits.fusion and limits.fusion2==2)
+            assert(p.family.advanced=='top' and p.family.fusion=='fusion2')
+            assert(not limits.base and limits.a==1 and limits.b==1 and not limits['呪文'])
             assert(not limits['MPアップ１'] and not limits['かしこさアップ２'])
             assert(limits['かしこさアップ３']==8 and limits['かしこさアップ４']==14)
             local edited=settings.policy({overrides={advanced=0,unique=5}},db,index)
-            assert(not edited.thresholds.advanced and edited.thresholds.unique==5)
+            assert(not edited.thresholds.advanced and not edited.thresholds.top and edited.thresholds.unique==5)
         """)
 
     def test_endgame_team_totals_cover_main_bench_ranked_and_both_coop_teams(self):
@@ -161,7 +164,8 @@ class PlannerReleaseTests(unittest.TestCase):
                     totals[mode]=totals[mode]+n
                     players=players+n
                 end
-                if players>0 then assert(need[id]==math.max(4,players*2),id) end
+                if detail.coopRare then assert(need[id]==50,id)
+                elseif players>0 then assert(need[id]==math.max(4,players*2),id) end
             end
             -- Variant slots count once per talent at their peak, even when
             -- the same supports swap talents between fast and long battles.
@@ -175,7 +179,7 @@ class PlannerReleaseTests(unittest.TestCase):
             end
             assert(need['攻撃力アップ4']==20 and need['攻撃力アップ3']==20)
             assert(need['超回復SP']==10 and need['デスタムーア']==4 and need['すばやさアップ4']==10)
-            assert(need['覚醒術士']==4 and need['禁術']==4 and need['インテリ']==12)
+            assert(need['覚醒術士']==50 and need['禁術']==4 and need['インテリ']==12)
             assert(need['聖鳥エルロ']==4 and need['キラーマジンガ']==4 and need['戦鬼']==10)
             assert(need['ジェネラル']==4 and need['てんのめぐみ']==4 and need['守護神']==6)
             assert(need['かしこさアップ3']==8 and need['かしこさアップ4']==14)
@@ -224,8 +228,10 @@ class PlannerReleaseTests(unittest.TestCase):
                 for i,id in ipairs(ids) do
                     local key=native(i)
                     local expected=baseline.thresholds[key]
-                    assert(expected and expected>=4,lang..' '..id)
+                    assert(expected==50,lang..' '..id)
                     assert(baseline.reserveDetails[key].coopRare,lang..' '..id)
+                    assert(baseline.coopRare[key] and not baseline.coopRare[id])
+                    assert(paused.coopRare[key] and active.coopRare[key])
                     assert(not baseline.thresholds[id] and saved.overrides[key]==0)
                     assert(paused.suggested[key]==expected and not paused.configuredThresholds[key])
                     assert(not active.thresholds[key] and active.suggested[key]==expected)
@@ -237,10 +243,37 @@ class PlannerReleaseTests(unittest.TestCase):
             local db={skills={[native(4)]={catalogId=ids[4]},[native(15)]={catalogId=ids[15]}}}
             local paused=settings.policy(assert(settings.open(path):read()),db,{})
             assert(not next(paused.thresholds))
-            assert(paused.configuredThresholds[native(4)]>=4 and paused.configuredThresholds[native(15)]==1)
+            assert(paused.configuredThresholds[native(4)]==50 and paused.configuredThresholds[native(15)]==1)
             assert(store:pauseQuotas(false))
             local resumed=settings.policy(assert(settings.open(path):read()),db,{})
-            assert(resumed.thresholds[native(4)]>=4 and resumed.thresholds[native(15)]==1)
+            assert(resumed.thresholds[native(4)]==50 and resumed.thresholds[native(15)]==1)
+        """)
+
+    def test_rare_reserve_classification_is_independent_of_saved_amount(self):
+        temp=TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        self.vm.globals().path=temp.name+"/settings"
+        self.vm.execute("""
+            local settings=require('synthesis_settings')
+            local db={skills={rare={catalogId='ウルトラガードＳＰ'},normal={catalogId='爆風ガードSP'}}}
+            local store=settings.open(path)
+            local function read()
+                return settings.policy(assert(settings.open(path):read()),db,{})
+            end
+            local p=read()
+            assert(p.thresholds.rare==50 and p.thresholds.normal==4)
+            assert(store:quota('rare',6) and store:quota('normal',99))
+            assert(not store:quota('rare',100))
+            p=read()
+            assert(p.thresholds.rare==6 and p.suggested.rare==50 and p.thresholds.normal==99)
+            assert(p.coopRare.rare==true and not p.coopRare.normal)
+            assert(store:pauseQuotas(true))
+            p=read()
+            assert(not next(p.thresholds) and p.configuredThresholds.rare==6 and p.configuredThresholds.normal==99)
+            assert(p.coopRare.rare==true and not p.coopRare.normal)
+            assert(store:quota('rare',nil) and store:pauseQuotas(false))
+            p=read()
+            assert(p.thresholds.rare==50 and p.thresholds.normal==99)
+            assert(p.coopRare.rare==true and not p.coopRare.normal)
         """)
 
     def test_default_reserves_and_override_ids_match_for_all_318_talents_in_nine_languages(self):
@@ -279,6 +312,12 @@ class PlannerReleaseTests(unittest.TestCase):
                 db.skills.opaque={name="Uncatalogued custom label",catalogId=source}
                 assert(guide.recommended('opaque','none',source)==8)
                 local chosen=profiles.policy(copy,db,{})
+                local rareCount=0
+                for id,flag in pairs(chosen.coopRare) do
+                    assert(flag==true and chosen.reserveDetails[id].coopRare and chosen.thresholds[id]==50)
+                    rareCount=rareCount+1
+                end
+                assert(rareCount==15,lang)
                 local basic={}
                 for _,stat in ipairs({'HP','MP','攻撃力','守備力','すばやさ','かしこさ'}) do
                     for t=1,2 do basic[stat..'アップ'..t]=true end

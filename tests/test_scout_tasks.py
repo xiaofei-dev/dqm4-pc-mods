@@ -42,6 +42,36 @@ class FieldTasks(unittest.TestCase):
         self.vm=test_entry.EntryTest.entry_vm(self)
         self.vm.execute(DATA)
 
+    def test_field_refresh_uses_only_unregistered_goals_in_this_save(self):
+        self.vm.execute("""
+            local lower='デスピサロ'
+            settings.wantedSpecies={goal,lower}
+            -- Read directly from preferences. X locks are never persisted.
+            settings.treeLocks={[lower]=true}
+            raw.registered[goal]=true
+            local prefs={read=function() return settings end}
+            require('roster').taskSnapshot=function() return raw end
+            local reserve={inspect=function() return {held={['2']=true}} end}
+            local journal={inspect=function(_,_,p)
+                assert(#p.wantedSpecies==1 and p.wantedSpecies[1]==lower)
+                assert(not next(p.xGoals) and not p.treeLocks[goal] and p.treeLocks[lower])
+                return {held={['3']=true}}
+            end}
+            local search=tasks.read(prefs,reserve,journal,db,true).search
+            assert(search.wantedRoute.blocked['2'] and search.wantedRoute.blocked['3'])
+            assert(not search.wantedRoute.goals[goal] and search.wantedRoute.goals[lower])
+            raw.registered[lower]=true
+            reserve.inspect=function() error('no route still needs parents') end
+            for _=1,2 do assert(not tasks.read(prefs,reserve,journal,db,true)) end
+            local empty=tasks.forecast(raw,db,settings,{})
+            assert(not next(empty.policy.treeLocks) and not next(empty.policy.xGoals))
+            assert(not empty.policy.wantedIgnoreLimits and not empty.policy.wantedSpecies[1])
+            raw.registered[goal]=nil
+            local loaded=tasks.forecast(raw,db,settings,{})
+            assert(#loaded.wanted==1 and loaded.wanted[1]==goal and loaded.policy.xGoals[goal])
+            assert(loaded.policy.treeLocks[goal] and not settings.treeLocks[goal] and settings.treeLocks[lower] and #settings.wantedSpecies==2)
+        """)
+
     def test_deep_recipe_and_duplicate_copy_training(self):
         self.vm.execute("""
             local tasks,claims=plan(true)
@@ -261,8 +291,19 @@ class WorkshopContinuity(unittest.TestCase):
             end
         """)
 
+    def test_selected_x_does_not_turn_an_existing_holder_into_a_reserve_scout(self):
+        self.vm.execute("""
+            assert(db.species[goal].rank=='X')
+            workshop()
+            assert(not tracker.remaining(raw,true))
+            assert(#refresh(true)==0)
+        """)
+
     def test_checked_branch_survives_f6_catches_party_and_training(self):
         self.vm.execute("""
+            -- Simulate the same recipe as an S goal. Only a non-X route
+            -- can still require an optional scout due to talent reserves.
+            db.species[goal].rank='S'
             assert(plan(true)[1].kind==d)
             workshop()
             local reference=assert(tracker.remaining(raw,true)).items[1]
@@ -323,6 +364,7 @@ class WorkshopContinuity(unittest.TestCase):
 
     def test_manual_birth_refresh_and_next_workshop_scan_replace_old_assignments(self):
         self.vm.execute("""
+            db.species[goal].rank='S'
             workshop()
             tracker.born()
             add("5",d,1)
@@ -399,6 +441,24 @@ class FieldShortcuts(unittest.TestCase):
             inField=true
             nextTick();nextTick()
             assert(reads==2 and displayed.items[1].uid=="5" and displayed.items[1].mode=="training")
+        """)
+
+    def test_last_registered_birth_closes_tasks_and_stops_polling(self):
+        self.vm.execute("""
+            keys[6]();nextTick()
+            assert(reads==1 and displayed.items[1].kind==d)
+            inField=false
+            require('scout_tracker').born()
+            add('final',goal,1)
+            nextTick()
+            assert(not displayed and reads==1)
+            inField=true
+            nextTick()
+            assert(not displayed and reads==2)
+            local polls=0
+            require('roster').scoutSnapshot=function() polls=polls+1;return raw end
+            for _=1,5 do nextTick() end
+            assert(not displayed and polls==0 and reads==2)
         """)
 
     def test_blocked_and_empty_states(self):

@@ -7,6 +7,12 @@ function M.row(ui,key,scroll,hint)
     local r=n.keys[key]
     if not r then
         r={key=key,index=#n.rows+1}
+        -- These keys are reused by every detail card. Remember which item
+        -- they belonged to even when the same state is filtered in place.
+        if key=="details" or key=="field:copies" or key=="teamGuideUrl" or
+            key:match("^skill%d+$") or key:match("^teamSkills%d+$") or (key=="footer" and ui.goalDeck) then
+            r.owner=ui.state.selected
+        end
         n.rows[r.index],n.keys[key]=r,r
     end
     n.row,n.scroll,n.hint=r,scroll,hint
@@ -39,18 +45,33 @@ function M.bind(ui,previous)
     if not n then return end
     local s=ui.state
     local c=s.confirm
-    n.screen=table.concat({s.model.screen or "",s.rulePage or "",tostring(s.page or 1),
+    n.screen=table.concat({s.model.screen=="builds" and s.model.key or s.model.screen or "",s.rulePage or "",tostring(s.page or 1),
         c and (c.skill and "skill" or c.section or "confirm") or "",s.facet or ""},"/")
     local old=previous and previous.nav
     local prior=old and old.focus
-    if old and old.screen==n.screen and prior and previous.padActive then
-        n.focus=nearest(n.keys[prior.padRow.key],prior.padCol)
+    -- Applying a team or duplicating a build selects the destination slot.
+    -- Reusing focus on the old row would make X act on a different monster.
+    local newSlot=s.model.key=="builds" and s.model.selectedId and previous and previous.state
+        and previous.state.selected~=s.selected
+    local keepRank=ui.goalDeck and prior and prior.padRow.key=="rank"
+    if not c and s.returnFocus then
+        -- The requested control wins over focus inherited from a redraw.
+        -- If it disappeared, prefer the selected item over an adjacent action.
+        local mark=s.returnFocus
+        s.returnFocus=nil
+        local r=n.keys[mark.row]
+        if r and (mark.selected==nil or mark.selected==s.selected) and enabled(r[mark.col or 1]) then
+            n.focus=nearest(r,mark.col)
+        end
+    elseif not newSlot and old and (old.screen==n.screen or keepRank) and prior and previous.padActive then
+        local r=n.keys[prior.padRow.key]
+        if r and r.owner==prior.padRow.owner then n.focus=nearest(r,prior.padCol) end
     end
     n.focus=n.focus or nearest(n.keys.confirm) or nearest(n.keys.totals)
-    if not n.focus and ui.goalDeck then
+    if not n.focus and (ui.goalDeck or s.model.teamBrowser or (not s.selected and (s.model.queryable or s.model.facets))) then
         -- With no matches, keep focus on the active filter. The first setting
         -- can clear all goals and must never be the fallback for an empty list.
-        local filters=n.keys.facets or n.keys.subtabs
+        local filters=n.keys.facets or n.keys.query or n.keys.subtabs
         n.focus=nearest(n.keys["row:"..tostring(s.selected)]) or nearest(filters,filters and filters.active)
     end
     if not n.focus then

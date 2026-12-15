@@ -89,20 +89,66 @@ local function plannedSpend(row, ids, entry)
     return true
 end
 
+-- A pedigree carrier can be an already registered species. Two different
+-- branches may even need the same offspring species with different parents.
+-- The selected goal must still be open, as must any actual final birth.
+function M.activeRoute(row,rule,registered,born)
+    if row.xRouteGoal and (not rule.xUnlock or row.xRouteGoal~=row.wantedTarget
+        or rule.xGoals[row.species] or row.carrySkills) then return false end
+    if not row.wantedTarget then return true end
+    -- A verified birth can precede the Monsterpedia refresh. Check both the
+    -- owner and a shared final, without closing other steps on the owner.
+    local function completed(id) return registered[id] or (born and born[id]) end
+    if not registered or completed(row.wantedTarget) or row.wantedFinal and completed(row.species) then return false end
+    for _,id in ipairs(rule.wantedSpecies or {}) do
+        if row.wantedTarget==id then return true end
+    end
+    return false
+end
+
+-- A build step has no right to spend a rare route's talent allowance.
+-- Check the exact inherited IDs even when the child is an intermediate.
+function M.validBuild(row,policy,inherited,finished)
+    local slot=row.buildSlot
+    if slot==nil then return not (row.buildFinal or row.buildRequired or row.buildTarget) end
+    if math.type(slot)~="integer" then return false end
+    local goal=policy.builds[slot]
+    if not goal or finished[slot] or row.wantedTarget or row.wantedFinal or row.xRouteGoal or row.carrySkills
+        or (row.buildTarget~=nil and not safety.isBuild(policy,row))
+        or (row.buildFinal~=nil and type(row.buildFinal)~="boolean")
+        or (row.buildRequired~=nil and type(row.buildRequired)~="table") then return false end
+    for id,v in pairs(row.buildRequired or {}) do if v~=true or not inherited[id] then return false end end
+    if row.buildFinal then
+        if row.species~=goal.species then return false end
+        for _,id in ipairs(goal.skills) do if not inherited[id] then return false end end
+    end
+    return true
+end
+
+-- Even a different pair that could make the same build was never approved.
+-- Seal both individual IDs and the specific child between F9 and submission.
+local function buildSeal(row)
+    if not row.buildSlot then return end
+    local bits={atom(row.buildSlot),atom(row.buildTarget),atom(row.buildFinal),atom(row.a),atom(row.b),atom(row.species)}
+    for i,id in ipairs(row.skills) do bits[#bits+1]=atom(id)..atom(row.skillPoints[i]) end
+    return table.concat(bits)
+end
+
 -- Pass the same room identity and freshly read roster at confirmation time.
 function M.prepare(rows, snapshot, room, settings, originalStock)
     local ids, values = members(snapshot)
     if not room or not ids or #rows == 0 then return nil, tr("没有可执行的配对", "No pairs selected.") end
     local policy,why=safety.copy(settings)
     if not policy then return nil,why end
+    local finished,seals=safety.bindBuilds(policy,snapshot.monsters,snapshot),{}
     local stock=safety.capStock(safety.stock(snapshot.monsters),originalStock)
-    local quota=safety.budget(stock,policy)
-    local claimed, entries, registered = {}, {}, {}
+    local claimed, entries, registered, planned = {}, {}, {}, {}
     for _, row in ipairs(rows) do
         local rowPolicy=safety.forRow(policy,row)
         if row.a == row.b or claimed[row.a] or claimed[row.b] or type(row.skills)~="table" or #row.skills < 1 or #row.skills > 3 or
-            (row.wantedTarget and snapshot.registered[row.wantedTarget]) or
-            not safety.pair(ids[row.a],ids[row.b],rowPolicy,quota,true,row.skills) or not row.species then
+            not M.activeRoute(row,rowPolicy,snapshot.registered) or
+            (rowPolicy.xUnlock and not row.xRouteGoal and planned[row.species]) or
+            not ids[row.a] or not ids[row.b] or not row.species then
             return nil, tr("配对或亲本状态已变化", "A pairing or parent has changed.")
         end
         local seen, skills, points = {}, {}, {}
@@ -114,10 +160,22 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             if type(n)~="number" or n<0 or n%1~=0 then return nil,tr("缺少已预览的继承点数", "The preview is missing the inherited skill points.") end
             points[i]=n
         end
-        if not materials.permits(policy.materialClaims,ids[row.a],ids[row.b],skills) then
+        if not (rowPolicy.xUnlock or rowPolicy.buildUse) and not materials.permits(policy.materialClaims,ids[row.a],ids[row.b],skills) then
             return nil,tr("所选技能会消耗预留目标的进阶材料", "The selected talents would consume materials reserved for evolution.")
         end
-        local entry={a=row.a,b=row.b,policy=rowPolicy,wantedTarget=row.wantedTarget,species=row.species,skills=skills,skillPoints=points}
+        local entry={a=row.a,b=row.b,policy=rowPolicy,wantedTarget=row.wantedTarget,wantedFinal=row.wantedFinal,
+            xRouteGoal=row.xRouteGoal,species=row.species,skills=skills,skillPoints=points}
+        if not M.validBuild(row,policy,seen,finished)
+            or not safety.validBuildGain(policy,row,ids[row.a],ids[row.b]) then
+            return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+        end
+        if row.buildSlot then
+            finished[row.buildSlot]=true
+            entry.buildSlot,entry.buildFinal,entry.buildTarget=row.buildSlot,row.buildFinal==true,row.buildTarget
+            entry.buildRequired={}
+            for id in pairs(row.buildRequired or {}) do entry.buildRequired[id]=true end
+            seals[#entries+1]=buildSeal(entry)
+        end
         if row.carrySkills then
             entry.carrySkills={}
             for id in pairs(row.carrySkills) do
@@ -131,13 +189,20 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
         if not plannedSpend(row,ids,entry) then return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.") end
         entries[#entries+1] = entry
         claimed[row.a],claimed[row.b] = true,true
+        planned[row.species]=true
+    end
+    -- Price the same selected X route steps first as the planner, even when
+    -- the preview sorted an ordinary pair ahead of them. Keep execution
+    -- in the confirmed order and reject any unapproved loss of surplus.
+    if #safety.limit(entries,{originalById=ids,stock=stock,policy=policy})~=#entries then
+        return nil,tr("配对或亲本状态已变化", "A pairing or parent has changed.")
     end
     for k,v in pairs(snapshot.registered) do registered[k] = v end
     -- These native identity tokens last only until confirmation. Keep them
     -- out of the persistent fingerprints used to resume a batch after a restart.
     local identities={}
     for id,m in pairs(ids) do identities[id]=m.pairIdentity end
-    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,
+    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,buildSeals=seals,
         room=room,expected=values,registered=registered,saveKey=snapshot.saveKey,pairSession=snapshot.pairSession,identities=identities}
 end
 
@@ -159,9 +224,21 @@ function M.confirm(job, snapshot, room)
         end
     end
     job.identities=nil
-    for _,row in ipairs(job.rows) do
-        if not ids[row.a] or not ids[row.b] then
+    local finished=safety.bindBuilds(job.policy,snapshot.monsters)
+    for i,row in ipairs(job.rows) do
+        if not ids[row.a] or not ids[row.b] or job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] then
             return M.cancel(job,tr("配对或亲本状态已变化", "A pairing or parent has changed."))
+        end
+        if job.buildSeals[i]~=buildSeal(row) or not safety.validBuildGain(job.policy,row,ids[row.a],ids[row.b]) then
+            return M.cancel(job,tr("制作方案已变化，请重新搜索。","The build changed. Search again."))
+        end
+        if row.buildSlot then
+            local inherited={}
+            for _,id in ipairs(row.skills) do inherited[id]=true end
+            if not M.validBuild(row,job.policy,inherited,finished) then
+                return M.cancel(job,tr("制作方案已变化，请重新搜索。","The build changed. Search again."))
+            end
+            finished[row.buildSlot]=true
         end
     end
     job.state = "ready"
@@ -172,9 +249,16 @@ end
 local function checkMembers(job,snapshot,ids,values)
     local row=job.rows[job.index]
     if not values or not equalMap(values,job.expected) or not row or not ids[row.a] or not ids[row.b] then return false end
-    return materials.permits(job.policy.materialClaims,ids[row.a],ids[row.b],row.skills) and
+    if job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] or job.buildSeals[job.index]~=buildSeal(row) then return false end
+    if not safety.validBuildGain(job.policy,row,ids[row.a],ids[row.b]) then return false end
+    -- Recheck route eligibility before spending points and again at submit.
+    if not M.activeRoute(row,row.policy,snapshot.registered,job.bornSpecies)
+        or row.policy.xUnlock and not safety.isUnlock(job.policy,row) then return false end
+    if row.policy.buildUse and not safety.isBuild(job.policy,row) then return false end
+    local stock=safety.stock(snapshot.monsters)
+    return (row.policy.xUnlock or row.policy.buildUse or materials.permits(job.policy.materialClaims,ids[row.a],ids[row.b],row.skills)) and
         safety.pair(ids[row.a],ids[row.b],row.policy,job.quota,false,row.skills) and
-        safety.pair(ids[row.a],ids[row.b],row.policy,safety.budget(safety.stock(snapshot.monsters),job.policy),false,row.skills) or false
+        safety.pair(ids[row.a],ids[row.b],row.policy,safety.budget(stock,job.policy),false,row.skills) or false
 end
 
 function M.recheck(job,snapshot)
@@ -244,6 +328,9 @@ function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPla
     end
     job.lastBornDestination=destination
     job.lastBornUnspent,job.lastBornId=born.unspent,born.id
+    job.bornSpecies=job.bornSpecies or {}
+    job.bornSpecies[born.kind]=true
+    if next(job.policy.builds) then safety.bindBuilds(job.policy,snapshot.monsters) end
     job.expected,job.index,job.receipt,job.bornId = values,job.index+1,nil,nil
     job.state = job.index > #job.rows and "done" or "ready"
     return true

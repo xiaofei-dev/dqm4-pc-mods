@@ -123,8 +123,10 @@ class RouteLimitStatusTests(unittest.TestCase):
             assert(state.selected=='alpha' and hasWarning() and not state.confirm)
             raw.registered.alpha=true
             assert(status.summary(search)=='')
-            for _,row in ipairs(wanted.model(raw,db,opts,route).rows) do
+            local collected=wanted.model(raw,db,opts,route)
+            for _,row in ipairs(collected.rows) do
                 if row.id=='alpha' then
+                    collected.ensureDetails(row)
                     assert(row.facets.collected and #row.actions==0 and not row.routePicture)
                     assert(row.sections[1].scoutGuide and row.sections[1].text:find('DLC',1,true))
                     for _,item in ipairs(row.sections) do
@@ -164,7 +166,7 @@ class RouteLimitStatusTests(unittest.TestCase):
             panel.page(state)
             local sections=panel.selected(state).sections
             local both=expected..'\\nWith these species, you need at least 26 starting monsters. You have 25.'
-            assert(#sections==2 and sections[1].text==both and sections[1].role=='warn')
+            assert(#sections==3 and sections[1].text==both and sections[1].role=='warn' and sections[3].mark=='lock')
             assert(sections[2].label=='Direct parents')
             panel.select(state,panel.navigate(state,'down'))
             assert(state.selected=='beta' and not state.confirm)
@@ -181,7 +183,7 @@ class RouteLimitStatusTests(unittest.TestCase):
             f.sourceMissing,f.partial=true,true
             route.rows={{wantedTarget='alpha',species='part'}}
             local branch=wanted.model(raw,db,opts,route).rows[1].sections
-            assert(#branch==3 and branch[2].label=='Breed this batch' and branch[2].text=='Ingredient C')
+            assert(#branch==4 and branch[2].label=='Breed this batch' and branch[2].text=='Ingredient C' and branch[4].mark=='lock')
             f.impossible=nil
             assert(status.limitMessage(db,alpha) and not status.shortageMessage(db,alpha))
         """)

@@ -46,6 +46,7 @@ end
 -- parents' plus values. Losing an existing point is worse than wasting a
 -- level bonus. Two uncapped choices tie, even at very different ranks.
 local caps={3,5,10,20,35,50,70,85,100}
+function M.cap(rank) return caps[rank] end
 function M.promotionRank(m,rank)
     if caps[rank] and m.plus<100 and (m.level==100 or m.plus==caps[rank]) then return rank end
 end

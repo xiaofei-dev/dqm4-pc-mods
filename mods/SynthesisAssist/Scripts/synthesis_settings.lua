@@ -5,6 +5,7 @@ local M={}
 local priorities=require("synthesis_priorities")
 local speciesGraph=require("species_route_graph")
 local parentPolicy=require("parent_policy")
+local buildRoster=require("build_roster")
 local Store={}
 Store.__index=Store
 -- The v1 reader preserves unknown named overrides. This reserved key lets
@@ -19,6 +20,12 @@ local priorityKey="@settings.priority."
 -- separate insertion point when they save other settings after a rollback.
 local enhancementKey="@settings.enhancementPosition"
 local treeKey="@settings.treeLock."
+local buildKey=buildRoster.key
+-- Inactive slots are unknown to older readers, so a rollback cannot start
+-- working on hidden builds. This key has the same length as buildKey.
+local pausedBuildKey="@settings.slots."
+local buildCapKey="@settings.buildMaxPlus"
+local monsterConsentKey="@settings.monsterConsent"
 local wantedKey="@settings.wanted."
 local wantedEnabledKey="@settings.enableWanted"
 local rareConsentKey="@settings.rareEntryConsent"
@@ -30,26 +37,63 @@ local retiredKeptKey="@settings.keepSpecies."
 local endgame=require("endgame_skills")
 local function fresh()
     return {minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,protectMaxPlus=true,
-        onlyTwoSkills=false,overrides={},generation=0,
+        onlyTwoSkills=false,overrides={},generation=0,builds={},buildMaxPlus=true,monsterConsent=false,
         priorities=priorities.normalize(),wantedEnabled=false,wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
+end
+-- Keep dormant data out of every consumer of the live fields, including
+-- automatic favorites, scouting tasks and old previews. Unrelated settings
+-- writes still round-trip these plans without exposing any species names.
+local function pauseTargets(s)
+    s.pausedWanted,s.pausedLocks=s.wantedSpecies,s.treeLocks
+    s.wantedEnabled,s.wantedSpecies,s.treeLocks=false,{},{}
+end
+local function revealMonsters(s,directed)
+    s.monsterConsent=true
+    s.builds,s.pausedBuilds=s.pausedBuilds or s.builds,nil
+    if directed then
+        s.wantedSpecies=s.pausedWanted or s.legacyWanted or s.wantedSpecies
+        s.treeLocks=s.pausedLocks or s.treeLocks
+        s.wantedEnabled,s.pausedWanted,s.pausedLocks,s.legacyWanted=true,nil,nil,nil
+    end
 end
 function M.policy(settings,db,index,registered)
     local p={minLevel=settings.minLevel or 10,maxPlus=settings.maxPlus,maxPointGap=settings.maxPointGap,protectTeam=settings.protectTeam,
+        builds=buildRoster.copy(settings.builds or {}),buildMaxPlus=settings.buildMaxPlus==true,
         protectFavorite=settings.protectFavorite,protectMaxPlus=settings.protectMaxPlus~=false,
-        onlyTwoSkills=settings.onlyTwoSkills==true,thresholds={},
+        onlyTwoSkills=settings.onlyTwoSkills==true,thresholds={},coopRare={},
         priorities=priorities.normalize(settings.priorities),wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
+    if p.buildMaxPlus and next(p.builds) then buildRoster.setCaps(p,db) end
     if settings.wantedEnabled and not p.onlyTwoSkills then
-        p.wantedSpecies=speciesGraph.goals(db,settings.wantedSpecies,registered)
-        for _,id in ipairs(p.wantedSpecies) do
-            if (settings.treeLocks or {})[id] then p.treeLocks[id]=true end
-        end
+        p.wantedSpecies,p.treeLocks=settings.wantedSpecies,settings.treeLocks
         p.wantedIgnoreLimits=settings.wantedIgnoreLimits==true
+        speciesGraph.bindGoals(p,db,registered)
     end
     p.suggested,p.reserveDetails=endgame.minimums(db,index)
+    -- Only native, unambiguous one-to-one upgrades share a floor. Never
+    -- infer a family from translated names or a recipe's display order.
+    local lineage=index and (index.lineage or (index.recipes and require("skill_lineage").build(db.skills,index.recipes)))
+    p.family,p.families,p.custom,p.stageSuggestions={},{},{},{}
+    for id,last in pairs(lineage and lineage.family or {}) do
+        p.stageSuggestions[id]=p.suggested[id] or 0
+        p.family[id]=last
+        local members=p.families[last] or {}
+        members[lineage.rank[id]]=id
+        p.families[last]=members
+    end
     for id in pairs(db.skills) do
-        local n=settings.overrides[id]
-        if n==nil then n=p.suggested[id] end
-        if n and n>0 then p.thresholds[id]=n end
+        -- Keep the native classification independent of edits and pauses.
+        local detail=p.reserveDetails[id]
+        if detail and detail.coopRare then p.coopRare[id]=true end
+        local key=p.family[id] or id
+        if p.suggested[id] then p.suggested[key]=math.max(p.suggested[key] or 0,p.suggested[id]) end
+        -- Retain legacy edits (including zero) until the next shared edit.
+        if settings.overrides[id]~=nil then p.custom[key]=math.max(p.custom[key] or 0,settings.overrides[id]) end
+    end
+    for id in pairs(db.skills) do
+        if not p.family[id] or p.family[id]==id then
+            local n=p.custom[id] or p.suggested[id]
+            if n and n>0 then p.thresholds[id]=n end
+        end
     end
     p.configuredThresholds=p.thresholds
     p.quotasPaused=settings.quotasPaused==true
@@ -73,12 +117,25 @@ local function encode(s)
     if s.protectMaxPlus==false then lines[#lines+1]="1\t"..allowMaxPlusKey end
     if s.minLevel>10 then lines[#lines+1]=(s.minLevel-10).."\t"..minLevelKey end
     if s.quotasPaused then lines[#lines+1]="1\t"..pauseKey end
+    lines[#lines+1]=(s.monsterConsent and "1" or "0").."\t"..monsterConsentKey
     if s.wantedEnabled or s.legacyWanted then lines[#lines+1]="1\t"..wantedEnabledKey end
     if s.wantedEnabled then lines[#lines+1]="1\t"..rareConsentKey end
     if s.wantedIgnoreLimits then lines[#lines+1]="1\t"..wantedLimitsKey end
-    for _,id in ipairs(s.legacyWanted or s.wantedSpecies) do
+    lines[#lines+1]=(s.buildMaxPlus and "1" or "0").."\t"..buildCapKey
+    local locks=s.pausedLocks or s.treeLocks
+    for _,id in ipairs(s.pausedWanted or s.legacyWanted or s.wantedSpecies) do
         lines[#lines+1]="1\t"..wantedKey..id
-        if s.wantedEnabled and (s.treeLocks or {})[id] then lines[#lines+1]="1\t"..treeKey..id end
+        if locks[id] then lines[#lines+1]="1\t"..treeKey..id end
+    end
+    -- Older DQMSET1 readers preserve these as unknown overrides. The
+    -- explicit positions survive reordering when rolling back and forward.
+    for slot=1,4 do
+        local b=(s.pausedBuilds or s.builds)[slot]
+        if b then
+            local prefix="1\t"..(s.pausedBuilds and pausedBuildKey or buildKey)..slot.."."
+            lines[#lines+1]=prefix.."0."..b.species
+            for i,id in ipairs(b.skills) do lines[#lines+1]=prefix..i.."."..id end
+        end
     end
     local defaults=priorities.normalize()
     for i,id in ipairs(s.priorities) do
@@ -141,9 +198,12 @@ local function decode(data)
         s.quotasPaused=true
         s.overrides[pauseKey]=nil
     end
+    local gate=s.overrides[monsterConsentKey]
+    if gate~=nil and gate~=0 and gate~=1 then return end
+    s.overrides[monsterConsentKey]=nil
     local wantedFlag,consent=s.overrides[wantedEnabledKey],s.overrides[rareConsentKey]
     if (wantedFlag and wantedFlag~=1) or (consent and consent~=1) then return end
-    s.wantedEnabled=wantedFlag==1 and consent==1 and not s.onlyTwoSkills
+    s.wantedEnabled=gate~=0 and wantedFlag==1 and consent==1 and not s.onlyTwoSkills
     s.overrides[wantedEnabledKey],s.overrides[rareConsentKey]=nil,nil
     if s.overrides[wantedLimitsKey] then
         if s.overrides[wantedLimitsKey]~=1 then return end
@@ -155,6 +215,21 @@ local function decode(data)
         if id:sub(1,#priorityKey)==priorityKey then
             if n<1 or n>4 or order[n] then return end
             order[n]=id:sub(#priorityKey+1)
+            s.overrides[id]=nil
+        elseif id:sub(1,#buildKey)==buildKey or id:sub(1,#pausedBuildKey)==pausedBuildKey then
+            if id:sub(1,#pausedBuildKey)==pausedBuildKey and gate~=0 then return end
+            local slot,pos,key=id:sub(#buildKey+1):match("^([1-4])%.([0-3])%.(.+)$")
+            if not key or n~=1 then return end
+            slot,pos=tonumber(slot),tonumber(pos)
+            local b=s.builds[slot] or {skills={}}
+            if pos==0 then
+                if b.species then return end
+                b.species=key
+            else
+                if b.skills[pos] then return end
+                b.skills[pos]=key
+            end
+            s.builds[slot]=b
             s.overrides[id]=nil
         elseif id:sub(1,#treeKey)==treeKey then
             local species=id:sub(#treeKey+1)
@@ -177,6 +252,16 @@ local function decode(data)
             s.overrides[id]=nil
         end
     end
+    if not buildRoster.copy(s.builds) then return end
+    -- A previous explicit rare-entry opt-in or saved custom team establishes
+    -- consent on migration. Never infer consent just from a stale target ID.
+    s.monsterConsent=gate==1 or (gate==nil and (s.wantedEnabled or next(s.builds)~=nil))
+    if not s.monsterConsent and next(s.builds) then s.pausedBuilds,s.builds=s.builds,{} end
+    -- Prior versions have no flag. The default applies to existing slots too.
+    local cap=s.overrides[buildCapKey]
+    if cap~=nil and cap~=0 and cap~=1 then return end
+    s.buildMaxPlus=cap~=0
+    s.overrides[buildCapKey]=nil
     local position=s.overrides[enhancementKey]
     s.overrides[enhancementKey]=nil
     if next(order) and not priorities.legacy(order) then return end
@@ -198,11 +283,13 @@ local function decode(data)
     if #s.wantedSpecies>8 then return end
     table.sort(s.wantedSpecies)
     while #s.wantedSpecies>speciesGraph.maxGoals do table.remove(s.wantedSpecies) end
-    if not s.wantedEnabled then
+    if not s.wantedEnabled and gate~=nil and not wantedFlag then
+        pauseTargets(s)
+    elseif not s.wantedEnabled then
         -- Only a previously active list can be carried across first consent.
         -- Older builds also wrote goals while switched off. Discard those.
         if wantedFlag and not s.onlyTwoSkills then s.legacyWanted=s.wantedSpecies end
-        s.wantedSpecies={}
+        s.wantedSpecies,s.treeLocks={},{}
     end
     return s
 end
@@ -231,11 +318,12 @@ function Store:read()
 end
 local function publish(self,s)
     s.generation=s.generation+1
+    local data=encode(s)
+    if s.generation<1 or #data>262144 then return nil,tr("合成偏好写入失败", "Could not write synthesis preferences.") end
     local path=self.path.."."..(s.generation%2)
     local staging=path..".tmp"
     local f,why=io.open(staging,"wb")
     if not f then return nil,tr("无法保存合成偏好 ", "Could not save synthesis preferences: ")..tostring(why) end
-    local data=encode(s)
     local written=f:write(data)
     local closed=f:close()
     if not written or not closed then return nil,tr("合成偏好写入失败", "Could not write synthesis preferences.") end
@@ -267,7 +355,7 @@ function Store:filters(values)
         return nil,tr("亲本设置或技能预留已修改，请重新搜索", "Parent settings or talent reserves changed. Search again.")
     end
     if values.onlyTwoSkills and s.wantedEnabled then
-        return nil,tr("请先关闭开放稀有图鉴。","Turn off Unlock Rare Entries first.")
+        return nil,tr("请先关闭定向开图鉴。","Turn off targeted entries first.")
     end
     if values.priorities then s.priorities=priorities.normalize(values.priorities) end
     s.minLevel,s.maxPointGap=values.minLevel or s.minLevel,values.maxPointGap
@@ -333,6 +421,21 @@ function Store:setTreeLock(id,enabled,generation,db,registered)
     end
     return nil,tr("无效的怪物目标。","Invalid monster goal.")
 end
+function Store:setMonsterConsent(enabled,generation)
+    local s,err=self:read()
+    if not s then return nil,err end
+    if type(enabled)~="boolean" or s.generation~=generation then
+        return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
+    end
+    if s.monsterConsent==enabled then return s end
+    if enabled then
+        revealMonsters(s,not s.onlyTwoSkills)
+    else
+        if s.wantedEnabled then pauseTargets(s) end
+        s.monsterConsent,s.pausedBuilds,s.builds=false,s.builds,{}
+    end
+    return publish(self,s)
+end
 function Store:enableWanted(enabled,expectedGeneration)
     local s,err=self:read()
     if not s then return nil,err end
@@ -342,11 +445,8 @@ function Store:enableWanted(enabled,expectedGeneration)
     if enabled and s.onlyTwoSkills then
         return nil,tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
     end
-    if s.wantedEnabled==enabled and not s.legacyWanted then return s end
-    s.wantedSpecies=enabled and (s.legacyWanted or s.wantedSpecies) or {}
-    s.legacyWanted=nil
-    if not enabled then s.treeLocks={} end
-    s.wantedEnabled=enabled
+    if s.wantedEnabled==enabled then return s end
+    if enabled then revealMonsters(s,true) else pauseTargets(s) end
     return publish(self,s)
 end
 function Store:setWantedIgnoreLimits(enabled,expectedGeneration)
@@ -360,18 +460,55 @@ function Store:setWantedIgnoreLimits(enabled,expectedGeneration)
     s.wantedIgnoreLimits=enabled
     return publish(self,s)
 end
-function Store:quota(id,value)
-    if not validId(id) or id==onlyTwoKey or id==allowMaxPlusKey or id==retiredRankKey or id==minLevelKey or id==pauseKey or id==enhancementKey or id:sub(1,#priorityKey)==priorityKey or
-        id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#treeKey)==treeKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+function Store:setBuildMaxPlus(enabled,generation)
     local s,err=self:read()
     if not s then return nil,err end
+    if type(enabled)~="boolean" or s.generation~=generation then
+        return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
+    end
+    if s.buildMaxPlus==enabled then return s end
+    s.buildMaxPlus=enabled
+    return publish(self,s)
+end
+function Store:setBuilds(builds,generation,db)
+    local s,err=self:read()
+    if not s then return nil,err end
+    if math.type(generation)~="integer" or s.generation~=generation then
+        return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
+    end
+    local checked=type(db)=="table" and type(db.species)=="table" and type(db.skills)=="table"
+        and (db.maxPoints==nil or type(db.maxPoints)=="table") and buildRoster.copy(builds,db)
+    if not checked then return nil,tr("毕业怪物或技能无效。","Invalid monster or talents for this build.") end
+    if s.pausedBuilds then return nil,tr("请先启用怪物目标。","Enable monster goals first.") end
+    if next(checked) then s.monsterConsent=true end
+    s.builds=checked
+    return publish(self,s)
+end
+function Store:quota(id,value,members,generation)
+    if not validId(id) or id==monsterConsentKey or id:sub(1,#pausedBuildKey)==pausedBuildKey or id==buildCapKey or id==onlyTwoKey or id==allowMaxPlusKey or id==retiredRankKey or id==minLevelKey or id==pauseKey or id==enhancementKey or id:sub(1,#priorityKey)==priorityKey or
+        id:sub(1,#buildKey)==buildKey or id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#treeKey)==treeKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+    local s,err=self:read()
+    if not s then return nil,err end
+    if generation and generation~=s.generation then
+        return nil,tr("亲本设置或技能预留已修改，请重新搜索", "Parent settings or talent reserves changed. Search again.")
+    end
+    if members then
+        if type(members)~="table" or members[#members]~=id then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+        for _,member in ipairs(members) do
+            if not validId(member) or member:match("^@settings%.") then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+            s.overrides[member]=nil
+        end
+    end
     s.overrides[id]=value
     return publish(self,s)
 end
-function Store:pauseQuotas(paused)
+function Store:pauseQuotas(paused,generation)
     if type(paused)~="boolean" then return nil,tr("技能预留状态无效", "Invalid talent reserve state.") end
     local s,err=self:read()
     if not s then return nil,err end
+    if generation and generation~=s.generation then
+        return nil,tr("亲本设置或技能预留已修改，请重新搜索", "Parent settings or talent reserves changed. Search again.")
+    end
     s.quotasPaused=paused
     return publish(self,s)
 end

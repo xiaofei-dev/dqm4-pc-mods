@@ -350,8 +350,20 @@ class EntryTest(unittest.TestCase):
         """)
 
     def test_f9_commits_only_the_checked_pair_through_normal_screens(self):
+        self._finish_f9('text')
+
+    def test_finished_batch_returns_to_f6_only_after_the_new_parent_page_is_ready(self):
+        self._finish_f9('menu')
+
+    def test_dismissing_or_leaving_the_birth_notice_cancels_the_return(self):
+        for action in ('dismiss','expired','world'):
+            with self.subTest(action=action):
+                self._finish_f9(action)
+
+    def _finish_f9(self, case):
         vm=self.entry_vm()
         vm.globals().scripts=SYNTH_SCRIPTS.as_posix()
+        vm.globals().completion=case
         vm.execute("""
         package.path=scripts..'/?.lua;'..package.path
         local binds={}
@@ -439,13 +451,13 @@ class EntryTest(unittest.TestCase):
                 return true,nil,'5'
             end,
             postBirth=function(_,r,id,more)
-                assert(id=='5' and more==false and r.species=='s')
+                assert(id=='5' and more==(completion~='text') and r.species=='s')
                 assert(require('synth_locale').current()=='zh-Hans','Language changed in a running batch')
                 birthTicks=birthTicks+1
                 if birthTicks==1 then return 'wait' end
                 if birthTicks==2 then return 'cinematic_skipped' end
                 if birthTicks==3 then return 'named_ranch' end
-                stage='parents_and_child'
+                stage=more and 'parents_and_child' or 'outside'
                 return 'birth_finished'
             end}
         dofile(scripts..'/main.lua')
@@ -463,6 +475,17 @@ class EntryTest(unittest.TestCase):
         assert(text:find('1 / 2 对',1,true) and count==0,text)
         binds[9]()
         assert(text:find('Enter',1,true) and #records==0 and count==0,text)
+        local panel,dispatch,opened,foreground,covered=nil,nil,0,false,false
+        local ui=package.loaded.search_view
+        if completion~='text' then
+            ui.canAutoOpen=function() return foreground end
+            ui.panel=function(owner,model,callback)
+                assert(stage=='parents_and_child' and foreground and not covered)
+                panel,dispatch,opened=model,callback,opened+1
+                return true
+            end
+            package.loaded.room_view.hubVisible=function() return covered end
+        end
         binds[13]()
         assert(records[1]:find('pairs\\t1\\n',1,true) and records[2]=='publish\\nmock-id')
         gameCode='de'
@@ -476,6 +499,40 @@ class EntryTest(unittest.TestCase):
         local report=table.concat(logs)
         assert(report:find('cinematic_skipped',1,true))
         assert(report:find('birth verified 1/1 child=S skills=A(12) / B(10) destination=ranch',1,true))
+        if completion=='text' then return end
+        assert(opened==0)
+        if completion=='dismiss' then binds[8]()
+        elseif completion=='expired' then seconds=seconds+15
+        elseif completion=='world' then
+            package.loaded.UEHelpers.GetPlayerController=function()
+                return {IsValid=root.IsValid,GetWorld=function() return {GetAddress=function() return 200 end} end}
+            end
+        end
+        local checkedQueries=queries
+        local function frames() for i=1,24 do tick() end end
+        foreground,covered=true,true
+        frames()
+        assert(opened==0)
+        covered,stage=false,'no_screen'
+        frames()
+        assert(opened==0)
+        local held=true
+        stage='parents_and_child'
+        package.loaded.mating_controller.current=function()
+            return {ready=true,screen=stage,parentA=held}
+        end
+        frames()
+        assert(opened==0)
+        held=false
+        frames()
+        if completion~='menu' then assert(opened==0);return end
+        assert(opened==1 and panel.screen=='status' and panel.description:find('已完成 1 对',1,true),table.concat(logs))
+        assert(#panel.tabs==4 and panel.tabs[2].id=='settings')
+        assert(panel.actions[1].id=='settings' and panel.actions[2].id=='search')
+        binds[9]();binds[13]();frames()
+        assert(count==1 and queries==checkedQueries and opened==1)
+        dispatch('settings')
+        assert(panel.screen=='settings' and panel.saveRules)
         """)
 
     def test_visible_synthesis_widget_without_actor_keeps_distinct_ids_and_only_previews(self):

@@ -52,7 +52,7 @@ end
 local function resolve(snapshot, row, retained)
     local child = row.child
     if child.skills ~= nil then return optionsFor(child,child.slots,child.skills) end
-    local ok,a,b = pcall(snapshot.resolveSkills,row.a,row.b,child.species,retained,row.goalSkill or child.goalSkill)
+    local ok,a,b = pcall(snapshot.resolveSkills,row.a,row.b,child.species,retained,row.goalSkill or child.goalSkill,row.unlock,row.buildRequired)
     if not ok then return nil,tostring(a) end
     if type(a) == "number" then return optionsFor(child,a,b) end
     if type(a) ~= "table" then return nil,b end
@@ -188,6 +188,7 @@ end
 local safety=require("parent_policy")
 local function rosterData(roster, known, context)
     local maxPlus=context and context.policy and safety.effectiveMax(context.policy) or 99
+    local minLevel=context and context.policy and context.policy.minLevel or 10
     local rosterById, ambiguous = {}, {}
     for _, monster in ipairs(roster) do
         if type(monster) == "table" then
@@ -202,7 +203,7 @@ local function rosterData(roster, known, context)
     for id, m in pairs(rosterById) do
         if not ambiguous[id] and identifier(m.species) and integer(m.plus) and m.plus<=maxPlus
             and (m.allowed==true or (m.allowed==nil and m.plus==0 and m.protected==false)) and integer(m.level)
-            and m.level >= 10 and array(m.skills) and safety.validTrees(m.skills,false) then
+            and m.level >= minLevel and array(m.skills) and safety.validTrees(m.skills,false) then
             ids[#ids + 1] = id
         end
     end
@@ -503,14 +504,16 @@ local function smartInherit(rows, retained, owned, context)
     -- Count copies left after these parents leave, including protected +100
     -- holders. Births reduce demand here only, never the safety budget.
     local missing={}
+    local policy=context and context.policy
     if context and next(context.policy.thresholds) then
         for id,n in pairs(context.policy.thresholds) do
-            missing[id]=n-(context.stock[id] or 0)
+            missing[id]=n-safety.poolCount(context.stock,policy,id)
         end
         for _,row in ipairs(rows) do
             for _,uid in ipairs({row.a,row.b}) do
                 for _,skill in ipairs(context.originalById[uid].skills) do
-                    if missing[skill.id] then missing[skill.id]=missing[skill.id]+1 end
+                    local key=safety.key(policy,skill.id)
+                    if missing[key] then missing[key]=missing[key]+1 end
                 end
             end
         end
@@ -518,7 +521,8 @@ local function smartInherit(rows, retained, owned, context)
     local function keep(i,id)
         chosen[i][id],assignedInGroup[id],covered[id]=true,true,true
         sizes[i]=sizes[i]+1
-        if missing[id] then missing[id]=missing[id]-1 end
+        local key=safety.key(policy,id)
+        if missing[key] then missing[key]=missing[key]-1 end
     end
     for i,row in ipairs(rows) do
         sizes[i],chosen[i]=0,{}
@@ -542,7 +546,7 @@ local function smartInherit(rows, retained, owned, context)
         for i,row in ipairs(rows) do
             local child=row.child
             for _,id in ipairs(child.options) do
-                local wanted=(topUp and (missing[id] or 0)>0)
+                local wanted=(topUp and (missing[safety.key(policy,id)] or 0)>0)
                     or (not topUp and not retained[id] and not assignedInGroup[id])
                 if sizes[i]<child.slots and wanted and available(i,id,group) then
                     if not offers[id] then ids[#ids+1],offers[id]=id,{} end
@@ -658,9 +662,47 @@ end
 -- Reserve real inheritance slots across the chosen pairs. One child can
 -- carry several distinct trees but at most one copy of any given tree.
 -- Reassign a flexible slot if another required tree has only one carrier.
-local function reserveSlots(rows,context,pinned)
+-- Builds pin the chosen talents first. A selected X route protects
+-- co-op floors first. Both keep any reserves that fit. Claims
+-- may break ties but cannot force a fourth slot or a missing native option.
+local function unlockSlots(row,context,terminal,quota)
+    local child=row.child
+    local profile=child.profile or {}
+    local held=safety.stock({context.originalById[row.a],context.originalById[row.b]})
+    local choices={}
+    local fixed,room={},child.slots
+    if row.buildUse then
+        for id in pairs(row.buildRequired) do fixed[id],room=true,room-1 end
+    end
+    for _,id in ipairs(child.options) do
+        local n=held[id] or 0
+        local last=n>0 and (context.stock[id] or 0)<=n
+        local key=safety.key(context.policy,id)
+        local reserved=quota[key] and safety.poolCount(held,context.policy,id)>quota[key]
+        local final=terminal and terminal[id]
+        local claim=profile.required and profile.required[id]
+        local online=row.buildUse and n>0 and safety.online(context.policy,id)
+        if not fixed[id] and (reserved or (last and final) or claim or online) then
+            local protected=online or (reserved and context.policy.coopRare and context.policy.coopRare[key])
+            local value=(protected and 32 or 0)+(last and 16 or 0)+(reserved and 8 or 0)+(final and 4 or 0)+(claim and 2 or 0)
+            if online and safety.poolCount(context.stock,context.policy,id)<=safety.poolCount(held,context.policy,id) then
+                value=value+64
+            end
+            choices[#choices+1]={id=id,value=value,score=(profile.preference or {})[id] or 0}
+        end
+    end
+    table.sort(choices,function(a,b)
+        if a.value~=b.value then return a.value>b.value end
+        if a.score~=b.score then return a.score>b.score end
+        return before(a.id,b.id)
+    end)
+    for i=1,math.min(room,#choices) do fixed[choices[i].id]=true end
+    return fixed
+end
+
+local function reserveSlots(rows,context,pinned,terminal)
     -- A confirmed F5 carry still needs native slots when quotas are paused.
-    if not context or (not pinned and not next(context.policy.thresholds)) then return end
+    if not context or (not pinned and not next(context.policy.thresholds) and not next(context.policy.xGoals or {})) then return end
     local quota=safety.budget(context.stock,context.policy)
     local needs,offers,allocated,room,ids={},{},{},{},{}
     for i,row in ipairs(rows) do
@@ -668,7 +710,9 @@ local function reserveSlots(rows,context,pinned)
         local fixed={}
         local slots=child.slots
         local profile=child.profile
-        if profile then
+        if row.unlock or row.buildUse then
+            fixed=unlockSlots(row,context,terminal,quota)
+        elseif profile then
             for id in pairs(profile.required or {}) do fixed[id]=true end
             if profile.noRoom then row.noRoom=true end
         end
@@ -680,13 +724,22 @@ local function reserveSlots(rows,context,pinned)
         if slots<0 then row.noRoom=true end
         allocated[i],room[i]={has={}},math.max(0,slots)
         if not row.noRoom then
+            local policy=context.policy
             local held=safety.stock({context.originalById[row.a],context.originalById[row.b]})
-            for id,n in pairs(held) do
+            for id,n in pairs(safety.poolUse(held,policy)) do
                 if quota[id] then
                     if not needs[id] then needs[id],offers[id]=-quota[id],{}; ids[#ids+1]=id end
-                    needs[id]=needs[id]+n-(fixed[id] and 1 or 0)
-                    if not fixed[id] and slots>0 and child.byId[id]~=nil then
-                        offers[id][#offers[id]+1]=i
+                    local members=policy.families and policy.families[id] or {id}
+                    for _,tier in ipairs(members) do if fixed[tier] then n=n-1 end end
+                    needs[id]=needs[id]+math.max(0,n)
+                    -- A child's extra tiers cannot repay another pair's loss.
+                    for j=#members,1,-1 do
+                        if n<=0 or slots<=0 then break end
+                        local tier=members[j]
+                        if not fixed[tier] and child.byId[tier]~=nil then
+                            offers[id][#offers[id]+1]={row=i,tier=tier}
+                            n=n-1
+                        end
                     end
                 end
             end
@@ -694,17 +747,18 @@ local function reserveSlots(rows,context,pinned)
         end
     end
     local function place(id,visited)
-        for _,i in ipairs(offers[id]) do
+        for _,offer in ipairs(offers[id]) do
+            local i,tier=offer.row,offer.tier
             local a=allocated[i]
-            if not visited[i] and not a.has[id] then
+            if not visited[i] and not a.has[tier] then
                 visited[i]=true
                 if #a<room[i] then
-                    a[#a+1],a.has[id]=id,true
+                    a[#a+1],a.has[tier]=tier,true
                     return true
                 end
                 for j,old in ipairs(a) do
-                    if place(old,visited) then
-                        a[j],a.has[old],a.has[id]=id,nil,true
+                    if place(safety.key(context.policy,old),visited) then
+                        a[j],a.has[old],a.has[tier]=tier,nil,true
                         return true
                     end
                 end
@@ -763,7 +817,7 @@ local function selectSkills(snapshot,rows,used)
             for _,id in ipairs(child.profile.targets) do offers[id]=true end
         end
     end
-    reserveSlots(rows,snapshot.parentContext,pinned)
+    reserveSlots(rows,snapshot.parentContext,pinned,snapshot.terminal)
     for i=#rows,1,-1 do
         if rows[i].noRoom then table.remove(rows,i) end
     end
@@ -821,7 +875,19 @@ local function protectFinals(snapshot,rows,registered)
     while #remaining>0 do
         local nextIndex
         for i,item in ipairs(remaining) do
-            local safe=item.net>=0 or item.spare or item.row.goalSkill or not known[item.row.species]
+            if item.row.unlock or item.row.buildUse then
+                local field=item.row.buildUse and "buildReserveLoss" or "xReserveLoss"
+                for id,n in pairs(item.delta) do
+                    if n<0 and counts[id]+n<1 and not (item.row.buildUse and safety.online(ctx.policy,id)) then
+                        local loss=item.row[field] or {}
+                        loss[id]=math.max(loss[id] or 0,1-(counts[id]+n))
+                        item.row[field]=loss
+                    end
+                end
+                nextIndex=i
+                break
+            end
+            local safe=item.net>=0 or item.spare or item.row.goalSkill or item.row.buildSlot or not known[item.row.species]
             for id,n in pairs(item.delta) do
                 if n<0 and counts[id]+n<1 then safe=false; break end
             end
@@ -997,7 +1063,7 @@ local function rematch(s,proposed,accepted,index,lookup,known,stock,layout)
         return speciesMix.profile(edges,children,known,remaining,s.previousBirths)
     end
     local function carried(r)
-        return safety.stock({context.originalById[r.a],context.originalById[r.b]})
+        return safety.poolUse(safety.stock({context.originalById[r.a],context.originalById[r.b]}),context.policy)
     end
     local kept,scarce,dropped,competing={},{},{},{}
     for _,r in ipairs(accepted) do kept[edge(r)]=true end
@@ -1009,7 +1075,10 @@ local function rematch(s,proposed,accepted,index,lookup,known,stock,layout)
     end
     for _,r in ipairs(accepted) do
         local net=carried(r)
-        for _,id in ipairs(r.skills) do net[id]=(net[id] or 0)-1 end
+        for _,id in ipairs(r.skills) do
+            local key=safety.key(context.policy,id)
+            net[key]=(net[key] or 0)-1
+        end
         for id,n in pairs(net) do
             if n>0 and scarce[id] then competing[#competing+1]=edge(r);break end
         end
@@ -1153,10 +1222,14 @@ function M.subset(snapshot,requested)
         for _,source in ipairs(requested) do
             if source.a==source.b or used[source.a] or used[source.b] then return nil,tr("勾选的配对含有重复亲本", "The selected pairs reuse a parent.") end
             used[source.a],used[source.b]=true,true
-            rows[#rows+1]={a=source.a,b=source.b,goalSkill=source.goalSkill,skills={},
+            local unlock=snapshot.parentContext and safety.isUnlock(snapshot.parentContext.policy,source)
+            local buildUse=snapshot.parentContext and safety.isBuild(snapshot.parentContext.policy,source)
+            rows[#rows+1]={a=source.a,b=source.b,goalSkill=source.goalSkill,skills={},unlock=unlock or nil,
+                buildUse=buildUse or nil,
+                buildSlot=source.buildSlot,buildTarget=source.buildTarget,buildFinal=source.buildFinal,buildRequired=source.buildRequired,
                 routeSwap=source.routeSwap,routeCarry=source.routeCarry,
                 materialParent=source.materialParent,materialSpare=source.materialSpare,materialMate=source.materialMate,
-                wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,alsoTargets=source.alsoTargets,
+                wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,xRouteGoal=source.xRouteGoal,alsoTargets=source.alsoTargets,
                 child={species=source.species,name=source.name,rank=source.rank}}
         end
         local result,err=selectSkills(snapshot,rows,used)

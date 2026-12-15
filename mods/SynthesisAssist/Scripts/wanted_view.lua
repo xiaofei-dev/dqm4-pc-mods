@@ -4,14 +4,22 @@ local search=require("pair_search")
 local speciesGraph=require("species_route_graph")
 local routeStatus=require("rare_route_status")
 local picture=require("route_picture")
+local trees=require("plan_tree")
 local M={}
-local grades={[8]="S",[9]="X"}
+local grades={"G","F","E","D","C","B","A","S","X"}
 local familyNames={
     slime={"史莱姆系","Slime family"},dragon={"龙系","Dragon family"},
     nature={"自然系","Nature family"},beast={"魔兽系","Beast family"},
     material={"物质系","Material family"},demon={"恶魔系","Demon family"},
     undead={"僵尸系","Undead family"},unknown={"？？？系","??? family"},
 }
+
+local function treeStatus(automatic)
+    if automatic then
+        return tr("X 级自动锁定整树，已有材料按配方用量预留。解锁图鉴或移除目标后释放。","X trees lock automatically. Required ingredients stay reserved until you register or remove the goal.")
+    end
+    return tr("已锁定整树。材料只用于此目标，图鉴解锁后自动释放。","Tree locked. Ingredients are for this goal until its entry unlocks.")
+end
 
 local function familyName(family,rank)
     local label=familyNames[family]
@@ -64,15 +72,18 @@ end
 -- The catalogue can show a recipe before the first search or after an edit.
 -- Stock here is deliberately raw. Only the planner can assess eligibility,
 -- count pedigree carriers, or allocate an individual to a particular goal.
-local function requirements(db,graph,id,plan,stock)
+local function requirements(db,graph,id,plan,stock,tree)
     local recipe=plan and plan.recipe or (graph.rules[id] or {})[1]
     if not recipe then return end
-    local groups,quad,used={},false,{}
-    for _,slot in ipairs(recipe) do
+    local groups,quad={},false
+    for i,slot in ipairs(recipe) do
         local pair=graph.carriers[slot]
         quad=quad or pair~=nil
-        used[slot]=(used[slot] or 0)+1
-        local child=plan and plan.pedigree and plan.pedigree[slot] and db.species[plan.pedigree[slot][used[slot]]]
+        local node=pair and tree and (i==1 and tree.first or tree.second)
+        local child=node and node.lineageMet and node.name
+        if node and node.first and node.first.kind and node.second.kind then
+            pair={node.first.kind,node.second.kind}
+        end
         local parts={}
         for _,kind in ipairs(pair or {slot}) do
             local species=db.species[kind]
@@ -86,7 +97,8 @@ local function requirements(db,graph,id,plan,stock)
                 return
             end
         end
-        groups[#groups+1]=table.concat(parts,"  +  ")..(child and child.name and "  →  "..child.name or "")
+        local note=child and "  →  "..child.."  ("..tr("血统已满足","Lineage met")..")" or ""
+        groups[#groups+1]=table.concat(parts,"  +  ")..note
     end
     return {label=quad and tr("四体合成配方","Four-grandparent recipe") or tr("直接所需的亲本","Direct parents"),
         text=table.concat(groups,"\n")}
@@ -107,7 +119,7 @@ local function guidanceContext(raw,db,route,selectedRows,scanPedigree,moleDlc)
         stock[m.kind]=(stock[m.kind] or 0)+1
         if m.id then byUid[m.id],kindByUid[m.id]=speciesName(db,m.kind),m.kind end
     end
-    return {db=db,graph=speciesGraph.build(db),stock=stock,kindByUid=kindByUid,
+    return {db=db,graph=speciesGraph.build(db),stock=stock,kindByUid=kindByUid,route=route,
         monsters=raw.monsters or {},blocked=route and route.blocked,
         rows=selectedRows or (route and route.rows),registered=raw.registered,moleDlc=moleDlc,
         held=route and route.held,pedigree=raw.pedigree or scanPedigree,familyName=familyName},byUid
@@ -132,6 +144,7 @@ end
 
 -- The preview and reserves show only a concrete scouting step for the
 -- current plan. A reference recipe alone must not turn into a shopping list.
+M.guidanceContext=guidanceContext
 function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,claims)
     local guides={}
     if not (settings and settings.wantedEnabled and not settings.onlyTwoSkills
@@ -183,17 +196,24 @@ function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,c
                 context=guidanceContext(raw,db,route,selectedRows,scanPedigree,settings.moleDlc)
                 context.settings=policy
                 context.ledger=ledger
+                local function credit(kind,uid)
+                    if allocated[kind] then return end
+                    context.stock[kind]=(context.stock[kind] or 0)+1
+                    context.kindByUid[uid]=kind
+                    ledger.ids[kind]=ledger.ids[kind] or {}
+                    table.insert(ledger.ids[kind],uid)
+                    ledger.planned=ledger.planned or {}
+                    ledger.planned[kind]=uid
+                end
                 for index,r in ipairs(context.rows or {}) do
                     local kind=r.species
-                    if kind and r.wantedFinal and r.wantedTarget==kind and not allocated[kind] then
-                        local uid="\0planned"..index
-                        context.stock[kind]=(context.stock[kind] or 0)+1
-                        context.kindByUid[uid]=kind
-                        ledger.ids[kind]=ledger.ids[kind] or {}
-                        table.insert(ledger.ids[kind],uid)
-                        ledger.planned=ledger.planned or {}
-                        ledger.planned[kind]=uid
-                    end
+                    if kind and r.wantedFinal and r.wantedTarget==kind then credit(kind,"\0planned"..index) end
+                end
+                -- An unresolved outer goal can have no branches yet. Its
+                -- shopping walk may still use an unallocated forecast once.
+                for _,kind in ipairs(targets) do
+                    local d=route.goals[kind]
+                    if d and d.forecastUid and not final[kind] then credit(kind,d.forecastUid) end
                 end
                 batch=require("route_advice").batch(context,targets,route.goals,final,ledger)
             end
@@ -210,26 +230,78 @@ function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,c
     return require("scout_limit").guides(guides,adviceById,claims)
 end
 
--- Use one inventory for the count, report and individual list. Counts belong
--- to the scan, so deselecting a pair cannot turn it into a route reserve.
-function M.reserveGroups(raw,db,targets,route)
-    if not raw or not raw.registered or not db or type(route)~="table" or not route.goals then return end
-    local goals=speciesGraph.goals(db,targets,raw.registered)
-    if #goals==0 then return end
+-- Use the same concrete individuals for the counter, report and list. A
+-- shared donor is counted once but all its build slots remain visible.
+function M.reserveGroups(raw,db,targets,route,scan,settings)
+    if not raw or not db then return end
+    local context=scan and scan.input and scan.input.parentContext
+    local policy=context and context.policy or (scan and scan.policy)
+    local builds=(settings or policy or {}).builds or {}
+    local goals=raw.registered and type(route)=="table" and route.goals and speciesGraph.goals(db,targets,raw.registered) or {}
+    if #goals==0 and not next(builds) then return end
+    local automatic=speciesGraph.xGoals(db,goals,raw.registered)
     local byId,seen,groups,total={},{},{},0
     for _,m in ipairs(raw.monsters or {}) do if m.id then byId[m.id]=m end end
+    local function member(group,uid,slot)
+        local item=seen[uid]
+        if not item and byId[uid] then
+            item={monster=byId[uid],slot=slot}
+            group.members[#group.members+1]=item
+            seen[uid]=item
+            total=total+1
+        end
+        return item
+    end
     for _,id in ipairs(goals) do
         local plan=route.goals[id]
         if plan then
-            local group={id=id,name=speciesName(db,id),members={}}
+            local group={id=id,name=speciesName(db,id),members={},automatic=automatic[id]}
             for uid,slot in pairs(plan.held or {}) do
-                if route.held and route.held[uid] and byId[uid] and not seen[uid] then
-                    group.members[#group.members+1]={monster=byId[uid],slot=slot}
-                    seen[uid]=true
-                    total=total+1
-                end
+                if route.held and route.held[uid] then member(group,uid,slot) end
             end
             groups[#groups+1]=group
+        end
+    end
+    if next(builds) then
+        -- Finished builds are locked even before the first search. Reuse
+        -- the planner's exact matching and tie breaks on a private policy.
+        local bound=policy
+        if not (bound and bound.buildLocks) then
+            local parents=require("parent_policy")
+            local p=parents.copy(settings or policy)
+            if p then
+                p.wantedSpecies=targets or {}
+                speciesGraph.bindGoals(p,db,raw.registered)
+                require("build_roster").setCaps(p,db)
+                parents.bindBuilds(p,raw.monsters,raw)
+                bound=p
+            end
+        end
+        local locks=bound and bound.buildLocks or {}
+        local anchors=bound and bound.buildAnchors or {}
+        for n=1,4 do
+            local b=builds[n]
+            if b then
+                local name=speciesName(db,b.species) or b.species
+                local group={name="#"..n.." · "..name,members={},buildSlot=n}
+                local report=scan and scan.buildReport and scan.buildReport[n]
+                local function reserve(uid,finished,cap)
+                    local item=member(group,uid)
+                    if not item then return end
+                    item.builds=item.builds or {}
+                    item.builds[#item.builds+1]={slot=n,name=name,skills=b.skills,finished=finished,cap=cap}
+                end
+                for uid,slot in pairs(locks) do if slot==n then reserve(uid,true) end end
+                for uid,slot in pairs(anchors) do
+                    if slot==n and not (report and report.enhancing) then
+                        reserve(uid,false,bound.buildCaps[slot].cap)
+                    end
+                end
+                for uid in pairs(report and report.held or {}) do
+                    if not (locks[uid] or anchors[uid]) then reserve(uid,false) end
+                end
+                if #group.members>0 then groups[#groups+1]=group end
+            end
         end
     end
     if #groups>0 then return groups,total end
@@ -237,23 +309,25 @@ end
 
 -- Display only individual allocations made by the route solver. A copy of the
 -- same species in the paddock can be free, scheduled to breed, or reserved.
-function M.reserves(raw,db,settings,route,selectedRows,scanPedigree)
-    local model={screen="routeReserves",reserveCards=true,title=tr("进化线预留","Route reserves")}
-    if not settings.wantedEnabled or settings.onlyTwoSkills then
-        model.description=tr("开放稀有图鉴已关闭，当前没有进化线预留。","Rare entries are turned off. No route parents are reserved.")
+function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
+    local model={screen="routeReserves",reserveCards=true,title=tr("毕业和图鉴预留","Build & dex reserves")}
+    local dex=settings.wantedEnabled and not settings.onlyTwoSkills
+    local builds=next(settings.builds or {})~=nil
+    if not dex and not builds then
+        model.description=tr("定向开图鉴已关闭，也没有毕业制作方案。","Targeted entries are turned off and no builds are set.")
         return model
     end
-    local targets=speciesGraph.goals(db,settings.wantedSpecies,raw.registered)
-    if #targets==0 then
+    local targets=dex and raw and db and speciesGraph.goals(db,settings.wantedSpecies,raw.registered) or {}
+    if dex and raw and db and #targets==0 and not builds then
         model.description=tr("当前没有已选且尚未登记的图鉴目标。","No selected goals are missing from the Monsterpedia.")
         return model
     end
-    if not route or not raw.registered then
+    if not raw or not db or (not builds and (not route or not raw.registered)) then
         model.description=tr("请重新搜索，以查看当前牧场和目标的预留个体。","Search again to see which parents are reserved for your current roster and goals.")
         return model
     end
-    local groups=M.reserveGroups(raw,db,targets,route)
-    local graph=speciesGraph.build(db)
+    local groups=M.reserveGroups(raw,db,targets,route,scan,settings)
+    local graph=#targets>0 and speciesGraph.build(db)
     local guides={}
     for _,row in ipairs(M.scouting(raw,db,settings,route,selectedRows,scanPedigree)) do
         guides[row.id]=row.advice
@@ -262,7 +336,7 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree)
     model.rows={}
     for _,entry in ipairs(groups or {}) do
         local goal=entry.name
-        local plan=route.goals[entry.id]
+        local plan=entry.id and route.goals[entry.id]
         local group={}
         for _,item in ipairs(entry.members) do
             local m,slot=item.monster,item.slot
@@ -271,34 +345,57 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree)
             local nickname=locale.monsterName(m,species)
             local name=nickname==species and species or (nickname.." · "..species)
             local family,rank=speciesGraph.familySlot(slot)
-            local parents=graph.carriers[slot]
+            local parents=graph and graph.carriers[slot]
             local reason=familyName(family,rank) or speciesName(db,slot)
             if parents then
                 local a,b=speciesName(db,parents[1]),speciesName(db,parents[2])
                 if a and b then reason=tr("四体合成配方","Four-grandparent recipe").." · "..a.." × "..b end
             end
-            local sections={{label=tr("目标","Target"),text=goal,mark="target"},
+            local build=item.builds and item.builds[1]
+            local origin=entry.id and tr("图鉴","Dex")
+            if build then origin=(origin and origin.." + " or "")..tr("毕业","Build") end
+            local keywords=origin.." "..goal.." "..uid
+            local sections={{label=origin.." · "..tr("目标","Target"),text=goal,mark="target"},
                 {label=tr("怪物","Monster"),text=parentSummary(m,db),mark="paw"}}
             if reason then sections[#sections+1]={label=tr("预留用途","Reserved for"),text=reason,mark="lock"} end
             local guide=guides[entry.id]
             -- This view already shows the selected individual's exact
             -- current/required level below. Never show a sibling's training.
             if guide and guide.items and guide.items[1].mode~="training" then table.insert(sections,1,guide) end
-            if plan.singleReserve then
-                sections[#sections+1]={label=tr("进化线预留","Route reserves"),
+            if entry.automatic then
+                sections[#sections+1]={label=tr("方案树","Plan tree"),mark="lock",text=treeStatus(true)}
+            elseif plan and plan.singleReserve then
+                sections[#sections+1]={label=tr("图鉴目标","Monsterpedia goals"),
                     text=tr("这条路线还没凑齐，只留这 1 只。","This route is incomplete. Only this parent is reserved.")}
             end
-            local gate=plan.gateTrainingById and plan.gateTrainingById[uid]
+            for _,b in ipairs(item.builds or {}) do
+                local skills={}
+                for _,id in ipairs(b.skills) do
+                    local skill=db.skills and db.skills[id]
+                    skills[#skills+1]=skill and skill.name or id
+                end
+                local status=b.finished and tr("已完成并锁定","Completed and protected") or tr("制作材料","Build material")
+                if b.cap then
+                    status=tr("配装已齐，待强化","Build ready for enhancement")..(" · +%d / +%d"):format(m.plus,b.cap)
+                end
+                local title=tr("制作 #%d","Build #%d"):format(b.slot).." · "..b.name
+                local content=status.."\n"..table.concat(skills," / ")
+                sections[#sections+1]={label=title,text=content,mark="lock",role=b.finished and "ok" or "value"}
+                keywords=keywords.." "..title.." "..content
+            end
+            local gate=plan and plan.gateTrainingById and plan.gateTrainingById[uid]
+            local level=plan and plan.minLevel or (build and not build.finished and settings.minLevel)
             if gate and m.level<gate then
                 sections[#sections+1]={label=routeStatus.gateLabel(),text=m.level.." / "..gate,role="warn"}
-            elseif plan.minLevel and m.level<plan.minLevel then
-                sections[#sections+1]={label=tr("最低亲本等级","Minimum parent level"),text=m.level.." / "..plan.minLevel}
+            elseif level and m.level<level then
+                sections[#sections+1]={label=tr("最低亲本等级","Minimum parent level"),text=m.level.." / "..level}
             end
             local entryData=db.species[m.kind]
             local grade=entryData and speciesGraph.grade(entryData.rank)
             group[#group+1]={id=uid,portraitKind=m.kind,level=m.level,plus=m.plus,reserveGoalId=entry.id,
+                reserveOrigin=origin,reserveBuildSlot=build and build.slot,reserveAction=entry.id and "viewReserveGoal" or "viewReserveBuild",
                 reserveGrade=grade and ("GFEDCBASX"):sub(grade,grade),reserveTarget=goal,label=name,displayLabel=name.."  #"..uid,heading=name,sections=sections,
-                keywords=goal.." "..uid,cells={{text=goal}}}
+                keywords=keywords,cells={{text=goal}}}
         end
         table.sort(group,function(a,b)
             if a.label~=b.label then return a.label<b.label end
@@ -306,7 +403,9 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree)
         end)
         for _,row in ipairs(group) do model.rows[#model.rows+1]=row end
     end
-    if #model.rows==0 then
+    if #model.rows==0 and builds and not scan then
+        model.emptyText=tr("请重新搜索，以查看当前牧场和目标的预留个体。","Search again to see which parents are reserved for your current roster and goals.")
+    elseif #model.rows==0 then
         model.emptyText=tr("当前路线没有预留的亲本。","No parents are reserved for the current routes.")
     else
         model.queryable,model.pageSize=true,8
@@ -362,13 +461,18 @@ end
 -- A four-grandparent slot is a pedigree, not a specific future species.
 -- Number its planned offspring locally, or show the existing lineage in
 -- parentheses when the two grandparents are already accounted for.
-local function futureSteps(db,graph,plan)
+local function futureSteps(context,plan)
+    local db,graph=context.db,context.graph
     local lines,children={},{}
-    local function parent(id)
+    local function parent(id,uid)
         local family,rank=speciesGraph.familySlot(id)
         if family then return familyName(family,rank) end
         local pair=graph.carriers[id]
         if not pair then return speciesName(db,id) end
+        if trees.lineageSlot(context,uid)==id then
+            local name=speciesName(db,context.kindByUid[uid])
+            if name then return name.." ("..tr("血统已满足","Lineage met")..")" end
+        end
         if children[id] and #children[id]>0 then return table.remove(children[id],1) end
         local a,b=speciesName(db,pair[1]),speciesName(db,pair[2])
         if a and b then return "("..a.." × "..b..")" end
@@ -380,7 +484,7 @@ local function futureSteps(db,graph,plan)
             children[branch.out]=children[branch.out] or {}
             table.insert(children[branch.out],out)
         end
-        local line=combination(parent(branch.a),parent(branch.b),out)
+        local line=combination(parent(branch.a,branch.leftUid),parent(branch.b,branch.rightUid),out)
         if line and branch.gateLevel then
             local kind=speciesName(db,branch.gateKind)
             if kind then line=line.."  ("..kind.." · "..tr("需练到 %d 级","Train to level %d"):format(branch.gateLevel)..")" end
@@ -390,14 +494,14 @@ local function futureSteps(db,graph,plan)
     return table.concat(lines,"\n")
 end
 
-local function sections(context,id,selected,plan,byUid,settings)
+local function sections(context,id,selected,plan,byUid,settings,tree,automatic)
     local db,graph,stock,rows=context.db,context.graph,context.stock,context.rows
     local parts={}
     local function section(label,text,role)
         if text and text~="" then parts[#parts+1]={label=label,text=text,role=role} end
     end
     local function withRecipe()
-        local recipe=requirements(db,graph,id,plan,stock)
+        local recipe=requirements(db,graph,id,plan,stock,tree)
         if recipe then
             recipe.previewOnly=not plan
             parts[#parts+1]=recipe
@@ -417,12 +521,14 @@ local function sections(context,id,selected,plan,byUid,settings)
             parts[1].portraitKind=preview.kind
         end
     else
-        local births,final={},false
+        local births,final,hasPair={},false,false
         for _,step in ipairs(rows or {}) do
             if picture.forGoal(step,id,plan) then
                 if step.species==id then final=true end
                 local child=speciesName(db,step.species)
-                births[#births+1]=combination(byUid[step.a],byUid[step.b],child) or child
+                local pair=combination(byUid[step.a],byUid[step.b],child)
+                if pair then hasPair=true end
+                births[#births+1]=pair or child
             end
         end
         local status=tr("当前进度","Current progress")
@@ -433,10 +539,14 @@ local function sections(context,id,selected,plan,byUid,settings)
         local function showBirths()
             section(tr("本批先合成","Breed this batch"),table.concat(births,"\n"),"ok")
         end
+        local missing=(plan.missing or 0)>0 or (plan.blockers or {}).missing
+        -- Show a checked branch before advice for its unfinished sibling.
+        local progress=automatic and not final and hasPair and missing
+        if progress then showBirths() end
         if advice and advice.scoutGuide then
             parts[#parts+1]=advice
         end
-        if not final and not shortageProof then showBirths() end
+        if not progress and not final and not shortageProof then showBirths() end
         if advice then
             if not advice.scoutGuide then parts[#parts+1]=advice end
         elseif plan.manual and plan.gateTrainingById and #births==0 then
@@ -447,9 +557,10 @@ local function sections(context,id,selected,plan,byUid,settings)
         if final then
             section(status,tr("本批可解锁图鉴","Can unlock this batch"),"ok")
             showBirths()
+            section(title,tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(1))
         elseif shortageProof then
             if not (advice and advice.scoutGuide and advice.complete) then section(status,shortageProof,"warn") end
-            showBirths()
+            if not progress then showBirths() end
         elseif plan.manual then
             section(status,routeStatus.message(db,plan,settings,false,advice and (advice.stockReady or advice.scoutGuide)),"warn")
         elseif limit then
@@ -460,7 +571,7 @@ local function sections(context,id,selected,plan,byUid,settings)
             section(status,note,"warn")
         end
         if not final then
-            if plan.singleReserve then
+            if plan.singleReserve and not automatic then
                 local uid=next(plan.held or {})
                 if uid and byUid[uid] then
                     section(tr("路线未齐 · 仅预留 1 只","Incomplete route · 1 held"),byUid[uid])
@@ -494,7 +605,7 @@ local function sections(context,id,selected,plan,byUid,settings)
                 local gap=tr("还缺 %d 只可用怪物","Eligible monsters missing: %d"):format(shortage)
                 local missing=names(db,plan.needs)
                 section(tr("所需材料","Required ingredients"),gap..(missing~="" and "\n"..missing or ""),"warn")
-            elseif not plan.manual and not plan.unresolved and not plan.stalled and not plan.rejected and plan.remaining and plan.remaining>1 then
+            elseif not missing and not plan.manual and not plan.unresolved and not plan.stalled and not plan.rejected and plan.remaining and plan.remaining>1 then
                 section(status,tr("材料已齐","All ingredients accounted for"),"ok")
             end
             section(tr("已有但不可用","Owned but unavailable"),names(db,plan.unavailable,plan.reasons),"warn")
@@ -526,48 +637,72 @@ local function sections(context,id,selected,plan,byUid,settings)
         end
         section(tr("按系别预留的亲本","Parent reserves by family"),table.concat(reserved,"\n"))
         if not (advice and advice.shortcut) then
-            section(tr("后续合成计划","Planned later steps"),futureSteps(db,graph,plan))
+            section(tr("后续合成计划","Planned later steps"),futureSteps(context,plan))
         end
     end
     return withRecipe()
 end
 
+function M.spoilerPrompt()
+    return {id="allowMonsters",destructive=true,confirmRole="primary",
+        confirmTitle=tr("剧透提示 · 打开怪物页？","Spoiler warning · Open Monsters?"),
+        confirmText=tr("这里会显示所有评级的未获得怪物、配方和推荐队伍。开启后可指定图鉴目标，并恢复已保存的方案。取消则继续按普通规则配对。","This reveals undiscovered monsters of every rank, recipes and recommended teams. Continue to choose targets and resume saved plans. Cancel to keep ordinary pairing."),
+        confirmLabel=tr("显示并开启","Reveal and enable"),cancelLabel=tr("返回","Back")}
+end
+
 function M.controls(settings)
     local locked=settings.onlyTwoSkills==true
     local enabled=settings.wantedEnabled==true and not locked
-    local warning=tr("开启后，列表会显示你尚未获得的 S、X 级怪物名称。","Enabling this reveals the names of S and X monsters you have not collected.")
-    local title=tr("开放稀有图鉴","Unlock Rare Entries")
-    local toggle=enabled and {id="disableWanted"} or {id="enableWanted",destructive=true,disabled=locked,
-        label=title,confirmTitle=tr("显示未获得的怪物？","Reveal uncollected monsters?"),
-        confirmText=warning,confirmLabel=tr("显示并开启","Reveal and enable"),confirmRole="primary",cancelLabel=tr("返回","Back")}
-    local model={screen="wanted",key=enabled and "wanted-on" or "wanted-off",title=title,
-        fields={{id="wantedEnabled",label=title,type="toggle",value=enabled,disabled=locked,onToggle=toggle}},
-        actions={}}
-    if not enabled then
-        model.description=locked and tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.") or warning
-        if locked then model.fields[1].help=model.description end
-        return model
-    end
+    local title=tr("定向开图鉴","Targeted entries")
+    local toggle={id=enabled and "disableWanted" or "enableWanted",disabled=locked}
+    local caption=locked and tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
+        or tr("最多指定 4 种怪物。关闭后保留选择，暂停定向路线，普通配对仍可开新图鉴。","Choose up to four species. Turning this off saves your choices and pauses their routes. Ordinary pairs can still unlock entries.")
+    local model={screen="monsterSettings",title=tr("怪物设置","Monster settings"),
+        fields={{id="wantedEnabled",label=title,type="toggle",value=enabled,disabled=locked,onToggle=toggle,
+            section=tr("图鉴目标","Monsterpedia goals"),sectionRole="green",caption=caption,help=caption}},
+        actions={{id="back",label=tr("返回预览","Back to preview")}}}
     model.fields[2]={id="wantedIgnoreLimits",type="toggle",value=settings.wantedIgnoreLimits==true,
-        label=tr("图鉴路线忽略强化与技能点差","Ignore enhancement and SP gap for rare routes"),
-        caption=settings.wantedIgnoreLimits and tr("图鉴路线可使用 +100 亲本，普通配对仍按原规则筛选。","Allows +100 parents on rare routes. Ordinary pairs still follow your filters.") or
-            tr("图鉴路线也遵守强化上限和技能点差。","Rare routes also respect the enhancement cap and SP gap."),
-        onToggle={id="toggleWantedLimits"}}
+        disabled=not enabled,sectionRole="green",
+        label=tr("图鉴路线忽略强化与技能点差","Ignore enhancement and SP gap for Monsterpedia routes"),
+        caption=settings.wantedIgnoreLimits and require("priority_view").routeLimitsHelp() or
+            tr("图鉴路线也遵守强化上限和技能点差。","Monsterpedia routes also respect the enhancement cap and SP gap."),
+        onToggle={id="toggleWantedLimits",disabled=not enabled}}
+    model.fields[3]={id="buildMaxPlus",type="toggle",value=settings.buildMaxPlus==true,
+        label=tr("毕业制作持续强化","Enhance builds to cap"),section=tr("毕业制作","Monster builds"),
+        caption=tr("保留指定技能，继续合成到该评级的强化上限。X 级为 +100，其他评级按各自上限。","Keep the requested talents and breed to the rank cap. X reaches +100. Other ranks have lower caps."),
+        onToggle={id="toggleBuildMaxPlus"}}
+    local hide=tr("隐藏怪物内容","Hide monster details")
+    local pause=tr("关闭后暂停图鉴目标和毕业制作，保留方案。再次进入怪物页时会提示剧透。","Turning this off pauses goals and builds and keeps your plans. Opening Monsters again will show the spoiler warning.")
+    model.fields[4]={id="monsterConsent",type="toggle",value=true,
+        section=tr("怪物","Monsters"),label=tr("显示怪物内容","Show monster details"),caption=pause,
+        onToggle={id="hideMonsters",label=hide,destructive=true,confirmTitle=hide,
+            confirmText=pause,confirmLabel=hide,cancelLabel=tr("取消","Cancel")}}
     return model
 end
 
 function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
-    local model=M.controls(settings)
-    if not model.fields[2] then return model end
+    local fields=M.controls(settings).fields
+    local enabled=fields[1].value
+    local model={screen="wanted",key=enabled and "wanted-on" or "wanted-off",title=tr("图鉴目标","Monsterpedia goals"),actions={}}
+    if not enabled then
+        model.description=fields[1].caption
+        model.actions[1]={id="monsterSettings",label=tr("怪物设置","Monster settings")}
+        if not fields[1].disabled then model.actions[2]={id="enableWanted",label=fields[1].label} end
+        return model
+    end
+    model.routeCaption=fields[2].caption
     local selected,count={},0
-    for _,id in ipairs(speciesGraph.goals(db,settings.wantedSpecies,raw.registered)) do
+    local goals=speciesGraph.goals(db,settings.wantedSpecies,raw.registered)
+    local automatic=speciesGraph.xGoals(db,goals,raw.registered)
+    local locks=speciesGraph.treeLocks(goals,automatic,settings.treeLocks)
+    for _,id in ipairs(goals) do
         if not selected[id] then
             selected[id]=true
             count=count+1
         end
     end
     model.queryable,model.pageSize,model.rows=true,8,{}
-    model.searchHint=tr("搜索 S、X 级怪物","Find S and X monsters")
+    model.searchHint=tr("搜索所有评级的怪物","Find monsters of any rank")
     model.facets={{id="selected",label=tr("已选取","Selected")},{id="unselected",label=tr("未选取","Unselected")},
         {id="collected",label=tr("已获得","Collected")}}
     model.defaultFacet=count>0 and "selected" or "unselected"
@@ -580,11 +715,11 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
     local claims={}
     if lastRoute then M.scouting(raw,db,settings,lastRoute,selectedRows,scanPedigree,context.adviceById,claims) end
     model.planTree=function(row)
-        if not row or row.facets.collected then return end
+        if not row or row.facets.collected or row.advisory then return end
         local id=row.id
         local scanned=selected[id] and lastRoute and lastRoute.goals[id]
-        local locked=selected[id] and (settings.treeLocks or {})[id]
-        local tree=require("plan_tree").build(raw,db,id,scanned and lastRoute or nil,scanned and selectedRows or nil,
+        local locked=locks[id]
+        local tree=trees.build(raw,db,id,scanned and lastRoute or nil,scanned and selectedRows or nil,
             scanned and claims or {},{locked=locked and scanned and scanned.held or {},pedigree=raw.pedigree or scanPedigree,moleDlc=settings.moleDlc})
         if not tree or not tree.rows or not tree.rows[1] then return end
         local model={screen="guide",treeGoal=id,title=row.label.." · "..tr("方案树","Plan tree"),
@@ -594,59 +729,102 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
             model.description=tr("参考配方。加入目标并扫描牧场后可锁定材料。","Reference recipe. Add this goal and scan to reserve ingredients.")
         else
             model.description=(not scanned and tr("参考配方。按 F6 扫描后更新。","Reference recipe. Scan with F6 to update.").."  " or "")..
-                (locked and tr("已锁定整树。材料只用于此目标，图鉴解锁后自动释放。","Tree locked. Ingredients are for this goal until its entry unlocks.")
+                (locked and treeStatus(automatic[id])
                 or tr("锁定后，普通配对和其他目标都不能使用这条路线的材料。","Lock to keep this route’s ingredients out of cleanup and other goals."))
-            model.actions[2]={id="treeLock",label=locked and tr("解除整树锁定","Unlock tree") or tr("锁定整棵树","Lock tree")}
+            if not automatic[id] then
+                model.actions[2]={id="treeLock",label=locked and tr("解除整树锁定","Unlock tree") or tr("锁定整棵树","Lock tree")}
+            end
         end
-        if tree.truncated then model.description=tr("路线未查完","Search incomplete").." · "..model.description end
+        if tree.truncated then model.description=tr("路线未查完","Search incomplete").." · "..model.description
+        else
+            local steps=tree.steps
+            if scanned and not scanned.shared and not (context.adviceById[id] or {}).shortcut and scanned.remaining and scanned.remaining>0 then
+                steps=scanned.remaining
+            end
+            if steps and steps>0 and not (scanned and routeStatus.shortageMessage(db,scanned,true)) then
+                table.insert(model.rows[1].sections,{label=tr("当前进度","Current progress"),
+                    text=tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(steps)})
+            end
+        end
         return model
+    end
+    -- A full catalog can contain hundreds of reference trees. The list needs
+    -- only rank, name and status. Compute guidance when the detail pane opens.
+    function model.ensureDetails(row)
+        if not row or row.sections or row.detail then return end
+        local id=row.id
+        if row.facets.collected then
+            row.detail=tr("已登记图鉴。","Entry unlocked.")
+            local guide=require("scout_limit").preview(require("route_advice").preview(context,id))
+            if guide then
+                guide.label=guide.kind==id and tr("再次捕获","Scout again") or tr("抓怪指引","Scouting guide")
+                guide.nextStep=true
+                row.sections={guide,{label=row.detail,text=tr("持有","Owned").." "..(context.stock[id] or 0)}}
+            end
+            return
+        end
+        if row.advisory then
+            local gift=require("scout_path").gift(context,id)
+            local guide=not gift and require("scout_limit").preview(require("route_advice").preview(context,id))
+            row.brief=gift and tr("联动特典","Event gift") or tr("抓怪指引","Scouting guide")
+            row.sections={{label=row.brief,nextStep=true,text=gift
+                and tr("联动特典，查看对应活动的领取条件。","Event gift. Check the promotion's redemption requirements.")
+                or tr("首次获得需捕获，无法通过合成解锁。","Scout this monster first. Synthesis cannot unlock this entry.")}}
+            if guide then row.sections[2]=guide end
+            return
+        end
+        local plan=selected[id] and lastRoute and lastRoute.goals[id]
+        row.routePicture=picture.build(context,id,plan)
+        row.sections=sections(context,id,selected[id],plan,byUid,settings,row.routePicture,automatic[id])
+        if plan and plan.finishedLineage and search.lineagePair(raw,db,settings,lastRoute,id,context.pedigree) then
+            row.lineagePreview={id="lineagePreview",label=tr("单对预览","Preview pair")}
+            row.sections[#row.sections+1]={label=row.lineagePreview.label,role="warn",
+                text=tr("仅此配对可将普通技能的默认预留降至 1 份。共斗稀有及衍生技能的预留和手动设置均不变。确认前请核对技能变化。","Only this pair can lower ordinary default reserves to one copy. Rare co-op talents, their evolutions and custom minimums stay protected. Check talent changes before confirming.")}
+        end
+        if locks[id] then
+            row.treeLocked=true
+            row.sections[#row.sections+1]={label=tr("方案树","Plan tree"),mark="lock",text=treeStatus(automatic[id])}
+        end
+        local first=row.sections[1]
+        if first then
+            first.nextStep=true
+            local item=first.items and first.items[1]
+            row.brief=(item and item.partyCount and item.name and item.count and item.mode~="training" and
+                (item.name.." × "..item.count)) or first.brief or (first.role=="warn" and routeStatus.brief(plan,db))
+                or (first.role=="ok" and first.label) or nil
+        end
     end
     local missing=0
     for id,species in pairs(db.species) do
-        local collected=raw.registered and raw.registered[id]==true
-        if type(raw.registered)=="table" and (collected and speciesGraph.isRareEntry(db,id) or speciesGraph.canPlan(db,id)) then
-            local grade=search.grade(species.rank)
+        if type(raw.registered)=="table" and speciesGraph.isEntry(db,id) then
+            local collected=raw.registered[id]==true
+            local grade=speciesGraph.grade(species.rank)
             local row={id=id,portraitKind=id,label=species.name,heading=species.name,grade=grade,rank=grades[grade],
                 facets={collected=collected,selected=selected[id],unselected=not collected and not selected[id]},
                 cells={{text=grades[grade]}},actions={}}
             if collected then
-                row.detail=tr("已登记图鉴。","Entry unlocked.")
-                local guide=require("scout_limit").preview(require("route_advice").preview(context,id))
-                if guide then
-                    guide.label=guide.kind==id and tr("再次捕获","Scout again") or tr("抓怪指引","Scouting guide")
-                    guide.nextStep=true
-                    row.sections={guide,{label=row.detail,text=tr("持有","Owned").." "..(context.stock[id] or 0)}}
-                    row.brief=guide.label
-                end
+                row.brief=tr("持有","Owned").." "..(context.stock[id] or 0)
             else
                 missing=missing+1
-                row.actions[1]=selected[id] and {id="removeWanted",label=tr("移除目标","Remove goal")} or
-                    {id="addWanted",label=tr("加入目标","Add goal"),disabled=count>=speciesGraph.maxGoals}
-                local plan=selected[id] and lastRoute and lastRoute.goals[id]
-                row.sections=sections(context,id,selected[id],plan,byUid,settings)
-                if selected[id] and (settings.treeLocks or {})[id] then
-                    row.sections[#row.sections+1]={label=tr("方案树","Plan tree"),mark="lock",
-                        text=tr("已锁定整树。材料只用于此目标，图鉴解锁后自动释放。","Tree locked. Ingredients are for this goal until its entry unlocks.")}
+                if not speciesGraph.canPlan(db,id) then
+                    row.advisory=true
+                    model.ensureDetails(row)
+                elseif selected[id] then
+                    row.actions[1]={id="removeWanted",label=tr("移除目标","Remove goal")}
+                    model.ensureDetails(row)
+                else
+                    row.actions[1]={id="addWanted",label=tr("加入目标","Add goal"),disabled=count>=speciesGraph.maxGoals}
                 end
-                local first=row.sections[1]
-                if first then
-                    first.nextStep=true
-                    local item=first.items and first.items[1]
-                    row.brief=(item and item.partyCount and item.name and item.count and item.mode~="training" and
-                        (item.name.." × "..item.count)) or first.brief or (first.role=="warn" and routeStatus.brief(plan,db))
-                        or (first.role=="ok" and first.label) or nil
-                end
-                row.routePicture=picture.build(context,id,plan)
             end
             model.rows[#model.rows+1]=row
         end
     end
     if missing==0 and #model.rows>0 then
-        model.description=tr("所有可合成的稀有图鉴均已获得。","All obtainable rare synthesis entries are unlocked.")
+        model.description=tr("已集齐全部图鉴。","All Monsterpedia entries unlocked.")
         model.defaultFacet="collected"
         model.key="wanted-complete"
     else
-        model.description=tr("已选 %d / %d。关闭「稀有图鉴」会清空目标。","Selected %d / %d. Turning this off clears your selections."):format(count,speciesGraph.maxGoals)
+        model.description=tr("已选 %d / %d · 未获得 %d 种","Selected %d / %d · %d uncollected"):format(count,speciesGraph.maxGoals,missing)
         model.actions[1]={id="search",label=tr("扫描牧场","Scan paddock")}
     end
     sortSpecies(model.rows)

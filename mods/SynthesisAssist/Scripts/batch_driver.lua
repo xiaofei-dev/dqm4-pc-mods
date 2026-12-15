@@ -66,7 +66,8 @@ function M.tick(d, api, root, room, visible, now)
             -- The native dialog verifies the exact choice it queued. F8 may
             -- still stop the batch, but cannot change a choice already sent.
             local more=d.sentContinuation
-            if more==nil then more=not d.stopAfter and job.index<#job.rows end
+            -- Continuing the native menu does not extend the approved job.
+            if more==nil then more=not d.stopAfter and (job.index<#job.rows or d.returnToWorkshop==true) end
             local status,detail=api.postBirth(root,row,job.receipt or job.bornId,more)
             if not status or status=="blocked" then return stop(d,detail or tr("无法核实出生界面", "Could not verify the birth screen.")) end
             if status=="choice_sent" then d.sentContinuation=more end

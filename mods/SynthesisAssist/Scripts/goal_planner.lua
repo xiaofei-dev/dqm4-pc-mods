@@ -232,7 +232,9 @@ local function donors(g,quota)
         -- Three mandatory returns leave no slot for the next upgrade.
         local slots=0
         for _,s in ipairs(m.skills) do
-            if quota and quota[s.id]==0 then slots=slots+1 end
+            local key=safety.key(g.index.lineage,s.id)
+            -- A direct promotion can use the protected ingredient's slot.
+            if quota and quota[key]==0 and not (g.index.lineage and g.index.lineage.family[s.id] and g.needs[s.id]) then slots=slots+1 end
         end
         return slots<3
     end
@@ -337,7 +339,7 @@ function M.planRows(scan,planBatch,seed,heldSpeciesMaterials)
     local remainingStock
     if context and next(context.policy.thresholds) then
         remainingStock={}
-        for id in pairs(context.policy.thresholds) do remainingStock[id]=context.stock[id] or 0 end
+        for id,n in pairs(context.stock) do remainingStock[id]=n end
         context=setmetatable({stock=remainingStock},{__index=context})
     end
     local function budget()
@@ -352,10 +354,15 @@ function M.planRows(scan,planBatch,seed,heldSpeciesMaterials)
         blocked[row.a],blocked[row.b]=true,true
         previousBirths[row.species]=(previousBirths[row.species] or 0)+1
         if remainingStock then
-            local returned={}
-            for _,id in ipairs(row.skills or {}) do returned[id]=true end
-            for id,n in pairs(safety.stock({context.originalById[row.a],context.originalById[row.b]})) do
-                if remainingStock[id] then remainingStock[id]=remainingStock[id]-n+(returned[id] and 1 or 0) end
+            local held=safety.stock({context.originalById[row.a],context.originalById[row.b]})
+            local consumed=safety.poolUse(held,context.policy)
+            for id,n in pairs(held) do remainingStock[id]=(remainingStock[id] or 0)-n end
+            for _,id in ipairs(row.skills or {}) do
+                local key=safety.key(context.policy,id)
+                if (consumed[key] or 0)>0 then
+                    remainingStock[id]=(remainingStock[id] or 0)+1
+                    consumed[key]=consumed[key]-1
+                end
             end
         end
     end
@@ -603,7 +610,7 @@ function M.report(scan,rows)
                 local available,needed={[g.target]=true},{[g.target]=true}
                 for id,n in pairs(held) do
                     available[id]=true
-                    if quota[id] and n>quota[id] then
+                    if not (policy.family and policy.family[id]) and quota[id] and n>quota[id] then
                         if n-1>quota[id] then return false end
                         needed[id]=true
                     end
@@ -611,6 +618,7 @@ function M.report(scan,rows)
                 local valid,must=materials.required(policy.materialClaims,a.id,b.id,held,available,g.target)
                 if not valid then return false end
                 for id in pairs(must or {}) do needed[id]=true end
+                if not safety.pinFamilies(held,policy,quota,needed,available) then return false end
                 local slots=0
                 for _ in pairs(needed) do slots=slots+1 end
                 if slots>3 then return false end

@@ -85,6 +85,29 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 064 | 2.0.2 | Synthesis Assist. Use surplus endgame talents for extra enhancement pairs after preserving minimum copies. Show which evolution needs each reserved ingredient. |
 | 065 | 2.0.3 | Synthesis Assist. Prefer two-talent parents together, then mixed pairs and three-talent parents. Recheck shared talent costs against the remaining batch budget. |
 | 066 | 2.0.4 | Synthesis Assist. Publish the scouting guide alongside batch synthesis. Add upgrade instructions for users of Smart Batch Auto Synthesis and keep the same Mod Hub name, settings and folder. |
+| 067 | 2.0.5 | Synthesis Assist. Protect both parents of locked pairs during cleanup. Count a pending shared birth once across goals and list the talents that exceed the three available slots. |
+| 068 | 2.0.6 | Synthesis Assist. Show living offspring for completed lineages, prioritize immediate X entries, and keep talent conflicts from restarting a four-grandparent recipe. Add a separate preview for a final pair and allow safe same-species enhancements on incomplete routes. |
+| 073 | 2.0.11 | Synthesis Assist. Show the projected roster total alongside each talent gain and loss in the batch review. Highlight talents that would drop to zero. |
+| 089 | 2.6.2 | Synthesis Assist. Stabilize list layouts and detail selection across menus. Restore scroll positions and gamepad focus after review and help. |
+| 088 | 2.6.1 | Synthesis Assist. Drop individual team members directly into slots, move or swap builds and stabilize talent lists during navigation. |
+| 087 | 2.6.0 | Synthesis Assist. Add Monsterpedia goals at every rank, multi-rank filters and a spoiler prompt for the Monsters tab. |
+| 086 | 2.5.1 | Synthesis Assist. Recommend accessories by team role and mark matching talents independently of equipment and enhancement. |
+| 085 | 2.5.0 | Synthesis Assist. Favorite completed builds, protect enhancement candidates, replace individual team members and track talent sources and remaining steps. |
+| 084 | 2.4.1 | Synthesis Assist. Show missing monsters, pause unavailable event gifts, preview team talents and unify settings switches. |
+| 083 | 2.4.0 | Synthesis Assist. Compare species, traits and team roles, open guide links and keep the panel steady across mouse and controller input. Adapt filters to available space in nine languages. |
+| 082 | 2.3.0 | Synthesis Assist. Browse 18 teams, filter for spellcasters, save favorites and open the Japanese guides for each preset. |
+| 081 | 2.2.2 | Synthesis Assist. Preview tactics and co-op skill requirements for recommended teams before applying them. |
+| 080 | 2.2.1 | Synthesis Assist. Refresh saved goals in the field, assign repeated species across build slots and let needed X recipes use unfinished builds. Fix gamepad team selection and retry the workshop return while the paddock loads. |
+| 079 | 2.2.0 | Synthesis Assist. Apply editable teams, track training and recruitment, and enhance builds to their rank cap. Identify build and Monsterpedia reserves together. Reopen the assistant after a batch. |
+| 078 | 2.1.2 | Synthesis Assist. Allow monster builds to use reserved talents and evolution materials. List online talents at risk in the batch review, including last copies. |
+| 077 | 2.1.1 | Synthesis Assist. Keep Monsterpedia routes first when planning builds, defer a duplicate until the first birth is checked and use F6 for the combined preview. |
+| 076 | 2.1.0 | Synthesis Assist. Plan up to four monster builds with one to three talents each. Protect finished individuals, verify intermediate pairings and keep selected Monsterpedia routes first. |
+| 075 | 2.0.13 | Synthesis Assist. Count direct upgrade tiers together, protect 50 copies of each rare co-op talent by default and check alternate parents before suggesting a catch. Clarify reserve totals and level requirements in all nine languages. |
+| 074 | 2.0.12 | Synthesis Assist. Return to the assistant after a successful batch. Keep one existing carrier per required lineage while it trains to the configured parent level. Protect 15 rare egg talents and fusions during X routes and set their default reserves to 99 copies each. |
+| 072 | 2.0.10 | Synthesis Assist. Release completed goals across scouting, training, preview and recovery. Restore standard rules after registration and replace cached steps when an ingredient becomes available. |
+| 071 | 2.0.9 | Synthesis Assist. Automatically lock every assigned ingredient for selected X entries, advance ready halves of nested four-grandparent recipes and count existing lineages in scouting tasks. |
+| 070 | 2.0.8 | Synthesis Assist. Prioritize the full route to a selected X entry over talent reserves. Advance ready branches, avoid redundant scouting and filter the preview by monster route. |
+| 069 | 2.0.7 | Synthesis Assist. Include the first birth of a selected X entry in the normal search even when it costs reserved talents. Show affected talents in the preview and flag last copies at confirmation. |
 | 013 | 1.0.0 | Minimap Explorer. Use build-specific positions observed in game and newly discovered objects for the area map. |
 | 014 | 1.0.1 | Minimap Explorer. Resolve duplicate chest actors and prevent cached field markers from restoring opened chests on either map. |
 | 015 | 1.0.2 | Minimap Explorer. Distinguish refillable wooden chests with square cross-braced crates on both maps, including the fallback markers. |

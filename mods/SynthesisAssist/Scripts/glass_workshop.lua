@@ -81,6 +81,11 @@ function M.palette(theme,rgb)
     theme.badgeE=rgb(53,87,142)
     theme.badgeF=rgb(75,95,115)
     theme.badgeG=rgb(79,86,111)
+    for _,grade in ipairs({"A","B","C","D","E","F","G"}) do
+        theme["rank"..grade]=theme.routeInk
+        theme["dayrank"..grade]=theme.routeInk
+        theme["daybadge"..grade]=theme["badge"..grade]
+    end
 end
 
 function M.new(ui,label,panel,theme)
@@ -97,7 +102,7 @@ function M.new(ui,label,panel,theme)
         end)
         return t
     end
-    function self.glyph(name,size,role)
+    function self.glyph(name,size,role,owner)
         if not name then return end
         local t=skin.glyph(ui.pc,name)
         if not t then return end
@@ -107,6 +112,7 @@ function M.new(ui,label,panel,theme)
             if role and theme[role] then image:SetColorAndOpacity(theme[role]) end
             local box=U.sized(image,size,size)
             box:SetVisibility(U.HIT_TEST_INVISIBLE)
+            if owner then owner.glyphImage=image end
             return box
         end)
         if ok then return frame end
@@ -131,10 +137,16 @@ function M.new(ui,label,panel,theme)
     -- decorations nor the native images can intercept a press or release.
     function self.decorate(b,o)
         local tint=o.tint or "sky"
-        local icon=self.glyph(o.glyph,o.iconSize or 15,o.iconTint or tint)
+        local icon=self.glyph(o.glyph,o.iconSize or 15,o.iconTint or tint,b)
         local tail=self.glyph(o.after,o.iconSize or 14,tint)
         local line=U.construct("HorizontalBox")
-        local slot=b.w:SetContent(line)
+        -- Let long translations scale inside the button as a single unit.
+        -- The key, icon and caption keep their spacing and full hit target.
+        local fit=U.construct("ScaleBox")
+        fit:SetStretch(2)
+        pcall(function() fit:SetStretchDirection(1) end)
+        local slot=b.w:SetContent(fit)
+        fit:SetContent(line)
         pcall(function() slot:SetHorizontalAlignment(0) end)
         U.spacer(line)
         if o.key then U.pad(U.vcenter(line:AddChildToHorizontalBox(self.key(o.key,tint=="ink"))),0,0,6,0) end
@@ -178,7 +190,8 @@ function M.new(ui,label,panel,theme)
         end
         return {
             portrait=self.portrait,light=light,strong=self.strong,
-            glyph=function(name,size,color) return self.glyph(name,size,role(color)) end,
+            color=function(key) return theme[role(key)] end,
+            glyph=function(name,size,color,owner) return self.glyph(name,size,role(color),owner) end,
             label=function(value,size,color,center) return label(value,size,role(color),center) end,
             surface=function(color,x,y,radius) return panel(role(color),x,y,radius or 0) end
         }
@@ -222,7 +235,8 @@ function M.reserveRow(ui,b,r,label)
     U.vcenter(header:AddChildToHorizontalBox(name))
     if r.reserveGrade then ui.art.tag(header,r.reserveGrade,"title","badge"..r.reserveGrade) end
     if r.plus then U.vcenter(header:AddChildToHorizontalBox(label("+"..r.plus,12,"hint").w)) end
-    info:AddChildToVerticalBox(label("#"..r.id.."   ·   Lv. "..r.level,11,"hint").w)
+    local origin=r.reserveOrigin and r.reserveOrigin.." · " or ""
+    info:AddChildToVerticalBox(label(origin.."#"..r.id.."   ·   Lv. "..r.level,11,"hint").w)
     local holder=U.construct("SizeBox")
     holder:SetMaxDesiredWidth(math.max(120,ui.width*.16))
     local tag=U.construct("HorizontalBox")
@@ -275,7 +289,8 @@ function M.row(ui,b,r,twoLines,label)
         end
     end
     if twoLines then
-        local sub=label(r.routeFor and (r.routeFor.." · "..r.parents) or r.parents,11,"hint").w
+        local goal=r.routeFor or (ui.state.facet=="monsterRoute" and r.material and r.targetName)
+        local sub=label(goal and (goal.." · "..r.parents) or r.parents,11,"hint").w
         pcall(function() sub:SetTextOverflowPolicy(1) end)
         stack:AddChildToVerticalBox(sub)
     end

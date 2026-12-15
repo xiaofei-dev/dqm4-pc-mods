@@ -29,8 +29,9 @@ class ScoutingGuideTests(unittest.TestCase):
                 needs={[half]=1},held={},singleReserve=true}
             route={goals={[goal]=plan},held={},rows={}}
             function row(id,source,checked)
-                for _,entry in ipairs(view.model(raw,db,opts,source,checked).rows) do
-                    if entry.id==id then return entry end
+                local model=view.model(raw,db,opts,source,checked)
+                for _,entry in ipairs(model.rows) do
+                    if entry.id==id then model.ensureDetails(entry); return entry end
                 end
                 error('missing row '..id)
             end
@@ -201,14 +202,22 @@ class ScoutingGuideTests(unittest.TestCase):
                 return leaves,complete
             end
             local catalogue=view.model(raw,db,opts)
-            assert(#catalogue.rows==48 and calls>1 and next(graphs) and not next(graphs,next(graphs)))
+            assert(#catalogue.rows==580 and calls<20)
             for _,item in ipairs(catalogue.rows) do
+                catalogue.ensureDetails(item)
                 local top=item.sections[1]
-                assert(top.nextStep and top.portraitKind and not top.scoutGuide,item.label)
-                assert(top.text:find('F6',1,true) and top.text:find('捕获',1,true))
-                assert(not top.text:find('DLC',1,true) and top.label:find('参考',1,true))
-                assert(item.brief==(item.id==goal and '待扫描' or '加入目标'))
+                if item.advisory then
+                    assert(not item.actions[1] and not item.routePicture)
+                else
+                    assert(top.nextStep and not top.scoutGuide and top.text:find('F6',1,true),item.label)
+                    if item.grade>=8 or top.portraitKind then
+                        assert(top.portraitKind and top.text:find('捕获',1,true),item.label)
+                        assert(not top.text:find('DLC',1,true) and top.label:find('参考',1,true))
+                    end
+                    assert(item.brief==(item.id==goal and '待扫描' or '加入目标'))
+                end
             end
+            assert(calls>1 and next(graphs) and not next(graphs,next(graphs)))
             assert(#view.scouting(raw,db,opts,nil)==0)
             opts.wantedEnabled=false
             assert(not view.model(raw,db,opts,route).rows and #view.scouting(raw,db,opts,route)==0)

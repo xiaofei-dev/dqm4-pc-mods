@@ -40,14 +40,14 @@ end
 -- can be an unnamed pedigree slot. Walk to its first scoutable ancestor
 -- starting at the goal, so a single catch replaces the whole subtree.
 -- Keep a separate count for each occurrence, even for repeated species.
-function M.shortcuts(c,plan)
+function M.shortcuts(c,plan,xRoute)
     local flags,steps=plan.blockers or {},plan.branches or {}
     local missing=flags.missing and not (plan.feasibility or {}).impossible and
-        (plan.state=="manual" or plan.state=="missing")
+        (plan.state=="manual" or plan.state=="missing" or xRoute and plan.manual)
     if not (flags.reserve or flags.native or missing) then return end
     local stopped,deficit,direct,skip,extra={},{},{},{},{}
     local hit=plan.blockedStep
-    if not (flags.reserve or flags.native) or (hit and hit.reviewed) then hit=nil end
+    if not (flags.native or flags.reserve and not xRoute) or (hit and hit.reviewed) then hit=nil end
     local function absent(id)
         return missing and (plan.needs or {})[id] and not (plan.unavailable or {})[id]
     end
@@ -60,38 +60,60 @@ function M.shortcuts(c,plan)
     end
     -- Even granting the whole paddock's surplus to this one branch,
     -- one descendant cannot carry four trees or two copies of one tree.
-    local costs,quota={},{}
+    local costs,quota,capacity={},{},{}
     local function load(step,budget)
+        -- A future X-route birth may also spend talent reserves. A high
+        -- combined load is never a reason to scout its parents again.
+        if xRoute then return end
         if step then return costs[step] end
         if not budget then return end
         local counts={}
-        for id,n in pairs(budget) do quota[id],counts[id]=n,1 end
+        for id,n in pairs(budget) do
+            if type(n)=="table" then quota[id],counts[id],capacity[id]=n.quota,n.copies,n.tiers
+            else quota[id],counts[id]=n,1 end
+        end
         return counts
     end
     local function slots(counts)
         local n=0
         for id,count in pairs(counts or {}) do
-            if count>quota[id]+1 then return 4 end
-            if count>quota[id] then n=n+1 end
+            if count>quota[id]+(capacity[id] or 1) then return 4 end
+            n=n+math.max(0,count-quota[id])
         end
         return n
     end
     local matched,future,relief=false,{},{}
+    -- A live lineage or an already scheduled branch belongs to this X
+    -- recipe. A missing sibling must not replace that whole subtree with
+    -- a DLC catch, or release the inputs the workshop is about to use.
+    local scheduled,progress={},{}
+    if xRoute then
+        for _,row in ipairs(c.rows or {}) do
+            if row.wantedTarget and row.a then scheduled[row.a]=true end
+        end
+    end
     for i,s in ipairs(steps) do
-        local blocked=s.blockedReason=="reserve" or s.blockedReason=="native"
+        if xRoute then
+            local carriers=c.graph.carriers or {}
+            progress[i]=scheduled[s.leftParent] or scheduled[s.rightParent] or
+                (s.leftUid and carriers[s.a]) or (s.rightUid and carriers[s.b]) or
+                progress[s.leftStep] or progress[s.rightStep]
+        end
+        local blocked=s.blockedReason=="native" or (not xRoute and s.blockedReason=="reserve")
+        local rejected=not xRoute and (s.leftRejected or s.rightRejected)
         if not matched and matches(s) then matched,blocked=true,true end
         direct[i]=blocked
         -- While shopping, include independent branches whose only existing
         -- copy is locked. A scheduled birth alone is not a free copy.
         local locked=(plan.unusableStock or {})[s.out] and M.source(c,s.out)
-        stopped[i]=blocked or s.leftRejected or s.rightRejected or locked or stopped[s.leftStep] or stopped[s.rightStep]
+        stopped[i]=blocked or rejected or locked or stopped[s.leftStep] or stopped[s.rightStep]
         deficit[i]=(s.leftMissing and absent(s.a)) or (s.rightMissing and absent(s.b))
             or deficit[s.leftStep] or deficit[s.rightStep]
         local a,b=load(s.leftStep,s.leftBudget),load(s.rightStep,s.rightBudget)
         local counts={}
         for id,n in pairs(a or {}) do counts[id]=n end
         for id,n in pairs(b or {}) do counts[id]=(counts[id] or 0)+n end
-        local cut=blocked or s.leftRejected or s.rightRejected or ((stopped[i] or deficit[i]) and canReplace(s.out))
+        local cut=blocked or rejected or ((stopped[i] or deficit[i]) and canReplace(s.out))
         if not cut and (s.leftStep or s.rightStep) and slots(counts)>3 then
             -- A descendant already covered by a shopping request must not
             -- trigger a duplicate. A different, overloaded sibling still
@@ -152,6 +174,7 @@ function M.shortcuts(c,plan)
         else
             local id=ids[1]
             if not M.source(c,id) and M.source(c,ids[2]) then id=ids[2] end
+            if ids.directOnly and not M.source(c,id) then return false end
             alternative(id)
         end
         return true
@@ -179,7 +202,7 @@ function M.shortcuts(c,plan)
         local s=steps[i]
         if not s then return true end
         if bypass[i] then shortcut(i);covered(i);return true end
-        if (stopped[i] or deficit[i]) and replace(s.out) then shortcut(i);covered(i);return true end
+        if not progress[i] and (stopped[i] or deficit[i]) and replace(s.out) then shortcut(i);covered(i);return true end
         if type(future[i])=="table" then
             bypass[future[i].step]=true
             extra[#extra+1]={id=future[i].id,n=1}
@@ -214,8 +237,8 @@ function M.shortcuts(c,plan)
         if type(future[i])=="string" and not family then
             alternative(future[i]=="left" and s.a or s.b)
         end
-        if s.leftRejected then left=replace(s.a) or spare(s.leftSpares) end
-        if s.rightRejected then right=replace(s.b) or spare(s.rightSpares) end
+        if not xRoute and s.leftRejected then left=replace(s.a) or spare(s.leftSpares) end
+        if not xRoute and s.rightRejected then right=replace(s.b) or spare(s.rightSpares) end
         local own=not direct[i] or spare(s.spares)
         return left and right and own
     end
@@ -292,11 +315,16 @@ function M.familyGap(c,s,left,right)
     return {id=slot,out=s.out,n=1}
 end
 
--- The concrete witness prices the recipe; a family slot itself is the
--- shopping-list leaf. A virtual pedigree can only expand to grandparents.
-local function routes(c,spent)
+-- A family slot is normally a shopping-list leaf. An X field forecast
+-- can also fill it by making a matching monster from stock. Preserve
+-- that recipe so the shared ledger charges its actual ingredients.
+local function routes(c,spent,preferReady)
     local g=c.graph
     local best={}
+    local function ingredient(slot,witness)
+        if preferReady and witness.a and witness.cost<100 then return witness end
+        return familyLeaf(slot,witness)
+    end
     for id in pairs(g.rank) do
         if (c.stock[id] or 0)>0 and not (spent and spent[id]) then
             best[id]={id=id,cost=0,stock=true}
@@ -309,7 +337,7 @@ local function routes(c,spent)
         end
     end
     for uid,p in pairs(c.pedigree or {}) do
-        if c.kindByUid[uid] and p[1] and p[2] then
+        if c.kindByUid[uid] and p[1] and p[2] and not (preferReady and c.ledger.used[uid]) then
             local slot=grammar.carrier(p[1],p[2])
             if g.carriers[slot] and not (spent and (spent[slot] or spent[c.kindByUid[uid]])) then best[slot]={id=slot,stock=true,cost=0} end
         end
@@ -319,7 +347,7 @@ local function routes(c,spent)
         changed=false
         for _,out in ipairs(g.outputs) do
             local prev=best[out]
-            if not prev or prev.a or grammar.familySlot(out) then
+            if not prev or prev.a or grammar.familySlot(out) or (preferReady and not prev.stock) then
                 for _,r in ipairs(g.rules[out]) do
                     local a,b=best[r[1]],best[r[2]]
                     if a and not r[2] then
@@ -333,9 +361,14 @@ local function routes(c,spent)
                         -- without seeing the actual parents' levels.
                         local gate=g.gates and g.gates[out]
                         local cost=a.cost+b.cost+2
+                        -- A registered intermediate can already be craftable.
+                        -- Keep a live lineage too if its missing side costs
+                        -- just one catch, as much as the DLC shortcut itself.
+                        if preferReady and g.carriers[r[1]] and g.carriers[r[2]]
+                            and (a.stock or b.stock) and cost>=100 and cost<200 then cost=100 end
                         if (not prev or cost<prev.cost) and not (gate and a.id==gate[1] and b.id==a.id)
                             and grammar.permits(g,out,a.id,b.id,0) then
-                            prev={id=out,a=familyLeaf(r[1],a),b=familyLeaf(r[2],b),cost=cost}
+                            prev={id=out,a=ingredient(r[1],a),b=ingredient(r[2],b),cost=cost}
                             best[out],changed=prev,true
                         end
                     end
@@ -347,11 +380,22 @@ local function routes(c,spent)
 end
 M.routes=routes
 
+local function sourceIndex(c,target)
+    if c.sourceDlc~=(c.moleDlc~=false) then
+        c.sources,c.xSources,c.sourceDlc=nil,nil,c.moleDlc~=false
+    end
+    if c.ledger and c.ledger.preferReady and c.graph.rank[target]==9 then
+        c.xSources=c.xSources or routes(c,nil,true)
+        return c.xSources,true
+    end
+    c.sources=c.sources or routes(c)
+    return c.sources
+end
+
 -- Among goals of the same grade process the outer recipe first. Only the
 -- subsequent inventory walk can confirm which registrations it covers.
 function M.fieldOrder(c,targets)
     if #targets<2 then return targets end
-    c.sources,c.sourceDlc=routes(c),c.moleDlc~=false
     local result,used={},{}
     local function depends(node,id,seen)
         if not node or seen[node] then return false end
@@ -364,7 +408,7 @@ function M.fieldOrder(c,targets)
         used[id]=true
         for _,other in ipairs(targets) do
             if not used[other] and c.graph.rank[id]==c.graph.rank[other] and
-                depends(c.sources[other],id,{}) then emit(other) end
+                depends(sourceIndex(c,other)[other],id,{}) then emit(other) end
         end
         result[#result+1]=id
     end
@@ -408,6 +452,52 @@ local function leaves(roots,families,produced)
         end
     end
     return result
+end
+
+-- Price the same field recipes before spending any named ingredients.
+-- A newborn needed as an X pedigree must survive another goal that needs
+-- only its species. Preserve just the actual number of needed carriers.
+function M.pinLineages(c,targets)
+    if not next(c.pedigree or {}) or c.graph.rank[targets[1]]~=9 then return end
+    local ledger,bySlot,spare,needs=c.ledger,{},{},{}
+    for _,m in ipairs(c.monsters) do
+        local p=c.pedigree[m.id]
+        if not ledger.used[m.id] then spare[m.kind]=(spare[m.kind] or 0)+1 end
+        if p and p[1] and p[2] and not ledger.used[m.id] then
+            local slot=grammar.carrier(p[1],p[2])
+            if c.graph.carriers[slot] then
+                bySlot[slot]=bySlot[slot] or {}
+                table.insert(bySlot[slot],m)
+            end
+        end
+    end
+    if not next(bySlot) then return end
+    ledger.lineage={}
+    for _,id in ipairs(targets) do
+        local root=c.graph.rank[id]==9 and sourceIndex(c,id)[id]
+        if root then
+            for _,r in ipairs(leaves({{node=root,n=1}},function() end)) do
+                if bySlot[r.id] and r.stock then
+                    needs[#needs+1]={target=id,pool=bySlot[r.id],count=r.n}
+                elseif spare[r.id] then
+                    spare[r.id]=spare[r.id]-r.n
+                end
+            end
+        end
+    end
+    -- Two children with identical ancestors may be different species.
+    -- Prefer the one that leaves enough copies for every named input.
+    for _,r in ipairs(needs) do
+        for _=1,math.min(r.count,#r.pool) do
+            local best=1
+            for i,m in ipairs(r.pool) do
+                if spare[m.kind]>0 then best=i;break end
+            end
+            local m=table.remove(r.pool,best)
+            ledger.lineage[m.id]=r.target
+            spare[m.kind]=spare[m.kind]-1
+        end
+    end
 end
 
 -- Settle flexible requirements only after *all* concrete ingredients and
@@ -551,6 +641,7 @@ function M.collect(c,requests,previewOnly)
     end
     local function free(uid)
         return not ledger or (not ledger.used[uid] and
+            (not ledger.lineage or not ledger.lineage[uid] or ledger.lineage[uid]==ledger.target) and
             (not ledger.held[uid] or ledger.own[uid]))
     end
     if ledger then
@@ -600,10 +691,8 @@ function M.collect(c,requests,previewOnly)
             if n>0 then pending[#pending+1]={id=r.id,n=n} end
         else unresolved=true end
     end
-    if #pending>0 and (not c.sources or c.sourceDlc~=(c.moleDlc~=false)) then
-        c.sources,c.sourceDlc=routes(c),c.moleDlc~=false
-    end
-    local best=c.sources
+    local best,preferReady
+    if #pending>0 then best,preferReady=sourceIndex(c,ledger and ledger.target) end
     while #pending>0 do
         local roots,retry={},{}
         local function reprice(id,n)
@@ -641,7 +730,13 @@ function M.collect(c,requests,previewOnly)
                     if not usedCarrier[uid] and free(uid) and c.kindByUid[uid] and p[1] and p[2]
                         and grammar.carrier(p[1],p[2])==r.id then ids[#ids+1]=uid end
                 end
-                table.sort(ids)
+                -- Field inventory is sorted adults first. Charge that
+                -- exact pinned UID before an interchangeable young copy.
+                local pinned=ledger and ledger.lineage
+                table.sort(ids,function(a,b)
+                    if pinned and pinned[a]~=pinned[b] then return pinned[a]~=nil end
+                    return a<b
+                end)
                 for _,uid in ipairs(ids) do
                     local kind=c.kindByUid[uid]
                     if r.n==0 then break end
@@ -677,7 +772,7 @@ function M.collect(c,requests,previewOnly)
         -- Only reprice a depleted, non-scoutable intermediary. Each pass
         -- permanently removes at least one credit. Never mutate the graph.
         pending=retry
-        if #pending>0 then best=routes(c,spent) end
+        if #pending>0 then best=routes(c,spent,preferReady) end
     end
     if not c.familyQueue then M.assignFamilies(c,queue,not ledger and available or nil) end
     if unresolved and ledger and ledger.claims then ledger.claims.incomplete=true end

@@ -53,8 +53,9 @@ function M.dragWindow(start,dx,dy,horizontal,vertical)
     return {width=w,height=h,x=x,y=y}
 end
 
-local function adaptive(model)
+function M.adaptive(model)
     return model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
+        or (model.screen=="builds" and model.queryable)
 end
 
 -- Keep the same list area for every filter, including zero matches. Otherwise
@@ -67,14 +68,22 @@ function M.largeReserves(model,height,width)
     return model.reserveCards and width and width>=920 and height>=590
 end
 
--- All three Monsterpedia lists have the same fixed chrome. The page size
--- must be known before selecting a row, even when a filter matches no rows.
-function M.goalPitch(model,height)
+function M.goalHint(model,height)
+    return model.reserveCards or height>=480
+end
+
+-- All three Monsterpedia lists have the same fixed chrome. Short windows
+-- trade the bottom hint for the rank strip so two rows always fit.
+function M.goalPitch(model,height,facet)
     if ((model.screen=="wanted" and model.queryable and model.facets)
-        or (model.screen=="routeReserves" and model.reserveCards)) and model.subtabs
-        and model.fields and #model.fields==2 and model.fields[2].id=="wantedIgnoreLimits"
-        and model.fields[1].onToggle and model.fields[2].onToggle then
+        or (model.screen=="routeReserves" and model.reserveCards and model.rows)) and model.subtabs then
         local available=height-(height>=600 and 364 or 356)
+        if model.screen=="wanted" and M.goalHint(model,height) then available=available-32 end
+        if model.screen=="wanted" and (facet=="unselected" or facet=="collected") then
+            -- Compact catalog rows have no second line of route progress.
+            local capacity=clamp(math.floor(available/32),2,64)
+            return clamp(math.floor(available/capacity),31,40),capacity
+        end
         local capacity=clamp(math.floor(available/48),2,64)
         return clamp(math.floor(available/capacity),40,58),capacity
     end
@@ -82,7 +91,13 @@ end
 
 function M.fitRows(state,height,width)
     if state.confirm or not state.model.rows then return end
-    local pitch,capacity=M.goalPitch(state.model,height)
+    -- The four slots and grouped teams share one ScrollBox. Shrinking its
+    -- page size switches the renderer to clipped rows when filters change.
+    if state.model.teamBrowser then
+        state.pageCapacity,state.page=math.max(1,#state.model.rows),1
+        return
+    end
+    local pitch,capacity=M.goalPitch(state.model,height,state.facet)
     if pitch then
         if capacity~=state.pageCapacity then
             state.pageCapacity=capacity
@@ -90,7 +105,7 @@ function M.fitRows(state,height,width)
         end
         return
     end
-    if adaptive(state.model) then
+    if M.adaptive(state.model) then
         -- The page, not a nested scroll area, owns every row in the viewport.
         local m=state.measuredList
         if m and (m.height~=height or m.width~=width) then state.measuredList=nil; m=nil end
@@ -130,7 +145,7 @@ function M.measurePairs(state,height,width,available,hasPager)
     local roomy=state.model.roomyPairs and width and width>=980 and height>=650
     local pitch=M.largeReserves(state.model,height,width) and 57 or
         (state.model.roomyPairs and (roomy and 60 or 52) or (state.model.columns and 31 or 40))
-    if state.confirm or not adaptive(state.model) or state.measuredList or
+    if state.confirm or not M.adaptive(state.model) or state.measuredList or
         type(available)~="number" or not (available>0 and available<=height) then return false end
     local count=clamp(math.floor(available/pitch),1,64)
     -- If removing the pager would only just make every pair fit, keep all
@@ -174,6 +189,32 @@ function M.buttonWidth(label,minimum)
         else width=width+19 end
     end
     return math.max(minimum or 62,math.min(400,width))
+end
+
+-- The preview list shares the window with the detail card. Count the
+-- window insets, column gap and list padding before fitting its toolbar.
+function M.pairFilterLayout(width,selectLabel,facets)
+    local available=width-32-14-12-math.floor(383+(width-baseW)*.5)
+    local plan={selectWidth=M.buttonWidth(selectLabel,64)+12,menuWidth=29,gap=2,weights={}}
+    local first=available-plan.selectWidth-1-plan.menuWidth-1
+    local total=0
+    for i,facet in ipairs(facets) do
+        -- The captions are 12 pt rather than the normal 14 pt.
+        local weight=math.max(40,math.ceil((M.buttonWidth(facet.label,0)-20)*12/14)+14)
+        plan.weights[i]=weight
+        total=total+weight+plan.gap
+    end
+    if total-plan.gap>first then
+        -- Keep the choices in order. Balance the space used on each row,
+        -- accounting for Select all and its menu only on the first row.
+        local used,best=0,math.huge
+        for i=1,#facets do
+            local ratio=math.max((used-plan.gap)/math.max(1,first),(total-used-plan.gap)/available)
+            if ratio<best then best,plan.wrapBefore=ratio,i end
+            used=used+plan.weights[i]+plan.gap
+        end
+    end
+    return plan
 end
 
 local function find(rows, id)
@@ -262,6 +303,24 @@ local function restoreList(state,mark)
     state.query,state.rank,state.page,state.selected=mark.query,mark.rank,mark.page,mark.selected
 end
 
+function M.pairToolbar(model,width,height)
+    return model.roomyPairs and model.facets and model.filters and #model.filters==3 and width>=900 and height>=550
+end
+
+local function reuseMeasurement(old,model,state)
+    if not old or not old.measuredList or #(old.model.actions or {})~=#(model.actions or {}) then return end
+    if model.buildSkills and old.model.buildSkills then return old.measuredList end
+    if not model.fitPairs or not model.planKey or old.model.planKey~=model.planKey then return end
+    local m=old.measuredList
+    local function summary(page)
+        if page.routeNotice then return "route" end
+        if M.pairToolbar(page,m.width,m.height) and not state.pairOptions and not page.previewNotice then return "compact" end
+        return page.description
+    end
+    if #(old.model.filters or {})==#(model.filters or {}) and #(old.model.facets or {})==#(model.facets or {})
+        and summary(old.model)==summary(model) then return m end
+end
+
 function M.bind(previous, model, dispatch)
     assert(type(model) == "table" and type(dispatch) == "function")
     local key = model.key or model.screen or "preview"
@@ -274,11 +333,25 @@ function M.bind(previous, model, dispatch)
         selected=model.selectedId or (old and old.selected), minSkillCost=old and old.minSkillCost or 0,
         draft={}, defaults={}, scopes={},reviewMinCost=old and old.reviewMinCost or 0,
     }
-    if old and model.fitPairs and model.planKey and old.model.planKey==model.planKey and
-        old.model.description==model.description and #(old.model.actions or {})==#(model.actions or {}) then
-        state.measuredList=old.measuredList
+    if old and model.planKey and old.model.planKey==model.planKey then
+        state.pairOptions=old.pairOptions
+        -- Rechecking a pair refreshes the same preview. A new search has
+        -- its own planKey even when it happens to reuse the first parent.
+        state.detailPosition=old.detailPosition
     end
+    state.measuredList=reuseMeasurement(old,model,state)
     if not find(model.rows, state.selected) then state.selected=nil end
+    -- A drop should leave the next portrait under the cursor, even in a
+    -- filtered team list. Whole-team actions still jump to the editable slots.
+    if model.teamBrowser and old and old.dropping then
+        if old.facet~="all" or old.query~="" then state.selected=old.selected end
+    elseif model.teamBrowser and type(model.selectedId)=="number" then
+        state.facet,state.query,state.page,state.listPosition="all","",1,nil
+    end
+    if old and not old.dropping and old.selected~=state.selected and model.key=="builds" and model.selectedId then
+        state.listPosition=nil
+        state.followSelection=true
+    end
     -- The goal list is a browser. Adding a goal removes it from the current
     -- filter, but should never send the player to the first row or a new tab.
     if model.screen=="wanted" and model.queryable then
@@ -300,6 +373,14 @@ function M.bind(previous, model, dispatch)
             restoreList(state,saved.mark)
             state.facet,state.goalMarks,state.pageCapacity=saved.mark.facet,saved.marks,saved.capacity
             M.page(state,state.selected)
+        end
+        -- A newly registered entry can empty the old Selected view, for
+        -- example after completing the last X while S goals remain.
+        local prior=old and old.selected or (previous and previous.goalReturn and previous.goalReturn.mark.selected)
+        local completed=state.facet=="selected" and prior and find(model.rows,prior)
+        if completed and completed.facets.collected and #M.page(state)==0 then
+            state.facet,state.rank,state.query,state.page=model.defaultFacet,"all","",1
+            M.page(state)
         end
         local focus=find(model.rows,model.focusGoal)
         if focus and focus.facets and focus.facets.selected then
@@ -384,6 +465,7 @@ function M.filter(state, query)
     state.query = text(query):match("^%s*(.-)%s*$")
     state.page = 1
     if state.model.screen=="wanted" then state.selected=nil end
+    if state.model.teamBrowser then state.selected,state.listPosition=nil,nil end
 end
 
 function M.facet(state,id)
@@ -400,6 +482,7 @@ function M.facet(state,id)
     end
     state.facet=id
     state.page=1
+    if state.model.teamBrowser then state.selected,state.listPosition=nil,nil end
 end
 
 -- Lua's bytewise lower() only handles ASCII in the game runtime. Normalize
@@ -419,23 +502,55 @@ function M.searchText(value)
     end):lower())
 end
 
-local function filteredRows(state)
+-- Keep a single grade as a number and multiple grades as a set. Replace
+-- sets on edit so facet and reserve return marks keep their original filter.
+function M.rankSelected(rank,grade)
+    return rank==grade or (type(rank)=="table" and rank[grade]==true)
+end
+
+function M.toggleRank(state,grade)
+    if state.confirm then return end
+    local rank="all"
+    if grade~="all" then
+        if math.type(grade)~="integer" or grade<1 or grade>9 then return end
+        local selected,n={},0
+        for i=1,9 do
+            if M.rankSelected(state.rank,i)~=(grade==i) then
+                selected[i],n=true,n+1
+            end
+        end
+        if n==1 then rank=next(selected)
+        elseif n>1 and n<9 then rank=selected end
+    end
+    state.rank,state.page,state.selected=rank,1,nil
+    state.measuredList,state.pageTurn,state.listPosition=nil,nil,nil
+end
+
+local function filteredRows(state,counts)
     local matches = {}
     local q = M.searchText(state.query)
     for _, row in ipairs(state.model.rows or {}) do
         local inFacet=not state.model.facets or state.facet=="all" or (row.facets and row.facets[state.facet])
+        if state.model.teamBrowser and q~="" and not row.team then inFacet=false end
         local inCost=not state.model.skillCostFilter or M.meetsSkillCost(row.cap,state.minSkillCost)
-        local rankOK=not state.rank or state.rank=="all" or row.grade==state.rank
-        if inFacet and inCost and rankOK then
-            if q=="" then matches[#matches+1]=row
-            else
+        local rankOK=not state.rank or state.rank=="all" or M.rankSelected(state.rank,row.grade)
+        if inFacet and inCost and (rankOK or counts) then
+            local matched=true
+            if q~="" then
                 state.searchIndex=state.searchIndex or {}
                 local haystack=state.searchIndex[row]
                 if not haystack then
                     haystack=M.searchText(text(row.label).." "..text(row.id).." "..text(row.keywords))
                     state.searchIndex[row]=haystack
                 end
-                if haystack:find(q,1,true) then matches[#matches+1]=row end
+                matched=haystack:find(q,1,true)~=nil
+            end
+            if matched then
+                if counts then
+                    counts.all=counts.all+1
+                    if row.grade then counts[row.grade]=(counts[row.grade] or 0)+1 end
+                end
+                if rankOK then matches[#matches+1]=row end
             end
         end
     end
@@ -466,8 +581,11 @@ local function containingPage(starts,index)
     end
 end
 
-function M.page(state,followId)
-    local matches=filteredRows(state)
+function M.page(state,followId,countRanks)
+    -- Per-grade totals follow the search and facet, including grades hidden
+    -- by the current selection. Only the visible matches are paginated.
+    local counts=countRanks and {all=0}
+    local matches=filteredRows(state,counts)
     local starts=pageStarts(matches,state.pageCapacity or state.model.pageSize)
     if followId~=nil then
         for i,row in ipairs(matches) do
@@ -481,7 +599,7 @@ function M.page(state,followId)
     local shown={}
     for i=first,last do shown[#shown+1]=matches[i] end
     if not find(shown,state.selected) then state.selected=shown[1] and shown[1].id end
-    return shown,total,#matches
+    return shown,total,#matches,counts
 end
 
 -- Commit the destination before rebuilding widgets. A late geometry sample
@@ -514,11 +632,14 @@ function M.navigate(state,action)
 end
 
 function M.selected(state)
-    return find(state.model.rows, state.selected)
+    local row=find(state.model.rows, state.selected)
+    if row and state.model.ensureDetails then state.model.ensureDetails(row) end
+    return row
 end
 
 function M.select(state,row)
     if state.confirm or row.disabled then return end
+    if state.model.ensureDetails then state.model.ensureDetails(row) end
     state.pageTurn=nil
     state.selected=row.id
     state.dispatch("select",row.id)
@@ -550,6 +671,7 @@ function M.confirm(state, accept)
     local pending=state.confirm
     if pending and pending.skill and accept then return end
     state.confirm=nil
+    if pending and not accept then state.returnFocus=pending.returnFocus end
     if pending and accept then
         state.dispatch(pending.action.id,pending.rowId,pending.values,pending.action.reviewRows)
     end

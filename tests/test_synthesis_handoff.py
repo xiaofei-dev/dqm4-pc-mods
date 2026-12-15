@@ -60,10 +60,11 @@ class SynthesisHandoffTests(unittest.TestCase):
                     assert(#backupCalls==3 and backupCalls[3]:find('end\t'..expected..'\t',1,true))
                 """)
 
-    def birth_fixture(self, fast=False, clock=None):
+    def birth_fixture(self, fast=False, clock=None, workshop=False):
         vm = self.fixture()
         vm.globals().fastFixture = fast
         vm.globals().clockFixture = clock is not None
+        vm.globals().workshopFixture = workshop
         if clock is not None:
             vm.execute(clock)
         vm.execute(r"""
@@ -107,7 +108,9 @@ class SynthesisHandoffTests(unittest.TestCase):
                     if wire~=wires[first] then return nil,'different continuation choice' end
                     if #wires==first+1 then return 'wait' end
                     if reject then return nil,'native post-birth check failed' end
-                    stage='parents_and_child'
+                    -- The native No choice exits synthesis. A passive result
+                    -- overlay cannot reopen that screen after the fact.
+                    stage=wire:sub(1,1)=='1' and 'parents_and_child' or 'outside'
                     return placements and placements[commits] or 'birth_finished'
                 end
             end
@@ -116,6 +119,7 @@ class SynthesisHandoffTests(unittest.TestCase):
                 assert(root==nil,'post-birth call still holds a selection controller')
                 return postBirth(root,...)
             end
+            if workshopFixture then require('search_view').canAutoOpen=function() return true end end
             begin()
             if fastFixture then
                 now=1
@@ -210,6 +214,63 @@ class SynthesisHandoffTests(unittest.TestCase):
             assert(commits==2 and births==2 and #wires==6,text)
             assert(backupCalls[#backupCalls]:find('end\tdone\t',1,true))
         """)
+
+    def test_return_menu_discovers_the_rebuilt_room_after_the_final_birth(self):
+        self.birth_fixture(workshop=True).execute(r"""
+            local room,view=require('room_view'),require('search_view')
+            local old=room.resolve()
+            local newRoot={IsValid=function() return true end}
+            local fresh={_monster_mating=newRoot}
+            local reads,opens,retired=0,0,0
+            local roster=require('roster')
+            local snapshot=roster.snapshot
+            local refreshed=false
+            roster.snapshot=function()
+                local raw=snapshot()
+                if reads>=3 then
+                    assert(#raw.monsters==2 and raw.monsters[1].id=='9' and raw.monsters[2].id=='10')
+                    refreshed=true
+                end
+                return raw
+            end
+            old._monster_mating=nil
+            setmetatable(old,{__index=function() retired=retired+1;error('retired actor') end})
+            room.resolve=function() return fresh end
+            room.resolveOpen=function()
+                assert(births==2 and commits==2)
+                reads=reads+1
+                if reads>1 then return fresh end
+            end
+            view.beginParentSession=function(root)
+                assert(root==newRoot and births==2)
+                opens=opens+1
+            end
+            for t=2,20 do advance(t) end
+            assert(retired==0 and reads==3 and opens==1 and refreshed)
+            assert(ui.model.screen=='status' and ui.model.tabs[2].id=='settings')
+            assert(not ui.confirm and commits==2 and births==2)
+        """)
+
+    def test_return_menu_retries_transient_roster_failure_without_submitting_another_pair(self):
+        for fast in (False, True):
+            with self.subTest(fast=fast):
+                self.birth_fixture(fast, workshop=True).execute(r"""
+                    local roster,view=require('roster'),require('search_view')
+                    local snapshot=roster.snapshot
+                    local opens,retries=0,0
+                    roster.snapshot=function()
+                        if births==2 and retries<1 then
+                            retries=retries+1
+                            return nil,'paddock loading'
+                        end
+                        return snapshot()
+                    end
+                    view.beginParentSession=function() opens=opens+1 end
+                    for t=2,24 do advance(t) end
+                    assert(retries==1 and opens==1 and ui.model.screen=='status')
+                    assert(ui.model.tabs[2].id=='settings' and not ui.confirm)
+                    assert(commits==2 and births==2 and #wires==6)
+                """)
 
     def test_missing_parent_screen_after_birth_times_out_without_replaying_commit(self):
         self.birth_fixture().execute(r"""
@@ -330,6 +391,37 @@ class SynthesisHandoffTests(unittest.TestCase):
             assert(wires[1]:sub(1,4)=='1,9\n' and wires[4]:sub(1,5)=='0,10\n')
             assert(backupCalls[#backupCalls]:find('end\tdone\t',1,true))
         """)
+
+    def test_workshop_accepts_final_continuation_without_starting_another_batch(self):
+        for fast in (False, True):
+            with self.subTest(fast=fast):
+                self.birth_fixture(fast, workshop=True).execute(r"""
+                    for t=2,16 do advance(t) end
+                    assert(wires[4]:sub(1,5)=='1,10\n')
+                    assert(ui and ui.model.screen=='status')
+                    assert(backupCalls[#backupCalls]:find('end\tdone\t',1,true))
+                    keys[9](); keys[13](); advance(17)
+                    assert(commits==2 and births==2 and #wires==6 and started==1)
+                """)
+
+    def test_f8_on_final_birth_does_not_reopen_the_workshop_or_reverse_a_sent_choice(self):
+        for sent in (False, True):
+            with self.subTest(sent=sent):
+                vm = self.birth_fixture(workshop=True)
+                vm.globals().sent = sent
+                vm.execute(r"""
+                    for i=1,180 do
+                        tick()
+                        if commits==2 and #wires==(sent and 4 or 3) then break end
+                    end
+                    assert(commits==2 and #wires==(sent and 4 or 3))
+                    keys[8]()
+                    for t=2,16 do advance(t) end
+                    assert(wires[4]:sub(1,5)==(sent and '1,10\n' or '0,10\n'))
+                    assert(wires[5]==wires[4] and wires[6]==wires[4])
+                    assert(commits==2 and births==2 and not ui)
+                    assert(backupCalls[#backupCalls]:find('end\tcancelled\t',1,true))
+                """)
 
     def test_f8_does_not_turn_timed_out_placement_into_verified_birth(self):
         self.birth_fixture().execute(r"""

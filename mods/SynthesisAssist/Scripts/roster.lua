@@ -83,6 +83,21 @@ function M.snapshot()
     return nil,feedback.report(result,"roster")
 end
 
+-- Only the full workshop snapshot carries an individual generation proof.
+-- Recreate its complete native member line so the game thread can compare
+-- every field again immediately before setting the favorite flag.
+function M.favoriteBuild(raw,m)
+    if raw.nativeRoster~=true or not raw.pairSession or not m.pairIdentity
+        or m.favorite~=false or #m.skills<1 or #m.skills>3 then return end
+    local function hex(text)
+        return (text:gsub(".",function(c) return ("%02x"):format(c:byte()) end))
+    end
+    local fields={raw.pairSession,m.pairIdentity,"M",m.id,hex(m.kind),m.experience,m.plus,m.unspent,
+        0,m.party and 1 or 0,m.reserve and 1 or 0,hex(m.nickname),m.level}
+    for _,s in ipairs(m.skills) do fields[#fields+1]=hex(s.id)..":"..s.points end
+    return invoke("roster_favorite_build",table.concat(fields,"\t").."\n")
+end
+
 -- Read-only inventory, not enough evidence to start or resume synthesis.
 -- The native reader only emits complete rows and a final save generation.
 local function traineeIds(tracked)

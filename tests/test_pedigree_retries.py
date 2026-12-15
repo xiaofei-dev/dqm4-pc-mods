@@ -60,7 +60,7 @@ class PedigreeRetryTests(unittest.TestCase):
                     if r.a=='a' or r.b=='a' then
                         local inherited=false
                         for _,id in ipairs(r.skills) do if id=='t' then inherited=true end end
-                        assert(inherited)
+                        assert(inherited or (locked and not secondChild and r.xRouteGoal==goal and r.xReserveLoss.t==1))
                     end
                     if r.a=='b' or r.b=='b' then selected=r end
                 end
@@ -89,11 +89,10 @@ class PedigreeRetryTests(unittest.TestCase):
             assert(attempts==2 and selected.species=='r2' and (selected.a=='a' or selected.b=='a'))
         """)
 
-    def test_blocked_spare_does_not_override_skill_or_team_protection(self):
+    def test_x_pedigree_can_spend_a_talent_when_the_only_spare_is_protected(self):
         self.vm.execute("""
             local selected,attempts,d=retry(true,true,false)
-            assert(not selected and attempts==4 and d.ready==0 and d.blockers.reserve)
-            local n=0
-            for _ in pairs(d.held) do n=n+1 end
-            assert(d.singleReserve and n==1 and not d.held.zz and not d.held.z)
+            assert(selected and attempts==4 and d.ready==5 and not d.manual)
+            assert(selected.xReserveLoss.t==1 and (selected.a=='a' or selected.b=='a'))
+            assert(not d.held.zz and not d.held.z)
         """)

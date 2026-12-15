@@ -75,7 +75,7 @@ local function grouped(items)
             local place=mode=="training" and tr("需要练级","Training") or item.mole and grade~="" and
                 tr("鼹鼠迷宫 · %s 级","Mole Hole · Rank %s"):format(grade) or line(item.location)
             if place=="" and item.family then place=tr("按系别捕获","Scout by family") end
-            local order=mode=="training" and 11 or item.mole and floors[grade] or 10
+            local order=mode=="talent" and 0 or mode=="training" and 11 or item.mole and floors[grade] or 10
             local key=order..":"..place
             local g=lookup[key]
             if not g then
@@ -94,7 +94,8 @@ local function grouped(items)
             g.familyWidth=math.min(116,math.max(g.familyWidth,measure(family,10)))
             -- The tracker assigns each task a stable number for this scan.
             local token=math.tointeger(item.order) or table.concat({key,mode,kind,name},"\1")
-            g[#g+1]={name=name,amount="× "..count,family=family,detail=detail,mode=mode,kind=kind,extra=extra,token=token}
+            g[#g+1]={name=name,amount=mode=="talent" and count==1 and "" or "× "..count,
+                family=family,detail=detail,mode=mode,kind=kind,extra=extra,token=token}
         end
     end
     table.sort(groups,function(a,b)

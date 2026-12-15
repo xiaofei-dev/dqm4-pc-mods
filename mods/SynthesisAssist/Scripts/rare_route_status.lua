@@ -103,7 +103,7 @@ end
 
 function M.message(db,plan,policy,showSupplyHint,guideShown)
     if plan and plan.waitingFor then return waiting(db,plan) end
-    local shortage=M.shortageMessage(db,plan)
+    local shortage=not (plan and plan.blockedStep and plan.blockedStep.requiredSlots) and M.shortageMessage(db,plan)
     if shortage then return guideShown and "" or shortage end
     if not plan or not plan.manual then return end
     local reasons={}
@@ -118,7 +118,15 @@ function M.message(db,plan,policy,showSupplyHint,guideShown)
     local step=plan.blockedStep or {}
     local species=db and db.species or {}
     local a,b=species[step.a],species[step.b]
-    if (rules or flags.reserve or nativeOnly or flags.training or (constrained and #held==0)) and a and b and a.name and b.name then
+    if flags.training and not (rules or flags.reserve or constrained or step.requiredSlots or step.reserveConflict
+        or plan.gateTrainingById) and next(plan.training or {}) then
+        local names={}
+        for kind in pairs(plan.training) do
+            if species[kind] and species[kind].name then names[#names+1]=species[kind].name end
+        end
+        table.sort(names)
+        if #names>0 then reasons[#reasons+1]=table.concat(names," / ") end
+    elseif (rules or flags.reserve or nativeOnly or flags.training or (constrained and #held==0)) and a and b and a.name and b.name then
         reasons[#reasons+1]=a.name.." / "..b.name
     end
     local function add(key,text,value)
@@ -138,7 +146,7 @@ function M.message(db,plan,policy,showSupplyHint,guideShown)
     add("locked",tr("已锁亲本","Locked parents"))
     add("allocated",tr("材料已预留给其他目标","Ingredients reserved for another goal"))
     if nativeOnly then add("native",tr("这对亲本未通过游戏校验","Pair failed the in-game check")) end
-    if flags.reserve then
+    if flags.reserve or step.requiredSlots or step.reserveConflict then
         local tab=tr("技能","Talents").." / "..tr("技能预留","Reserves")
         local name,conflict=reserveTalent(db,step)
         local detail
@@ -147,6 +155,12 @@ function M.message(db,plan,policy,showSupplyHint,guideShown)
         end
         if step.requiredSlots then
             local slots=tr("这对需传给子代 %d 条预留技能，最多只能传 3 条。","This pair needs to pass on %d reserved talents, but offspring can inherit only 3."):format(step.requiredSlots)
+            local names={}
+            for _,id in ipairs(step.requiredSkills or {}) do
+                local skill=db and db.skills and db.skills[id]
+                if skill and skill.name and skill.name~="" then names[#names+1]=skill.name end
+            end
+            if #names==step.requiredSlots then slots=slots.." "..table.concat(names," / ") end
             detail=detail and detail.." "..slots or slots
         end
         if detail then
@@ -176,11 +190,11 @@ end
 function M.targets(search)
     local policy=search.policy or (search.input and search.input.parentContext and search.input.parentContext.policy) or {}
     if policy.wantedEnabled==false or policy.onlyTwoSkills then return {} end
-    if not search.wanted or not policy.wantedSpecies then return search.wanted or policy.wantedSpecies or {} end
+    local registered=search.raw and search.raw.registered or {}
     local current,targets={},{}
-    for _,id in ipairs(policy.wantedSpecies) do current[id]=true end
-    for _,id in ipairs(search.wanted) do
-        if current[id] then targets[#targets+1]=id end
+    for _,id in ipairs(policy.wantedSpecies or search.wanted or {}) do current[id]=true end
+    for _,id in ipairs(search.wanted or policy.wantedSpecies or {}) do
+        if current[id] and not registered[id] then targets[#targets+1]=id end
     end
     return targets
 end
@@ -190,6 +204,8 @@ end
 function M.brief(plan,db)
     if not plan then return end
     if plan.waitingFor then return waiting(db,plan) end
+    local slots=plan.blockedStep and plan.blockedStep.requiredSlots
+    if slots and not reserveTalent(db,plan.blockedStep) then return tr("技能预留","Talent reserves").." · "..slots.." / 3" end
     local flags=plan.blockers or {}
     local f=plan.feasibility
     if f and f.impossible then

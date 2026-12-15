@@ -19,7 +19,7 @@ local function chainText(names)
     return table.concat(names," → ")
 end
 
-function M.build(picker,raw,db,index,current,report,order)
+function M.build(picker,raw,db,index,current,report,order,wantedSpecies)
     local function name(id)
         return db.skills[id] and db.skills[id].name or id
     end
@@ -51,10 +51,14 @@ function M.build(picker,raw,db,index,current,report,order)
         local id=item.id or M.cleanupId
         local title=item.id and item.name or tr("清理＋满足预留","Cleanup + reserves")
         local action=item.id and {id="target",label=tr("按此目标预览","Preview this goal")} or {id="cleanup",label=tr("预览清理方案","Preview cleanup"),discardEdits=true}
+        local actions={action}
+        if not item.id then
+            actions[2]={id="wanted",label=tr("图鉴目标","Monsterpedia goals"),discardEdits=true}
+        end
         model.rows[#model.rows+1]={id=id,label=title,held=stock[id] or 0,keywords=reserves.boosterAlias(title),
             facets=item.id and {owned=stock[id]~=nil,missing=not stock[id],fusion=fusion[id]} or {},
-            displayLabel=title..(id==active and tr("　· 当前方案"," · Active") or ""),
-            cap=index.caps and index.caps[id],heading=title,editCopies=item.id~=nil,detailActions={action}}
+            displayLabel=title..(id==active and tr("　· 当前方案"," · Current plan") or ""),
+            cap=index.caps and index.caps[id],heading=title,editCopies=item.id~=nil,detailActions=actions}
     end
     -- Expand only the viewed skill. The same native recipe evaluator is used
     -- for the breeding plan, including distinct ingredients in choice groups.
@@ -72,13 +76,14 @@ function M.build(picker,raw,db,index,current,report,order)
         end
         return best
     end
+    local goalSummary,reserveSummary=priorityView.goalSummary(raw,db,wantedSpecies)
     function model.goalSections(row,copies)
         if row.id==M.cleanupId then return {
-            {label=tr("图鉴目标","Rare goals"),text=tr("先安排未解锁的 X 级目标，再安排其他图鉴目标。剩余亲本参与清理。","Unregistered X goals go first, then other Monsterpedia goals. Cleanup uses the remaining parents.").."\n"..tr("优先让子代继承三项技能。按亲本技能数，先配 2＋2，再配 2＋3，最后配 3＋3。","Aim for three talents on the child. Pair parents by talent count in this order, 2 + 2, then 2 + 3, then 3 + 3.")},
-            {label=tr("技能预留","Talent reserves"),text=tr("合成后保住设定的技能份数。想补齐缺少的份数，请选择具体技能目标。","Protect existing copies up to the reserve. Select a talent goal to breed missing copies.")},
+            {label=tr("图鉴目标","Monsterpedia goals"),text=goalSummary.."\n"..tr("优先让子代继承三项技能。按亲本技能数，先配 2＋2，再配 2＋3，最后配 3＋3。","Aim for three talents on the child. Pair parents by talent count in this order, 2 + 2, then 2 + 3, then 3 + 3.")},
+            {label=tr("技能预留","Talent reserves"),text=reserveSummary},
             {label=tr("合成优先级","Synthesis priorities"),text=priorityView.summary(order)},
             {label=tr("排序规则","How priorities work"),text=tr("从上到下比较，上一项相同才比较下一项。","Compare from top to bottom. A tie moves to the next priority.")},
-            {label=tr("配对范围","Eligible pairs"),text=tr("沿用亲本筛选和技能预留。先在预览里选择配对，核对后再确认合成。","Parent filters and talent reserves apply. Review and select the pairs before starting synthesis.")},
+            {label=tr("配对范围","Eligible pairs"),text=tr("沿用亲本筛选。确认合成前，请核对所选配对和技能变化。","Parent filters apply. Check selected pairs and talent changes before confirming.")},
         } end
         local id=row.id
         local held=stock[id] or 0
@@ -90,6 +95,8 @@ function M.build(picker,raw,db,index,current,report,order)
         local sections={}
         local choices=routes(id)
         local best=bestRecipe(choices)
+        local tip=require("scout_talents").detail(raw,db,id,math.tointeger(quantity or 1))
+        if tip then sections[#sections+1]=tip end
         if best then
             local parts={}
             for _,input in ipairs(best) do
@@ -97,7 +104,7 @@ function M.build(picker,raw,db,index,current,report,order)
             end
             local caption=#choices==1 and tr("所需材料","Required ingredients") or (tr("材料示例 · 共 %d 种配方","Example recipe · %d available")):format(#choices)
             sections[#sections+1]={label=caption,text=table.concat(parts,"\n")}
-        else
+        elseif not tip then
             sections[#sections+1]={label=tr("取得方式","How to obtain"),text=tr("未查到技能进化配方。搜索时会检查可选子代是否自带这棵树。","No evolution recipe found. The search checks whether any offspring has this talent naturally.")}
         end
         sections[#sections+1]={label=tr("持有进度","Progress"),text=progress}

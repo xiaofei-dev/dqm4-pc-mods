@@ -34,17 +34,17 @@ function M.context(scan,ancestry)
     return ctx
 end
 
-local function charge(quota,m,delta)
+local function charge(quota,m,delta,policy)
     for _,skill in ipairs(m.skills) do
         local id=type(skill)=="table" and skill.id or skill
+        id=safety.key(policy,id)
         if quota[id] then quota[id]=quota[id]+delta end
     end
 end
 
-local function spare(quota,m)
-    for _,skill in ipairs(m.skills) do
-        local id=type(skill)=="table" and skill.id or skill
-        if quota[id] and quota[id]<=0 then return false end
+local function spare(quota,m,policy)
+    for id,n in pairs(safety.poolUse(safety.stock({m}),policy)) do
+        if quota[id] and quota[id]<n then return false end
     end
     return true
 end
@@ -105,11 +105,11 @@ function M.match(ctx,plan,kind,count,layouts)
     -- Route rows and the other branches get first use of the current budget.
     if next(quota) then
         for uid,m in pairs(ctx.byId) do
-            if ctx.busy[uid] or (ctx.held[uid] and not own[uid]) then charge(quota,m,-1) end
+            if ctx.busy[uid] or (ctx.held[uid] and not own[uid]) then charge(quota,m,-1,ctx.policy) end
         end
     end
     local function available(m)
-        return not used[m.id] and not ctx.busy[m.id] and (not ctx.held[m.id] or own[m.id]) and spare(quota,m)
+        return not used[m.id] and not ctx.busy[m.id] and (not ctx.held[m.id] or own[m.id]) and spare(quota,m,ctx.policy)
     end
     local work,limit=0,4096
     -- Always start with a complete shopping list. The budget bounds attempts
@@ -120,11 +120,11 @@ function M.match(ctx,plan,kind,count,layouts)
         local chosen,needs={},{}
         local function take(m,fn)
             used[m.id]=true
-            charge(quota,m,-1)
+            charge(quota,m,-1,ctx.policy)
             chosen[#chosen+1]=m
             fn()
             chosen[#chosen]=nil
-            charge(quota,m,1)
+            charge(quota,m,1,ctx.policy)
             used[m.id]=nil
         end
         local function choose(slot,allowSupply,visit)
@@ -161,7 +161,7 @@ function M.match(ctx,plan,kind,count,layouts)
             half(layout,1)
         end
         for _,id in ipairs(best.needs) do add(missing,id,1) end
-        for _,m in ipairs(best.ids) do used[m.id]=true;charge(quota,m,-1);add(stock,m.kind,1) end
+        for _,m in ipairs(best.ids) do used[m.id]=true;charge(quota,m,-1,ctx.policy);add(stock,m.kind,1) end
         local r=best.layout
         local group=groups[r]
         if not group then group={a=r[3],b=r[4],count=0};groups[r]=group end

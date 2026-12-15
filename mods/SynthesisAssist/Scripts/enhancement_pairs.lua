@@ -22,10 +22,14 @@ local function freeParents(s,rows,context,surplus,locked)
             not (route.pedigreePins and route.pedigreePins[id]) and not (context.blocked and context.blocked[id]) then
             local v={id=id,order=i,member=m,keep={},count=0,edges={},choices=0}
             for _,tree in ipairs(m.skills) do
-                local reserved=context.policy.thresholds[tree.id]
+                local key=rules.key(context.policy,tree.id)
+                local reserved=context.policy.thresholds[key]
                 -- Preserve every graduate in the first pass. Only a positive
                 -- reserve with verified spare stock can release a copy later.
-                if (s.input.terminal[tree.id] or reserved) and not (surplus and (surplus[tree.id] or 0)>0) then
+                -- Linear tiers get their slots from pinFamilies, so a legal
+                -- promotion can replace a lower tier even at the minimum.
+                if (s.input.terminal[tree.id] or reserved and not (context.policy.family or {})[tree.id])
+                    and not (surplus and (surplus[key] or 0)>0) then
                     v.count=v.count+1
                     v.keep[tree.id]=true
                 end
@@ -235,7 +239,7 @@ local function extend(s,rows,review,offers,locked)
                             for _,t in ipairs(parent.skills) do
                                 local id=t.id
                                 held[id]=(held[id] or 0)+1
-                                if surplus[id] and held[id]>surplus[id] then keep[id]=true end
+                                if not (ctx.policy.family or {})[id] and surplus[id] and held[id]>surplus[id] then keep[id]=true end
                             end
                         end
                     end
@@ -308,7 +312,7 @@ function M.extend(s,rows,review,offers,locked)
         -- matching, so withheld may be zero even with a legal spare.
         if not refill and ctx then
             for id,floor in pairs(ctx.policy.thresholds) do
-                if (ctx.stock[id] or 0)>floor then refill=true; break end
+                if rules.poolCount(ctx.stock,ctx.policy,id)>floor then refill=true; break end
             end
         end
         if refill then rows=extend(s,rows,review,offers,locked) end

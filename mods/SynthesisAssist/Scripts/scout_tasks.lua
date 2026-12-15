@@ -8,11 +8,14 @@ local M={}
 
 function M.forecast(raw,db,settings,locks)
     local p=assert(policy.copy(settings))
-    local targets=grammar.goals(db,p.wantedSpecies,raw.registered)
+    if settings.wantedEnabled==false then p.wantedSpecies={} end
+    local targets=grammar.bindGoals(p,db,raw.registered)
+    require("build_roster").setCaps(p,db)
+    policy.bindBuilds(p,raw.monsters,raw)
     local route={goals={},rows={},held={},blocked={},scoutPolicy=p,field=true,generation=settings.generation}
     local cap=policy.effectiveMax(p.wantedIgnoreLimits and policy.routePolicy(p) or p)
     for _,m in ipairs(raw.monsters) do
-        if locks[m.id] or m.plus>cap then route.blocked[m.id]=true end
+        if locks[m.id] or p.buildLocks[m.id] or (p.buildAnchors or {})[m.id] or m.plus>cap then route.blocked[m.id]=true end
     end
     -- Use a ready adult before a young copy of the same species. Keep
     -- independent copies available to other branches of a four-parent goal.
@@ -59,23 +62,35 @@ function M.sections(raw,db,targets,route,moleDlc,claims)
     for _,id in ipairs(targets) do
         if groups[id] then sections[#sections+1]={portraitKind=id,members=groups[id]} end
     end
+    -- Tree locking and pair filtering also call sections(). Never feed
+    -- build claims back into those Monsterpedia-only planner operations.
+    if route.field or route.trackBuilds then
+        require("scout_builds").append(raw,db,route.buildPolicy or route.scoutPolicy,
+            route,route.rows,claims,sections,moleDlc)
+    end
+    require("scout_talents").append(raw,db,route.buildPolicy or route.scoutPolicy,
+        route.talentGoal,claims,sections,moleDlc)
     return sections
 end
 
-function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop)
+function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal)
     local settings=assert(prefs:read())
-    if not settings.wantedEnabled or settings.onlyTwoSkills or not settings.wantedSpecies[1] then
-        return nil,tr("请先在合成助手的「怪物」页选择图鉴目标。","Choose Monsterpedia goals on the Monsters tab in Synthesis Assist first.")
+    local builds=next(settings.builds or {})
+    if not talentGoal and not builds and (not settings.wantedEnabled or settings.onlyTwoSkills or not settings.wantedSpecies[1]) then
+        return nil,tr("请先在「怪物」页选择图鉴目标或保存毕业方案。","Choose a Monsterpedia goal or save a build on the Monsters tab first.")
     end
     local raw=assert(require("roster").taskSnapshot())
+    if talentGoal and talentGoal.session~=raw.pairSession then talentGoal=nil end
     db=db or require("catalog").speciesOnly()
-    raw.pedigree=require("species_pedigree").known(raw)
     local locks={}
-    for uid in pairs(assert(reserve:inspect(raw)).held) do locks[uid]=true end
-    local history=assert(journal:inspect(raw,settings))
-    for uid in pairs(history.held or {}) do locks[uid]=true end
     local search=M.forecast(raw,db,settings,locks)
-    if not search.wanted[1] then return nil,tr("已选目标均已登记图鉴。","All selected goals are in the Monsterpedia.") end
+    if not talentGoal and not builds and not search.wanted[1] then return nil,tr("已选目标均已登记图鉴。","All selected goals are in the Monsterpedia.") end
+    search.talentGoal,search.wantedRoute.talentGoal=talentGoal,talentGoal
+    raw.pedigree=raw.pedigree or require("species_pedigree").known(raw)
+    for uid in pairs(assert(reserve:inspect(raw)).held) do locks[uid]=true end
+    local history=assert(journal:inspect(raw,search.policy))
+    for uid in pairs(history.held or {}) do locks[uid]=true end
+    for uid in pairs(locks) do search.wantedRoute.blocked[uid]=true end
     -- Check the live inventory first, before expanding a *different* recipe
     -- from its root. Only a checked workshop ledger can take this fast path.
     if checkWorkshop then
@@ -88,24 +103,24 @@ function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop)
     return {search=search,rows={}}, {scoutClaims=claims,routeNotice={scouting=true,sections=sections}}
 end
 
--- A missing goal still hard-locks at most one parent. Other copies charged
--- to its checklist may keep breeding, provided the offspring can replace
--- that ingredient. Never filter a checked target pair or a recovery row.
+-- Keep every tree lock exclusive, even against a same-species upgrade.
+-- A checklist copy outside those locks may keep breeding if the child
+-- can replace it. Never filter a checked target pair or a recovery row.
 function M.protect(s)
     local route=s.wantedRoute
     if s.resume or s.onlyPairs or s.goal or not (route and s.raw.pairSession) then return end
     local claims={}
     M.sections(s.raw,s.db,s.wanted,route,s.moleDlc,claims)
-    local assigned,pins={},{}
-    for _,r in ipairs(route.rows) do pins[r.a],pins[r.b]=true,true end
+    local assigned,pins,locked={},{},route.treeLocksByUid or {}
+    for _,r in ipairs(route.rows) do pins[r.a],pins[r.b]=r,r end
     for uid,entry in pairs(claims.owners or {}) do
         local m=s.byId[uid]
-        if m and not route.held[uid] and not pins[uid] then assigned[uid]=entry.slot or m.kind end
+        if m and not locked[uid] and not route.held[uid] and not pins[uid] then assigned[uid]=entry.slot or m.kind end
     end
     -- Keep this mapping on the checked route. A same-slot enhancement
     -- still supplies one ingredient in the preview, never a second copy.
     route.taskSlots=assigned
-    if not next(assigned) then return end
+    if not (next(assigned) or next(locked)) then return end
     local g=grammar.build(s.db)
     local families={}
     local function matches(slot,kind)
@@ -122,7 +137,8 @@ function M.protect(s)
     for i,e in ipairs(edges) do
         if i%128==0 and s.input.pulse then s.input.pulse() end
         local left,right=assigned[e.a],assigned[e.b]
-        if (left or right) and not (pins[e.a] or pins[e.b]) then
+        local excluded=(locked[e.a] or locked[e.b]) and not (pins[e.a] and pins[e.a]==pins[e.b])
+        if not excluded and (left or right) and not (pins[e.a] or pins[e.b]) then
             local keep={}
             if not (left and right) then
                 for _,child in ipairs(e.children) do
@@ -131,7 +147,7 @@ function M.protect(s)
             end
             e.children=keep
         end
-        if e.children[1] then n=n+1;edges[n]=e end
+        if not excluded and e.children[1] then n=n+1;edges[n]=e end
     end
     for i=#edges,n+1,-1 do edges[i]=nil end
 end

@@ -46,6 +46,25 @@ class BatchReviewTests(TestCase):
             assert(entries(action.skillChanges.increases)=='火焰防护 x2')
         """)
 
+    def test_f9_stock_includes_protected_carriers_and_recomputes_after_exclusion(self):
+        self.vm.execute("""
+            local spare=parent('protected',{'New','Old'})
+            spare.protected=true
+            search.raw={monsters={table.unpack(search.eligible)}}
+            table.insert(search.raw.monsters,spare)
+            local function review(rows)
+                local action=assert(ui.batchConfirmation(search,rows))
+                return require('preview_pages').batchReview(action)
+            end
+            local pages=review({first,second})
+            assert(pages[1]:find('HP提升1　×1  ·  剩 0 份',1,true))
+            assert(pages[1]:find('智力提升4　×2  ·  剩 2 份',1,true))
+            assert(pages[2]:find('火焰防护　×2  ·  共 3 份',1,true))
+            pages=review({first})
+            assert(pages[1]:find('智力提升4　×1  ·  剩 3 份',1,true))
+            assert(pages[2]:find('火焰防护　×1  ·  共 2 份',1,true))
+        """)
+
     def test_review_reports_actual_graduate_change_and_distinct_new_species(self):
         self.vm.execute("""
             search.index={terminal={Old=true,New=true,Carry=true}}
@@ -57,6 +76,196 @@ class BatchReviewTests(TestCase):
             assert(msg:find('预计新开图鉴 1 种',1,true))
             search.raw.registered.unknown=true
             assert(not ui.batchConfirmation(search,{first}).confirmText:find('图鉴',1,true))
+        """)
+
+    def test_first_x_unlock_discloses_reserved_copies_and_last_talent_before_confirming(self):
+        self.vm.execute("""
+            local L=require('synth_locale')
+            search.raw={registered={},monsters=search.eligible}
+            search.db.species.X={name='Dragon',rank='X'}
+            first.species,first.wantedTarget,first.wantedFinal='X','X',true
+            -- Both parents have H2, the offspring keeps one copy.
+            first.xReserveLoss={H1=1,H2=1,Old=1}
+            local p={scope={mode='all',base={first,second},byParent={a=first,c=second}},
+                rows={first,second},actionable=true,search=search}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local model=ui.preview(p)
+                local warning=model.rows[1].sections[1]
+                assert(warning.kind=='xReserveLoss' and warning.role=='warn',code)
+                assert(warning.label:find('3',1,true) and warning.text:find('HP提升2 −1',1,true),code)
+                assert(model.previewNotice and model.description:find(warning.label,1,true),code)
+                assert(model.rows[2].sections[1].kind~='xReserveLoss')
+                local action=model.actions[#model.actions]
+                assert(action.xReserveWarning:find('HP提升1',1,true) and
+                    not action.xReserveWarning:find('HP提升2',1,true),code)
+                assert(action.confirmText:find(action.xReserveWarning,1,true) and
+                    action.reviewSummary.training:find(action.xReserveWarning,1,true),code)
+                local plain=ui.batchConfirmation(search,{second})
+                assert(not plain.xReserveWarning and plain.confirmLabel~=action.confirmLabel,code)
+                local guide=require('workshop_guide').model('wanted')
+                assert(guide.rows[5].sections[1].text:find(require('priority_view').xReserveHelp(),1,true),code)
+                local limits=guide.rows[4].sections[1].text
+                assert(limits:find('50',1,true) and not limits:find('99',1,true),code)
+            end
+            -- A second unfinished goal puts the compact route banner in
+            -- the usual summary's place. The reserve warning must survive.
+            search.db.species.Y={name='Other',rank='X'}
+            search.wanted={'X','Y'}
+            search.wantedRoute={goals={X={ready=1},Y={manual=true,blockers={missing=true}}},rows={first}}
+            local banner=ui.preview(p)
+            assert(banner.routeNotice.brief:find(banner.rows[1].sections[1].label,1,true)==1)
+            search.wanted,search.wantedRoute=nil,nil
+            second.skills={'H1','New','Ward'}
+            local restored=ui.batchConfirmation(search,{first,second})
+            assert(restored.xReserveWarning and not restored.xReserveWarning:find('HP提升1',1,true))
+            p.rows,p.scope.byParent={second},{c=second}
+            local excluded=ui.preview(p)
+            assert(not excluded.previewNotice and excluded.rows[1].sections[1].kind~='xReserveLoss')
+            assert(not excluded.actions[#excluded.actions].xReserveWarning)
+        """)
+
+    def test_build_and_x_reserve_warnings_follow_checked_rows_in_every_language(self):
+        self.vm.execute("""
+            local L=require('synth_locale')
+            search.raw={registered={p=true},monsters=search.eligible}
+            search.db.species.X={name='Dragon',rank='X'}
+            first.species,first.wantedTarget,first.wantedFinal='X','X',true
+            first.xReserveLoss={H1=1,H2=1}
+            second.species,second.buildSlot,second.buildTarget='p',2,'p'
+            second.buildReserveLoss={H3=1}
+            search.buildReport={[2]={status='Preparing',detail='Step'}}
+            local labels={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local p={scope={mode='all',base={first,second},byParent={a=first,c=second}},
+                    rows={first,second},actionable=true,search=search}
+                local model=ui.preview(p)
+                local x,build=model.rows[1].sections[1],model.rows[2].sections[1]
+                assert(build.kind=='buildReserveLoss' and build.role=='warn' and build.text=='HP提升3 −1',code)
+                assert(build.label:find('1') and not labels[build.label] and x.label:find('2'),code)
+                labels[build.label]=true
+                local review=model.actions[#model.actions]
+                assert(review.buildReserveWarning:find(build.label,1,true) and review.xReserveWarning:find(x.label,1,true),code)
+                assert(review.buildReserveWarning:find('HP提升3',1,true) and not review.buildReserveWarning:find('HP提升1',1,true),code)
+                assert(review.xReserveWarning:find('HP提升1',1,true) and not review.xReserveWarning:find('HP提升3',1,true),code)
+                assert(model.description:find(review.reserveWarning,1,true) and review.confirmText:find(review.reserveWarning,1,true),code)
+                assert(review.reviewSummary.training:find(review.reserveWarning,1,true),code)
+                assert(review.reserveBrief:match('2.*1') and model.routeNotice.brief:find(review.reserveBrief,1,true)==1,code)
+                p.rows,p.scope.byParent={second},{c=second}
+                local only=ui.preview(p)
+                local action=only.actions[#only.actions]
+                assert(not action.xReserveWarning and action.buildReserveWarning==action.reserveWarning,code)
+                assert(not action.reserveBrief and only.routeNotice.brief:find(action.reserveWarning,1,true)==1,code)
+                assert(action.confirmLabel==review.confirmLabel and not only.description:find(x.label,1,true),code)
+                p.rows,p.scope.byParent={first},{a=first}
+                local omit=ui.preview(p)
+                assert(not omit.actions[#omit.actions].buildReserveWarning and omit.rows[2].sections[1].kind=='build',code)
+            end
+            first.skills={'H2','H3','Carry'}
+            local restored=ui.batchConfirmation(search,{first,second})
+            assert(not restored.reserveWarning:find('HP提升3',1,true))
+        """)
+
+    def test_build_online_losses_use_exact_batch_totals_even_when_reserves_are_paused(self):
+        self.vm.execute("""
+            local L=require('synth_locale')
+            search.raw={registered={p=true},monsters=search.eligible}
+            first.species,first.buildSlot,first.buildTarget='p',1,'p'
+            first.buildOnlineLoss={H1=1,H2=1,Old=1}
+            search.buildReport={[1]={status='Preparing',detail='Step'}}
+            local labels={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local p={scope={mode='all',base={first,second},byParent={a=first,c=second}},
+                    rows={first,second},actionable=true,search=search}
+                local model=ui.preview(p)
+                local review=model.actions[#model.actions]
+                local warn=assert(review.onlineWarning,code)
+                local last,other=warn:match('^([^\\n]+)\\n(.+)$')
+                assert(last and other and not labels[last],code)
+                labels[last]=true
+                assert(last:find('HP提升1',1,true) and not last:find('智力提升4',1,true),code)
+                assert(other:find('智力提升4 −2',1,true) and other:find(L.reviewStock(1,true),1,true),code)
+                assert(not warn:find('HP提升2',1,true),code)
+                assert(not review.reserveWarning and not review.buildReserveWarning,code)
+                assert(review.reviewSummary.onlineWarning==warn and review.confirmText:find(warn,1,true)==1,code)
+                assert(model.routeNotice.brief:find(warn,1,true)==1 and model.rows[1].sections[1].kind=='buildOnlineLoss',code)
+                local pages=require('preview_pages').batchReview(review)
+                assert(pages[1]:find(warn,1,true),code)
+                local help=require('reserve_view').buildReserveHelp()
+                local guide=require('workshop_guide').model('builds')
+                assert(guide.rows[9].sections[2].text:find(help,1,true) and help:find('F9',1,true),code)
+                assert(require('reserve_view').editor('H1','Tier',50,50,false,true,true).description:find(help,1,true),code)
+            end
+            L.set('zh-Hans')
+            first.buildReserveLoss={H1=1}
+            local action=ui.batchConfirmation(search,{first,second})
+            assert(action.buildReserveWarning and not action.buildReserveWarning:find('HP提升1',1,true))
+            assert(action.onlineWarning:find('将失去最后一份',1,true))
+            assert(not ui.batchConfirmation(search,{second}).onlineWarning)
+        """)
+
+    def test_monster_routes_include_intermediate_births_and_goals_but_not_cleanup(self):
+        self.vm.execute("""
+            local L=require('synth_locale')
+            local panel=require('mouse_panel')
+            search.raw={registered={p=true},monsters=search.eligible}
+            search.db.species.X={name='Dragon',rank='X'}
+            first.species,first.wantedTarget,first.wantedFinal='p','X',false
+            first.xReserveLoss={H1=1}
+            second.species,second.wantedTarget,second.wantedFinal='X','X',true
+            local base={first,second}
+            for _,key in ipairs({'routeCarry','routeSwap','ordinary'}) do
+                local a,b=key..'1',key..'2'
+                search.byId[a],search.byId[b]=parent(a,{'New'}),parent(b,{'Ward'})
+                base[#base+1]={a=a,b=b,species='p',name='Cleanup',rank=1,skills={'New','Ward'},[key]='X'}
+            end
+            local p={scope={mode='all',base=base,byParent={a=first,c=second}},
+                rows={first,second},actionable=true,search=search}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local model=ui.preview(p)
+                assert(model.facets[2].id=='monsterRoute' and
+                    model.facets[2].label==L.t('怪物路线','Monster routes'),code)
+                local state=panel.bind(nil,model,function() error('filter changed selection') end)
+                panel.facet(state,'monsterRoute')
+                local shown=panel.page(state)
+                assert(#shown==2 and shown[1].material and shown[2].finalGoal,code)
+                assert(shown[1].targetName=='Dragon' and shown[1].sections[1].kind=='xReserveLoss',code)
+                panel.facet(state,'material')
+                local ingredients=panel.page(state)
+                assert(#ingredients==1 and ingredients[1]==shown[1],code)
+                assert(#model.rows==5 and #p.rows==2,code)
+                local review=model.actions[#model.actions]
+                assert(review.reviewRows==p.rows and review.xReserveWarning:find('HP提升1',1,true),code)
+                assert(review.xReserveWarning:find(shown[1].sections[1].label,1,true),code)
+            end
+        """)
+
+    def test_registered_target_leaves_no_stale_preview_notice_and_shared_s_remains(self):
+        self.vm.execute("""
+            require('synth_locale').set('en')
+            search.raw={registered={X=true},monsters=search.eligible}
+            search.db.species.X={name='Chiron',rank='X',catalogId='ケイローン'}
+            search.db.species.S={name='Dragonlord',rank='S',catalogId='竜王'}
+            first.species,first.wantedTarget,first.wantedFinal='X','X',true
+            second.species,second.routeCarry='p','X'
+            search.wanted={'X'}
+            search.wantedRoute={goals={X={manual=true,blockers={missing=true}}},rows={first}}
+            local p={scope={mode='all',base={first,second},byParent={a=first,c=second}},
+                rows={first,second},actionable=true,search=search}
+            local done=ui.preview(p)
+            assert(not done.routeNotice and not done.routeReserveCount)
+            assert(not done.description:find('monster goal',1,true))
+            assert(not done.rows[1].facets.monsterRoute and not done.rows[2].routeBadge)
+            search.wanted[2]='S'
+            first.alsoTargets={S=true}
+            search.wantedRoute.goals.S={ready=1}
+            local mixed=ui.preview(p)
+            assert(mixed.rows[1].targetName=='Dragonlord' and mixed.rows[1].material)
+            assert(not mixed.rows[1].finalGoal and mixed.rows[1].facets.monsterRoute)
+            assert(mixed.description:find('1 selected pairs',1,true))
         """)
 
     def test_preview_and_review_surface_conditional_training_for_the_relevant_goals(self):

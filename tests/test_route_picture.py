@@ -47,6 +47,45 @@ class RoutePictureTests(unittest.TestCase):
             assert(not goal(rows).routePicture)
         """)
 
+    def test_x_tree_keeps_selected_branch_visible_while_a_sibling_is_missing(self):
+        self.vm.execute("""
+            local ab,cd=G.carrier('A','B'),G.carrier('C','D')
+            local s,g=source({mon('1','A'),mon('2','B'),mon('3','C')},
+                {T={{ab,cd}},[ab]={{'A','B'}},[cd]={{'C','D'}}},{['12']={'New'}},{'T'},{T='X'})
+            g.carriers[ab],g.carriers[cd]={'A','B'},{'C','D'}
+            g.rank[ab],g.rank[cd],g.rank.T=nil,nil,9
+            local rows=run(s)
+            local route=s.wantedRoute
+            local plan=route.goals.T
+            assert(plan.missing==1 and plan.treeLocked and not plan.singleReserve)
+            local function goal(selected) return view.model(s.raw,s.db,opts,route,selected).rows[1] end
+            local item=goal(rows)
+            assert(item.treeLocked and item.brief=='Breed this batch')
+            assert(item.sections[1].text=='A × B → New' and item.routePicture.first.state=='batch')
+            assert(item.routePicture.second.state~='batch')
+            assert(not goal({}).routePicture and goal({}).brief~='Breed this batch')
+            local tree=view.model(s.raw,s.db,opts,route,rows).planTree(item)
+            assert(not tree.actions[2] and tree.description:find('lock automatically',1,true))
+            local root=tree.rows[1].routePicture
+            assert(root.first.kind=='New' and root.first.state=='batch' and root.second.state~='batch')
+            assert(root.second.first.locked and not root.second.second.locked)
+            plan.manual=nil
+            plan.singleReserve=true -- An old partial scan must not describe a one-parent X limit.
+            for _,section in ipairs(goal(rows).sections) do
+                assert(section.text~='All ingredients accounted for' and section.label~='Incomplete route · 1 held')
+            end
+            local reserves=view.reserves(s.raw,s.db,opts,route).rows
+            assert(#reserves==1 and reserves[1].portraitKind=='C')
+            for _,r in ipairs(reserves) do
+                local found=false
+                for _,section in ipairs(r.sections) do
+                    if section.label=='Plan tree' then found=section.text:find('lock automatically',1,true) end
+                    assert(not section.text:find('Only this parent',1,true))
+                end
+                assert(found)
+            end
+        """)
+
     def test_four_grandparents_combines_new_and_existing_carriers(self):
         self.vm.execute("""
             local ab,cd=G.carrier('A','B'),G.carrier('C','D')
@@ -88,11 +127,16 @@ class RoutePictureTests(unittest.TestCase):
             end
             for _,code in ipairs(locale.option('').values) do
                 locale.set(code)
-                local rows=view.model(raw,db,opts).rows
-                assert(#rows==48)
-                for _,row in ipairs(rows) do
+                local model=view.model(raw,db,opts)
+                assert(#model.rows==580)
+                for _,row in ipairs(model.rows) do
+                    model.ensureDetails(row)
                     local tree=row.routePicture
-                    assert(tree.kind==row.id and tree.kind==row.portraitKind and check(tree)<=7)
+                    if row.advisory then
+                        assert(not tree and not row.actions[1] and not model.planTree(row))
+                    else
+                        assert(tree and tree.kind==row.id and tree.kind==row.portraitKind and check(tree)<=7,row.id)
+                    end
                     if row.id=='ゾーマ' then
                         assert(check(tree)==7 and not tree.first.kind and not tree.second.kind)
                         assert(tree.first.name==locale.t('子代','Offspring'))
@@ -100,8 +144,12 @@ class RoutePictureTests(unittest.TestCase):
                 end
             end
             raw.registered['ゾーマ']=true
-            for _,row in ipairs(view.model(raw,db,opts).rows) do
-                if row.id=='ゾーマ' then assert(not row.routePicture and not row.actions[1]) end
+            local model=view.model(raw,db,opts)
+            for _,row in ipairs(model.rows) do
+                if row.id=='ゾーマ' then
+                    model.ensureDetails(row)
+                    assert(not row.routePicture and not row.actions[1])
+                end
             end
             assert(not view.model(raw,db,{wantedEnabled=false}).rows)
         """)

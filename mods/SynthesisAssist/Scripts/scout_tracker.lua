@@ -2,11 +2,14 @@
 -- Keep plain values across map loads, never an engine object, scanner, pair
 -- graph, callback or confirmation. A new scan supersedes this entire plan.
 local M={}
-local plan,visible,due,overlay
+local plan,visible,due,overlay,reload
 local override,notice,expires
 local locale=require("synth_locale")
 local party=require("scout_party")
 local limits=require("scout_limit")
+local builds=require("scout_builds")
+local talents=require("scout_talents")
+local chosen
 
 local function allSections(model)
     local notice=model.routeNotice
@@ -22,12 +25,23 @@ end
 function M.reset()
     M.hide()
     if overlay and overlay.forget then overlay.forget() end
-    plan=nil
+    plan,reload,chosen=nil,nil,nil
 end
 
-function M.useDefault()
+-- Editing a goal need not be followed by another workshop search. Drop
+-- the stale ledger immediately, then read once in a playable field. A
+-- newer preview or an explicit refresh supersedes this pending read.
+function M.invalidate()
+    local retain=chosen
+    M.reset()
+    chosen=retain
+    reload=true
+end
+
+function M.useDefault(show)
     override=nil
     M.hide()
+    if show and not plan then reload=true end
 end
 
 function M.enabled(default)
@@ -44,11 +58,15 @@ function M.remember(p,model,moleDlc)
     M.reset()
     local search=p.search
     local raw=search.raw
-    local route=search.wantedRoute
+    local buildPolicy=builds.policy(search)
+    local goal=talents.goal(search)
+    local route=search.wantedRoute or (buildPolicy or goal) and {goals={}}
     if not (route and route.goals and raw and raw.pairSession and raw.registered) then return end
     local targets=require("rare_route_status").targets(search)
-    if not targets[1] then return end
+    if not targets[1] and not buildPolicy and not goal then return end
+    chosen=goal
     local goals,rows,monsters,original={},{},{},{}
+    if buildPolicy then goals[builds.target]={} end
     for _,id in ipairs(targets) do
         local v=route.goals[id]
         if v then
@@ -56,11 +74,12 @@ function M.remember(p,model,moleDlc)
                 branches=v.branches,blockedStep=v.blockedStep,unusableStock=v.unusableStock,
                 reasons=v.reasons,training=v.training,minLevel=v.minLevel,gateTrainingById=v.gateTrainingById,missing=v.missing,
                 recruit=v.recruit,feasibility=v.feasibility,state=v.state,held=v.held,unresolved=v.unresolved,
-                shared=v.shared}
+                shared=v.shared,forecastUid=v.forecastUid,finishedLineage=v.finishedLineage}
         end
     end
     for _,row in ipairs(p.rows or route.rows or {}) do
-        rows[#rows+1]={a=row.a,b=row.b,species=row.species,wantedTarget=row.wantedTarget,wantedFinal=row.wantedFinal}
+        rows[#rows+1]={a=row.a,b=row.b,species=row.species,wantedTarget=row.wantedTarget,wantedFinal=row.wantedFinal,
+            buildSlot=row.buildSlot}
     end
     for _,m in ipairs(raw.monsters) do
         local trees,points={},{}
@@ -73,20 +92,33 @@ function M.remember(p,model,moleDlc)
         original[m.id]=m.kind
     end
     local sections=allSections(model)
+    local claims=model.scoutClaims
+    if (buildPolicy and not (claims and claims.builds)) or (goal and not claims) then
+        -- A nonstandard preview can omit the guide. Build the same list
+        -- without mutating its UI model or retaining its solver tables.
+        local previous=claims or {}
+        claims={owners={},incomplete=previous.incomplete,deferred=previous.deferred}
+        for uid,owner in pairs(previous.owners or {}) do claims.owners[uid]=owner end
+        sections={table.unpack(sections)}
+        builds.append(raw,search.db,buildPolicy,route,rows,claims,sections,moleDlc)
+        talents.append(raw,search.db,buildPolicy or search.policy,goal,claims,sections,moleDlc)
+    end
     plan={db=search.db,targets=targets,generation=search.prefsGeneration or route.generation,
-        incomplete=model.scoutClaims and model.scoutClaims.incomplete,
+        incomplete=claims and claims.incomplete,buildNeeds=claims and claims.buildNeeds,trackTalents=claims and claims.trackTalents,
         route={goals=goals,rows=rows,held=route.held,blocked=route.blocked or {},field=route.field,
-            taskSlots=route.taskSlots,scoutPolicy=route.scoutPolicy or search.policy or {}},
+            taskSlots=route.taskSlots,scoutPolicy=route.scoutPolicy or buildPolicy or search.policy or {},
+            trackBuilds=buildPolicy~=nil,buildPolicy=buildPolicy,treeLocksByUid=route.treeLocksByUid,talentGoal=goal},
         session=raw.pairSession,original=original,monsters=monsters,pedigree=raw.pedigree,
         registered=raw.registered,language=locale.current(),moleDlc=moleDlc,
-        sections=sections,deferred=model.scoutClaims and model.scoutClaims.deferred or limits.start(sections)}
-    party.pin(plan,model.scoutClaims)
+        sections=sections,deferred=claims and claims.deferred or limits.start(sections)}
+    party.pin(plan,claims)
 end
 
 local function refresh(s,registered,moleDlc,paid)
-    local raw={monsters=s.monsters,pedigree=s.pedigree,registered=registered}
+    local raw={monsters=s.monsters,pedigree=s.pedigree,registered=registered,pairSession=s.session}
     local claims={paid=paid}
-    local sections=require("scout_tasks").sections(raw,s.db,s.targets,s.route,moleDlc,claims)
+    local sections=require("scout_tasks").sections(raw,s.db,s.activeTargets or s.targets,s.route,moleDlc,claims)
+    s.buildNeeds,s.trackTalents=claims.buildNeeds,claims.trackTalents
     s.sections,s.registered,s.language,s.moleDlc=sections,registered,locale.current(),moleDlc
     if not paid then
         s.locations,s.groupOrder,s.rowOrder,s.paid=nil,nil,nil,nil
@@ -120,16 +152,27 @@ end
 function M.remaining(live,moleDlc,unlimited)
     local s=plan
     if not (s and live and live.pairSession and live.monsters and live.registered) then return end
-    if s.session~=live.pairSession then M.reset(); return end
-    local changed=s.moleDlc~=moleDlc or s.language~=locale.current()
-    if changed then refresh(s,live.registered,moleDlc) end
+    if s.session~=live.pairSession then M.invalidate(); return end
     local delta=party.compare(s,live)
     if not delta then return end
+    local active,previous={},s.activeTargets or s.targets
+    for _,id in ipairs(s.targets) do if delta.active(id) then active[#active+1]=id end end
+    if not active[1] and not s.route.trackBuilds and not s.route.talentGoal then M.reset();return end
+    -- A caught intermediate can have its own training task. Rebuild its
+    -- shared bill when a goal completes, before debiting any fresh copies.
+    -- Otherwise the completed route still spends the surviving goal's stock.
+    local changed=s.moleDlc~=moleDlc or s.language~=locale.current()
+    local different=#active~=#previous
+    for i,id in ipairs(active) do if previous[i]~=id then different=true end end
+    if changed or different and (s.activeTargets or next(s.expanded)) then
+        s.activeTargets=active
+        refresh(s,changed and live.registered or s.registered,moleDlc)
+        delta=party.compare(s,live)
+        if not delta then return end
+    end
     delta=settleExpanded(s,live,delta)
+    if not delta then return end
     local gained,seen,levels=delta.gained,delta.seen,delta.levels
-    local active=false
-    for _,id in ipairs(s.targets) do if delta.active(id) then active=true end end
-    if not active then M.reset();return end
     -- Keep the original group order even if this scan's first item in a
     -- location disappears or an entire target has just been completed.
     if not s.groupOrder then
@@ -155,7 +198,7 @@ function M.remaining(live,moleDlc,unlimited)
         row.count=row.count+member.count
     end
     for _,section in ipairs(s.sections) do
-        for _,member in ipairs(section.members) do add(member,delta.active(section.portraitKind)) end
+        for _,member in ipairs(section.members or {}) do add(member,section.buildTasks or section.talentTasks or delta.active(section.portraitKind)) end
     end
     party.promote(s,delta,order,add)
     -- A new recruit is one individual even when several goals could use
@@ -187,6 +230,7 @@ function M.remaining(live,moleDlc,unlimited)
             if not seen[row.uid] or delta.blocked[row.uid] or (level and level>=row.threshold) then row.count=0
             elseif level then row.reason="Lv."..level end
         elseif row.mode=="optional" then optional[#optional+1]=row
+        elseif row.mode=="talent" then -- An egg cannot be credited by monster species.
         elseif not row.family then credit(row,row.kind)
         elseif row.rank then ranked[#ranked+1]=row
         else open[#open+1]=row end
@@ -208,8 +252,8 @@ function M.remaining(live,moleDlc,unlimited)
     local items={}
     for _,row in ipairs(order) do
         if row.count>0 then
-            party.label(delta,row)
-            if moleDlc and row.mode~="training" and not row.family and live.registered[row.kind] and not s.registered[row.kind] then
+            if row.mode~="talent" then party.label(delta,row) end
+            if moleDlc and row.mode~="training" and row.mode~="talent" and not row.family and live.registered[row.kind] and not s.registered[row.kind] then
                 s.locations=s.locations or {}
                 if s.locations[row.kind]==nil then
                     local where,item=require("wanted_view").recruitLocation(s.db,live.registered,row.kind)
@@ -222,8 +266,9 @@ function M.remaining(live,moleDlc,unlimited)
         end
     end
     if items[1] then
-        if unlimited then return {items=items} end
-        return limits.hud(s,items)
+        local hud=unlimited and {items=items} or limits.hud(s,items)
+        if #hud.items==1 and hud.items[1].mode=="talent" then hud.title=locale.t("技能目标","Talent goal") end
+        return hud
     end
     -- A completed list goes dormant. Its last available parent may
     -- move to the party a minute later. Legacy snapshots cannot tell.
@@ -238,11 +283,13 @@ local function compatible(search,locks,moleDlc)
     local s,raw,route=plan,search.raw,search.wantedRoute
     if not s or s.recheck or s.incomplete or s.session~=raw.pairSession
         or s.generation~=route.generation or s.moleDlc~=moleDlc or s.language~=locale.current()
+        or s.route.trackBuilds~=(builds.policy(search)~=nil)
         or #s.targets~=#search.wanted then return end
     for _,id in ipairs(s.targets) do if not route.goals[id] then return end end
     for id in pairs(s.registered) do if not raw.registered[id] then return end end
     local by={}
     for _,m in ipairs(raw.monsters) do
+        if (s.route.trackBuilds or s.route.talentGoal) and not s.original[m.id] then return end
         -- The workshop records explicit locks separately from the + cap.
         if locks[m.id]~=s.route.blocked[m.id] or not s.original[m.id] and route.blocked[m.id] then return end
         by[m.id]=m
@@ -310,13 +357,13 @@ function M.command(action,default,prefs,reserve,journal,db,moleDlc,log)
         M.hide()
         return
     end
-    override=true
+    override,reload=true,nil
     due=nil
     if action=="toggle" and plan then
         plan.justShown=true
         return
     end
-    local ok,p,model=pcall(require("scout_tasks").read,prefs,reserve,journal,db,moleDlc,keepWorkshop)
+    local ok,p,model=pcall(require("scout_tasks").read,prefs,reserve,journal,db,moleDlc,keepWorkshop,chosen)
     if not ok then
         log("field task refresh: "..tostring(p))
         notice=locale.t("牧场数据暂不可用，请稍后重试。","Paddock data unavailable. Please try again shortly.")
@@ -330,7 +377,7 @@ function M.command(action,default,prefs,reserve,journal,db,moleDlc,log)
             M.remember(p,model,moleDlc)
             count=0
             for _,section in ipairs(allSections(model)) do
-                for _,r in ipairs(section.members) do count=count+r.count end
+                for _,r in ipairs(section.members or {}) do count=count+r.count end
             end
         end
         log(("field tasks refreshed targets=%d remaining=%d retained=%s source=%s"):format(
@@ -355,22 +402,60 @@ local function sample(moleDlc,hubVisible,position,prefs,reserve,journal)
     if not (owner and owner:IsValid() and require("game_language").inField(helpers,owner))
         or hubVisible(true,owner) then return end
     local model
-    if notice then model={status=notice}
+    if reload then
+        local p,fresh=require("scout_tasks").read(prefs,reserve,journal,nil,moleDlc,nil,chosen)
+        if not p then M.reset();return end
+        M.remember(p,fresh,moleDlc)
+        if not plan then return end
+        model=M.remaining(p.search.raw,moleDlc)
+    elseif notice then model={status=notice}
     else
         local live=require("roster").scoutSnapshot(plan.watch)
-        if plan.recheck and live and live.pairSession==plan.session then
-            local p,fresh=require("scout_tasks").read(prefs,reserve,journal,plan.db,moleDlc)
+        local report=plan.justShown
+        plan.justShown=nil
+        -- A newly caught build may already have every requested talent.
+        -- A different species can also supply the same innate talent as
+        -- the suggested donor. Confirm its actual trees before charging it.
+        -- The lightweight HUD read contains no talents. Recheck on a
+        -- relevant acquisition, not every second or every level gain.
+        -- Egg talents are random and cannot be inferred from a hatchling's
+        -- species. Take one full read on a changed roster, never on a timer.
+        if plan.trackTalents and live and not plan.recheck then
+            if #live.monsters~=#plan.monsters then plan.recheck=true end
+            for _,m in ipairs(live.monsters) do
+                if plan.original[m.id]~=m.kind then plan.recheck=true;break end
+            end
+        end
+        if plan.route.trackBuilds and live and not plan.recheck then
+            for _,m in ipairs(live.monsters) do
+                if plan.original[m.id]~=m.kind then
+                    local species=plan.db.species[m.kind]
+                    if species and plan.buildNeeds and plan.buildNeeds[species.innate] then
+                        plan.recheck=true;break
+                    end
+                    for _,b in pairs(plan.route.buildPolicy.builds) do
+                        if b.species==m.kind then plan.recheck=true;break end
+                    end
+                    if plan.recheck then break end
+                end
+            end
+        end
+        if not plan.recheck then model=M.remaining(live,moleDlc) end
+        -- A missing assigned UID can indicate a manual birth even without
+        -- the batch completion callback. Reprice once in the same field tick.
+        if plan and plan.recheck and live and live.pairSession==plan.session then
+            local p,fresh=require("scout_tasks").read(prefs,reserve,journal,plan.db,moleDlc,nil,chosen)
             if not p or p.search.raw.pairSession~=plan.session then M.reset();return end
             M.remember(p,fresh,moleDlc)
             if not plan then return end
-            live=p.search.raw
+            model=M.remaining(p.search.raw,moleDlc)
+        elseif plan and plan.recheck and live then
+            M.invalidate()
+            return
         end
-        local report=plan.justShown
-        plan.justShown=nil
-        model=M.remaining(live,moleDlc)
         if model and plan and plan.refreshed and os.time()<plan.refreshed then
             model.title=locale.t("抓怪任务已刷新","Scouting tasks refreshed")
-        elseif not model and report then
+        elseif not model and plan and report then
             notice=locale.t("暂无抓怪或练级任务。","No scouting or training tasks right now.")
             expires=os.time()+3
             model={status=notice}
@@ -387,18 +472,21 @@ end
 function M.tick(show,moleDlc,hubVisible,log,position,prefs,reserve,journal)
     local now=os.time()
     if expires and now>=expires then M.hide() end
-    if not show or not (notice or plan) then
+    if not show or not (notice or plan or reload) then
         if visible then M.hide() end
         return
     end
     if plan and plan.position~=position then plan.position,due=position,nil end
     if due and now<due and now>=due-1 then return end
-    if not notice and not plan.recheck and not plan.justShown and not plan.sections[1] and not next(plan.assigned)
+    if plan and not notice and not plan.recheck and not plan.justShown and not plan.sections[1] and not next(plan.assigned)
         and not next(plan.expanded) and plan.moleDlc==moleDlc then return end
     local ok,result=pcall(sample,moleDlc,hubVisible,position,prefs,reserve,journal)
     if not ok or not result then M.hide() else visible=true end
     due=now+1
-    if not ok and plan and plan.lastError~=tostring(result) then
+    if not ok and reload then
+        reload=nil
+        log("scouting refresh: "..tostring(result))
+    elseif not ok and plan and plan.lastError~=tostring(result) then
         plan.lastError=tostring(result)
         log("scouting overlay: "..plan.lastError)
     end

@@ -71,6 +71,29 @@ class ScoutTrackerTests(unittest.TestCase):
             assert(not tracker.remaining(live({'extra','extra2'}),true))
         """)
 
+    def test_completed_x_stops_training_its_paid_intermediate_while_s_remains(self):
+        self.vm.execute("""
+            local lower='デスピサロ'
+            settings.wantedSpecies={first,lower}
+            need(first,k,1)
+            need(lower,'スライム',1)
+            scan(false)
+            local s=live()
+            s.monsters={member('a1'),member('young')}
+            s.monsters[1].level,s.monsters[2].level=50,1
+            local before=tracker.remaining(s,false).items
+            assert(#before==2 and before[2].uid=='young' and before[2].mode=='training')
+            s.registered[first]=true
+            for _=1,3 do
+                local rows=tracker.remaining(s,false).items
+                assert(#rows==1 and rows[1].kind=='スライム' and rows[1].count==1)
+            end
+            s.registered[lower]=true
+            assert(not tracker.remaining(s,false))
+            -- An older save cannot resurrect a previously retired tracker.
+            assert(not tracker.remaining(live(),false))
+        """)
+
     def test_shared_row_keeps_first_position_when_the_first_goal_finishes(self):
         self.vm.execute("""
             need(first,k,1);need(second,k,1)

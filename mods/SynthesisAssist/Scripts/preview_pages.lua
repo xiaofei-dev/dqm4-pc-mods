@@ -120,18 +120,20 @@ end
 -- read at 720p, and repeat the category so a continued page is unambiguous.
 function M.batchReview(action)
     local content={}
-    local function section(title,entries)
+    local function section(title,entries,loss)
         for start=1,#entries,8 do
             local lines={title}
             for i=start,math.min(start+7,#entries) do
                 local item=entries[i]
-                lines[#lines+1]=(tr("%s　×%d","%s  ×%d")):format(item.name,item.count)..(item.new and tr("　新图鉴","   New entry") or "")
+                local stock=loss~=nil and locale.reviewStock(item.stockAfter,loss)
+                lines[#lines+1]=(tr("%s　×%d","%s  ×%d")):format(item.name,item.count)
+                    ..(stock and "  ·  "..stock or "")..(item.new and tr("　新图鉴","   New entry") or "")
             end
             content[#content+1]=table.concat(lines,"\n")
         end
     end
-    section(tr("减少","Losses"),action.skillChanges.decreases)
-    section(tr("新增","Gains"),action.skillChanges.increases)
+    section(tr("减少","Losses"),action.skillChanges.decreases,true)
+    section(tr("新增","Gains"),action.skillChanges.increases,false)
     if #content==0 then content[1]=tr("整批合成后，各技能树的持有份数均无变化。","The number of copies of every talent stays the same.") end
     if action.offspring then section(tr("子代种族明细","Offspring by species"),action.offspring.kinds) end
     for i,body in ipairs(content) do

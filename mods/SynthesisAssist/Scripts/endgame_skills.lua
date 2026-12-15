@@ -1,6 +1,6 @@
 -- Each pool has its own trained monsters. Variants share slots, so take
 -- each talent's peak within a pool and sum across independent pools.
-local M={}
+local M={coopMinimum=50}
 local coverage,copies={},{}
 local function pool(mode,...)
     local peak={}
@@ -101,7 +101,7 @@ for _,id in ipairs({
     "覚醒術士","剣聖","覇竜","天舞",
 }) do
     coopRare[id]=true
-    copies[id]=math.max(4,copies[id] or 0)
+    copies[id]=M.coopMinimum
 end
 local narrow={["Ｈ"]="H",["Ｐ"]="P",["Ｍ"]="M",["Ｓ"]="S",["１"]="1",["２"]="2",["３"]="3",["４"]="4"}
 local function key(value)

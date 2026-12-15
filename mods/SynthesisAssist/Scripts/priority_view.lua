@@ -2,12 +2,43 @@ local tr=require("synth_locale").t
 local priorities=require("synthesis_priorities")
 local M={}
 
+function M.xReserveHelp()
+    return tr("首次登记 X 级目标前，路线各步都可能用掉普通技能的最后一份。共斗稀有及衍生技能仍按已启用的预留份数保护。","Until you register a selected X goal, any step can use the last copy of an ordinary talent. Active minimums still protect rare co-op talents and their evolutions.")
+end
+
+-- Describe the active goals for this roster, not saved goals from another
+-- roster or a route that has already unlocked its Monsterpedia entry.
+function M.goalSummary(raw,db,wantedSpecies)
+    local names={}
+    local registered=raw and raw.registered or {}
+    local graph=require("species_route_graph")
+    local goals=graph.goals(db,wantedSpecies,registered)
+    local automatic=graph.xGoals(db,goals,registered)
+    local reserves=tr("想补齐缺少的份数，请选择具体技能目标。","Select a talent goal to breed missing copies.")
+    for _,id in ipairs(goals) do
+        local rank=graph.grade(db.species[id].rank)
+        names[#names+1]=("GFEDCBASX"):sub(rank,rank).." · "..(db.species[id].name or id)
+    end
+    local list=table.concat(names," / ")
+    if next(automatic) then
+        return list.."\n"..tr("先安排未解锁的 X 级目标，再安排其他图鉴目标。剩余亲本参与清理。","Unregistered X goals go first, then other Monsterpedia goals. Cleanup uses the remaining parents."),
+            M.xReserveHelp().."  "..reserves
+    end
+    local status=names[1] and list or
+        tr("当前没有定向目标。普通配对按原有优先级顺带解锁新图鉴。","No selected goals. Ordinary pairs can unlock new entries according to your priorities.")
+    return status,reserves
+end
+
 function M.plusCheckboxHelp()
     return tr("最高强化设为 +99 时可勾选，让 +100 亲本参与合成。调低上限会自动取消勾选。","At +99, check this box to allow +100 parents. Lowering the limit clears the checkbox.")
 end
 
 function M.plusHelp()
     return tr("两只亲本的强化都要在上限以内。填 0 只选 +0 的怪物。","Both parents must be at or below this value. Use 0 for +0 monsters only.")
+end
+
+function M.routeLimitsHelp()
+    return tr("图鉴路线忽略强化上限和技能点差，仍须满足最低等级。普通配对不变。","Monsterpedia routes ignore the enhancement cap and SP gap. The minimum level still applies. Ordinary pairs keep your filters.")
 end
 
 function M.options()

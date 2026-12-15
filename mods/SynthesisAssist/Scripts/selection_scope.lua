@@ -20,6 +20,7 @@ local function gainsGraduate(scan,row)
 end
 
 local function matches(scan,row,mode)
+    if mode=="builds" then return row.buildSlot~=nil end
     if mode=="upgrades" then return #(row.upgrades or {})>0 end
     if mode=="graduates" then return gainsGraduate(scan,row) end
     return true
@@ -64,7 +65,7 @@ function M.change(s,action)
         return true
     end
     local mode=action=="filter" and nextMode[s.mode] or action
-    if mode~="toggle" and mode~="all" and mode~="upgrades" and mode~="graduates" then return nil,tr("未知的筛选项","Unknown filter.") end
+    if mode~="toggle" and mode~="all" and mode~="upgrades" and mode~="graduates" and mode~="builds" then return nil,tr("未知的筛选项","Unknown filter.") end
     -- Filters and the End key must never silently re-enable a pair removed
     -- in review. Only an explicit Select all or Include clears that choice.
     -- Stage edits until inheritance and reserve checks succeed.
@@ -102,6 +103,11 @@ function M.change(s,action)
         requested=keep
     end
     indexRows(s,rows)
+    s.buildOnly=mode=="builds" or nil
+    if mode=="builds" then
+        mode="manual"
+        for i,row in ipairs(s.base) do if s.byParent[row.a] then s.cursor=i;break end end
+    end
     if action=="toggle" and s.base[s.cursor] then
         local id=s.base[s.cursor].a
         if s.byParent[id] then excluded[id]=nil end
