@@ -8,7 +8,7 @@ $body = (ConvertFrom-Markdown -LiteralPath $source).Html
 $menu = [regex]::Match($body,'(?m)^<p>(<a href="#01-.*)</p>')
 if (-not $menu.Success) { throw 'Missing specification contents' }
 $body = $body.Replace($menu.Value,'')
-# Markdig generates "section" for Chinese headings. Give each one a stable ID.
+# Keep section links stable when the Markdown renderer changes its heading IDs.
 $links = [regex]::Matches($menu.Groups[1].Value,'<a href="#(\d+)-[^"]+">([^<]+)</a>')
 $nav = foreach ($link in $links) {
     $id = $link.Groups[1].Value
@@ -25,26 +25,26 @@ $body = $body.Replace('<table>','<div class="table"><table>').Replace('</table>'
 $body = $body -replace '<li class="task-list-item"><input [^>]+/>(.*?)</li>','<li class="check"><label><input type="checkbox"><span>$1</span></label></li>'
 $demo = @'
 <fieldset>
-<legend>图鉴切换示意 · 仅演示位置关系</legend>
-<input type="radio" name="view" id="picked" checked><label for="picked">已选取</label>
-<input type="radio" name="view" id="free"><label for="free">未选取</label>
-<input type="radio" name="view" id="got"><label for="got">已获得</label>
+<legend>Monsterpedia layout preview</legend>
+<input type="radio" name="view" id="picked" checked><label for="picked">Selected</label>
+<input type="radio" name="view" id="free"><label for="free">Unselected</label>
+<input type="radio" name="view" id="got"><label for="got">Collected</label>
 <div class="sample">
- <div class="row"><b>26</b><div>怪物名称<small><span class="p">≈ 2 次 · 需练级</span><span class="f">自然系</span><span class="g">自然系 · 持有 1</span></small></div></div>
- <div class="detail"><b>42</b><div>怪物名称<small><span class="p">预计还需合成 2 次</span><span class="f">查看获得条件</span><span class="g">已登记图鉴</span></small></div></div>
+ <div class="row"><b>26</b><div>Monster name<small><span class="p">≈ 2 crosses · Train</span><span class="f">Nature</span><span class="g">Nature · 1 owned</span></small></div></div>
+ <div class="detail"><b>42</b><div>Monster name<small><span class="p">About 2 crosses left</span><span class="f">See requirements</span><span class="g">Registered</span></small></div></div>
 </div>
-<div class="actions"><span class="lock">单对预览</span><span class="tree">方案树</span><span class="goal"><span class="p">移除目标</span><span class="f">加入目标</span><span class="g">已获得</span></span><span>扫描牧场</span></div>
+<div class="actions"><span class="lock">Preview pair</span><span class="tree">Plan tree</span><span class="goal"><span class="p">Remove goal</span><span class="f">Add goal</span><span class="g">Collected</span></span><span>Scan paddock</span></div>
 </fieldset>
 '@
-$body = $body.Replace('<h2 id="s06">06 图鉴与预留</h2>','<h2 id="s06">06 图鉴与预留</h2>' + $demo)
+$body = $body.Replace('<h2 id="s06">06 Monsterpedia and reserves</h2>','<h2 id="s06">06 Monsterpedia and reserves</h2>' + $demo)
 $template = @'
 <!doctype html>
-<html lang="zh-Hans"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>合成助手 · UI/UX 开发规范</title>
+<title>Synthesis Assist UI and UX specification</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#f5f7fa;color:#1d3148;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+body{margin:0;background:#f5f7fa;color:#1d3148;font:16px/1.8 system-ui,sans-serif}
 a{color:#086c75;text-underline-offset:4px}
 nav{position:fixed;inset:0 auto 0 0;width:15rem;overflow:auto;padding:2rem 1rem;background:#111f31;color:#fff}
 nav strong,nav a{display:block;padding:.43rem 1rem;border-radius:.4rem}
@@ -58,7 +58,7 @@ h2{margin:2.7rem 0 1rem;padding-top:1rem;border-top:1px solid #cbd8e2;scroll-mar
 h2:target{color:#0d7472}
 h3{margin:1.7rem 0 .6rem;font-size:1.15rem}
 li{margin:.35rem 0}p,li,td{overflow-wrap:anywhere}
-code{font:.91em/1.6 Consolas,"Microsoft YaHei",monospace;color:#0d626b;background:#e3eef1;border-radius:.3em;padding:.12em .28em}
+code{font:.91em/1.6 Consolas,monospace;color:#0d626b;background:#e3eef1;border-radius:.3em;padding:.12em .28em}
 pre{background:#112742;overflow:auto;border-radius:.7rem;padding:1.1rem}
 pre code{background:none;color:#e6eef2;padding:0}
 .table{margin:1rem 0 1.45rem;overflow:auto;background:#fff;border:1px solid #d6dfe8;border-radius:.75rem}
@@ -93,7 +93,7 @@ fieldset .p,fieldset .f,fieldset .g{display:none}
 @media(max-width:560px){.sample{grid-template-columns:1fr}.actions{grid-template-columns:repeat(2,1fr)}fieldset label{padding:4px;font-size:.8rem}}
 @media print{nav,fieldset{display:none}main{margin:0;padding:0}body{background:white;font-size:10pt}h2,h3{break-after:avoid}tr,pre{break-inside:avoid}table{font-size:9pt}td{min-width:0}.table,pre{overflow:visible}pre{white-space:pre-wrap}pre code,th{color:#112742}input:checked+span{text-decoration:none}}
 </style></head>
-<body><nav aria-label="章节"><strong>合成助手 · UI/UX</strong>__NAV__</nav>
+<body><nav aria-label="Sections"><strong>Synthesis Assist UI and UX</strong>__NAV__</nav>
 <main>__BODY__</main></body></html>
 '@
 $html = $template.Replace('__NAV__',($nav -join [Environment]::NewLine)).Replace('__BODY__',$body)

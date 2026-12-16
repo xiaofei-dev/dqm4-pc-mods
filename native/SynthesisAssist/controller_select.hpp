@@ -124,7 +124,7 @@ SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, const FinalCh
         return {"blocked","selected parent list layout unavailable"};
     const U64 ids[]={choice.first,choice.second};
     Ptr plannedParents[2]{};
-    if (auto error=checkPlannedParents(base,save,choice,plannedParents)) return {"blocked",error};
+    if (auto error=checkPlannedParents(base,save,choice,plannedParents,kind)) return {"blocked",error};
     for (size_t i=0;i<selected.count;++i) {
         int32_t id;
         if (!read(selected.first+i*4,id) || U64(int64_t(id))!=ids[i])

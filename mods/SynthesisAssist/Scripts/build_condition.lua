@@ -262,6 +262,15 @@ function M.assess(p,slot,a,b,db)
         body=(a.kind==spec.species and a.id or b.kind==spec.species and b.id or nil),
         condition=condition}
 end
+
+-- Compare prospective mates before they are old enough for a native
+-- offer. A final result outranks a useful intermediate, then a dead end.
+function M.trainingStage(p,slot,a,b,db)
+    local r=M.assess(p,slot,a,b,db)
+    if r then return r.condition.blocked and 2 or r.condition.improving and 1 or 0 end
+    return M.progress(p,slot,a,b) and 1 or 0
+end
+
 -- A matching branch can be known before both parents are eligible for
 -- native offers. Combine minimum level/plus gates with the training plan.
 function M.levels(p,slot,a,b,db,levels)

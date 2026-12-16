@@ -730,11 +730,16 @@ function M.collect(c,requests,previewOnly)
                     if not usedCarrier[uid] and free(uid) and c.kindByUid[uid] and p[1] and p[2]
                         and grammar.carrier(p[1],p[2])==r.id then ids[#ids+1]=uid end
                 end
-                -- Field inventory is sorted adults first. Charge that
-                -- exact pinned UID before an interchangeable young copy.
+                -- Respect lineage pins first, then the field inventory's
+                -- adult-first order even for goals without automatic pins.
                 local pinned=ledger and ledger.lineage
+                if #ids>1 and ledger and ledger.field and not ledger.carrierOrder then
+                    ledger.carrierOrder={}
+                    for i,m in ipairs(c.monsters) do ledger.carrierOrder[m.id]=i end
+                end
                 table.sort(ids,function(a,b)
                     if pinned and pinned[a]~=pinned[b] then return pinned[a]~=nil end
+                    if ledger and ledger.carrierOrder then return ledger.carrierOrder[a]<ledger.carrierOrder[b] end
                     return a<b
                 end)
                 for _,uid in ipairs(ids) do

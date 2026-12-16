@@ -4,14 +4,16 @@ Choose any combination of these Windows Steam mods. They share [Mod Hub](https:/
 
 | Mod and guide | What you can do | Download |
 | --- | --- | --- |
-| [Synthesis Assist](docs/synthesis-assist.md) | Plan up to four builds from 22 teams, train parents, protect completed monsters and review batches. | [3.2.11 ZIP](packages/Synthesis-Assist-3.2.11.zip) |
+| [Synthesis Assist](docs/synthesis-assist.md) | Plan up to four builds from 22 teams, train parents, protect completed monsters and review batches. | [3.2.14 ZIP](packages/Synthesis-Assist-3.2.14.zip) |
 | [Minimap Explorer](docs/minimap-explorer.md) | Track treasure, medals and searchable pots with separate filters on each map. | [1.0.11 ZIP](packages/Minimap-Explorer-1.0.11.zip) |
 | [Game Pace](docs/game-pace.md) | Adjust travel, scouting and Fast battle playback through local results. | [1.0.5 ZIP](packages/Game-Pace-1.0.5.zip) |
-| [One-Button Party Swap - Utility Pack](docs/party-swap.md) | Hold F10 or A / × for a second to exchange both party rows. Optional DLC controls and shop quotes. | [1.1.12 ZIP](packages/Party-Swap-1.1.12.zip) |
+| [One-Button Party Swap - Utility Pack](docs/party-swap.md) | Hold F10 or A / × for a second to exchange both party rows. Optional DLC controls and shop quotes. | [1.1.12 ZIP](packages/Party-Swap-1.1.12-docs.1.zip) |
 
-The [optional Steam mode picker](packages/DQM4Launcher-Optional-1.1.12.zip) is separate. Read the [setup instructions](docs/launcher.md) before changing Steam launch options. None of the four mod ZIPs contains an EXE.
+The [optional Steam mode picker](packages/DQM4Launcher-Optional-1.1.12-docs.1.zip) is separate. Read the [setup instructions](docs/launcher.md) before changing Steam launch options. None of the four mod ZIPs contains an EXE.
 
-In the UE4SS startup log, Synthesis Assist uses build **115**, Minimap Explorer uses build **024**, Game Pace uses build **013** and Party Swap uses build **122**. Check [ZIP checksums](docs/release-audit.md#downloads) and [in-game checks](docs/release-audit.md#in-game-checks).
+In the UE4SS startup log, Synthesis Assist uses build **118**, Minimap Explorer uses build **024**, Game Pace uses build **013** and Party Swap uses build **122**. Check [ZIP checksums](docs/release-audit.md#downloads) and [in-game checks](docs/release-audit.md#in-game-checks).
+
+See [what changed in Synthesis Assist 3.2.14](docs/synthesis-validation-3.2.14.md), including batch recovery, roster replay and the first scan with a large paddock.
 
 ## Mod Hub 1.3.2
 
@@ -64,12 +66,14 @@ For a rollback, check your archived ZIP against the [previous release hashes](do
 
 ## Repository
 
+Start with the [mod development and acceptance standard](docs/mod-standard.md) when adding a mod or reviewing a change. Use English for repository documentation and packaged instructions. Keep in-game text in the localization files.
+
 - [mods](mods) contains the runtime files, including Lua sources and native helpers.
 - [native](native) contains the C++ helper sources and the optional C# launcher.
-- [Shared mod development standard · 中文](docs/mod-standard.md) defines integration, input, pause, language and release requirements.
 - [Building and testing](docs/building.md) explains how to rebuild and verify the downloads.
-- [Team catalog maintenance · 中文](docs/updating-synthesis-teams.md) explains how to review and update the bundled builds.
-- [Synthesis Assist UI/UX specification · 中文](docs/synthesis-ui-ux.md) covers stable layouts, input, localization and regression checks.
+- [Team catalog maintenance](docs/updating-synthesis-teams.md) explains how to review and update the bundled builds.
+- [Synthesis Assist UI/UX specification](docs/synthesis-ui-ux.md) covers stable layouts, input, localization and regression checks.
+- [Synthesis Assist feature and UI audit](docs/synthesis-audit.md) maps player actions to regression tests and lists pending in-game checks.
 - [Release audit](docs/release-audit.md) records offline results and the scope of in-game verification.
 - [Third-party credits](THIRD_PARTY.md) identifies dependencies and data sources.
 

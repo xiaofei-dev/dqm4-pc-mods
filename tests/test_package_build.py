@@ -37,7 +37,7 @@ class PackageBuildTests(unittest.TestCase):
                 data = json.loads(manifest.read_text("utf-8"))
                 self.assertEqual(data["mod"], mod)
                 self.assertEqual(data["archive"], archive.name)
-                self.assertEqual(archive.name, f"{stem}-{data['version']}.zip")
+                self.assertEqual(archive.name, packager.archive_name(stem, data["version"]))
                 self.assertRegex(data["build"], r"^[0-9]{3}$")
                 self.assertEqual(data["sha256"], sha256(archive.read_bytes()).hexdigest())
                 with ZipFile(archive) as package:
@@ -80,6 +80,23 @@ class PackageBuildTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 packager.package("PartySwap", False)
             self.assertEqual(before, main.read_bytes())
+
+    def test_localized_text_cannot_be_reintroduced_into_either_manual(self):
+        folder = self.root / "mods/PartySwap"
+        copytree(ROOT / "mods/PartySwap", folder)
+        with redirect_stdout(StringIO()):
+            path, version, _ = packager.package("PartySwap", False)
+            original = path.read_bytes()
+            for name in ("party-swap.md", "launcher.md"):
+                with (self.root / "docs" / name).open("a", encoding="utf-8") as stream:
+                    stream.write("\n\u4e2d\u6587\n")
+            with self.assertRaisesRegex(ValueError, "use English"):
+                packager.package("PartySwap", False)
+            self.assertEqual(original, path.read_bytes())
+            exe = self.root / "fake.exe"
+            exe.write_bytes(b"MZ" + "DQM4_LAUNCHER_ACTIVE".encode("utf-16-le"))
+            with self.assertRaisesRegex(ValueError, "use English"):
+                packager.picker(version, exe)
 
     def test_stale_guide_and_unexpected_player_files_block_publication(self):
         with redirect_stdout(StringIO()):

@@ -20,6 +20,25 @@ end
 local function key(value)
     return type(value)=="string" and #value>=1 and #value<=255 and not value:find("%z")
 end
+-- The workshop can improve one assigned body above the ordinary + filter.
+-- Never widen the partner's cap. Re-derive the exception for each request
+-- from the bound slot, including the birth receipt, not from the UI row.
+local function buildException(row,p,seen,limit)
+    local uid=p.buildAnchor
+    if not uid then return "" end
+    local safety=require("parent_policy")
+    local slot=row.buildSlot
+    local body=p.buildBodies and p.buildBodies[slot]
+    if not (isId(uid) and (uid==row.a or uid==row.b) and math.type(slot)=="integer" and slot>=1 and slot<=4
+        and p.buildMaxPlus and p.buildAnchors and p.buildAnchors[uid]==slot
+        and body and body.id==uid and body.kind==row.species and row.buildFinal==true
+        and safety.isBuild(p,row) and safety.eligible(body,p)) then return end
+    for _,id in ipairs(p.builds[slot].skills) do
+        if not row.buildRequired[id] or not seen[id] then return end
+    end
+    if body.plus<=limit then return "" end
+    if body.plus<=100 then return ("!%d:%s:%d/"):format(slot,uid,body.plus) end
+end
 local function plan(row)
     if type(row)~="table" or not isId(row.a) or not isId(row.b) or row.a==row.b or not key(row.species) or
         type(row.skills)~="table" or type(row.skillPoints)~="table" or #row.skills<1 or #row.skills>3 or
@@ -36,6 +55,12 @@ local function plan(row)
     local p=row.policy
     local prefix=""
     local approved=""
+    local limit=p and require("parent_policy").effectiveMax(p)
+    local extension=""
+    if p and p.buildAnchor then
+        extension=buildException(row,p,seen,limit)
+        if not extension then return nil,tr("配对或亲本状态已变化", "A pairing or parent has changed.") end
+    end
     if row.approvedFavoriteA or row.approvedFavoriteB then
         -- Keep the native favorite mask exact. Authorize just the reviewed
         -- rebuild anchor without changing the user's protection settings.
@@ -51,10 +76,10 @@ local function plan(row)
         end
         approved=(row.approvedFavoriteA and "1" or "0")..(row.approvedFavoriteB and "1" or "0")
     end
-    if p and (p.maxPlus~=0 or not p.protectTeam or not p.protectFavorite or not p.onlyTwoSkills) then
-        prefix=("@%d:%d%d%d%s/"):format(require("parent_policy").effectiveMax(p),p.protectTeam and 1 or 0,p.protectFavorite and 1 or 0,p.onlyTwoSkills and 1 or 0,approved)
+    if p and (extension~="" or p.maxPlus~=0 or not p.protectTeam or not p.protectFavorite or not p.onlyTwoSkills) then
+        prefix=("@%d:%d%d%d%s/"):format(limit,p.protectTeam and 1 or 0,p.protectFavorite and 1 or 0,p.onlyTwoSkills and 1 or 0,approved)
     end
-    return prefix..table.concat(parts,",")
+    return prefix..extension..table.concat(parts,",")
 end
 -- The native controller returns these status messages with its language-neutral wire data.
 local nativeMessages = {

@@ -911,7 +911,7 @@ function M.plan(scan,parents,verify)
                             available[#available+1]=m
                         end
                     end
-                    local selected,_,_,_,levels=peak.sources(spec,body,p.buildFamilies,available,p,slot)
+                    local selected,_,_,_,levels=peak.sources(spec,body,p.buildFamilies,available,p,slot,scan.db)
                     if not report.condition then rememberLevels(slot,body,selected[1],levels) end
                     for _,m in ipairs(selected) do hold({slot=slot},m.id) end
                 end
@@ -1031,7 +1031,7 @@ function M.plan(scan,parents,verify)
     -- Young partners are absent from that offer list. If one has a viable
     -- branch, reserve it for training only. It must pass a fresh scan before
     -- becoming an executable pair.
-    local function waitForYoung(job)
+    local function waitForYoung(job,alreadyImproving)
         local p,body=context.policy,job.body
         if not body or not peak.complement(job.item,body,p.buildFamilies) then return end
         local available={}
@@ -1043,13 +1043,13 @@ function M.plan(scan,parents,verify)
                 available[#available+1]=m
             end
         end
-        local selected,_,direct,_,levels=peak.sources(job.item,body,p.buildFamilies,available,p,job.slot)
+        local selected,_,direct,_,levels=peak.sources(job.item,body,p.buildFamilies,available,p,job.slot,scan.db)
         if not direct then return end
         local mate=selected[1]
-        local condition=require("build_condition")
-        local target=condition.assess(p,job.slot,body,mate,scan.db)
-        if target and (target.condition.blocked or target.condition.improving)
-            or not target and job.item.rework and condition.progress(p,job.slot,body,mate) then return end
+        -- An improving generation is useful when the checked mate is
+        -- blocked. Only displace another improvement for a final solution.
+        local stage=require("build_condition").trainingStage(p,job.slot,body,mate,scan.db)
+        if stage>=(alreadyImproving and 1 or 2) then return end
         hold(job,mate.id)
         rememberLevels(job.slot,body,mate,levels)
         busy[body.id]=true
@@ -1074,7 +1074,7 @@ function M.plan(scan,parents,verify)
                 scan.byId[row.a],scan.byId[row.b],scan.db)
             local interim=job.item.rework and (train and train.condition.improving
                 or not train and suggestion.stage==1)
-            if (interim or train and train.condition.blocked) and waitForYoung(job) then
+            if (interim or train and train.condition.blocked) and waitForYoung(job,interim) then
                 job.row=row
                 return true
             end
@@ -1259,7 +1259,7 @@ function M.plan(scan,parents,verify)
                         available[#available+1]=m
                     end
                 end
-                local _,_,_,_,_,sibling=peak.sources(job.item,job.body,p.buildFamilies,available,p,job.slot)
+                local _,_,_,_,_,sibling=peak.sources(job.item,job.body,p.buildFamilies,available,p,job.slot,scan.db)
                 job.sibling=sibling
             end
         end
@@ -1327,7 +1327,7 @@ function M.plan(scan,parents,verify)
                         available[#available+1]=m
                     end
                 end
-                local reserved,_,ready,_,levels=peak.sources(spec,body,policy.buildFamilies,available,policy,job.slot)
+                local reserved,_,ready,_,levels=peak.sources(spec,body,policy.buildFamilies,available,policy,job.slot,scan.db)
                 if not ready then
                     local choices={steps={}}
                     local ordinary,extras=#input.pairs,scan.buildExtras or {}

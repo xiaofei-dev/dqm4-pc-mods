@@ -137,7 +137,7 @@ local function peakTasks(p,slot,m,db,available,charge,items)
     end
     if not p.buildMaxPlus or not c.direct then return end
     local need=peak.complement(b,m,p.buildFamilies)
-    local selected,missing,direct,families,levels=peak.sources(b,m,p.buildFamilies,available,p,slot)
+    local selected,missing,direct,families,levels=peak.sources(b,m,p.buildFamilies,available,p,slot,db)
     if direct and (peak.predict(b,m,selected[1],p.buildFamilies) or -1)<c.goal then return end
     -- Even ready parents must stay committed to this slot. Charging a
     -- ready UID updates the reservation ledger without adding a task.

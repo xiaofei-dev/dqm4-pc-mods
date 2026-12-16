@@ -3871,6 +3871,11 @@ local function present(pc,state,queryText)
     local restoring=state.returnFocus~=nil
     local ui={pc=pc,state=state,queryText=queryText,group=U.newGroup(),edits={}}
     ui.keyLabels=locale.keys("F5/F6")
+    -- Hub remaps can also happen while this page is behind the guide.
+    -- Rebind from the original instruction, never from task or roster text.
+    if state.model.descriptionForKeys then
+        state.model.description=state.model.descriptionForKeys()
+    end
     if state.model.lastBatch and state.model.lastBatch.id=="recovery" then
         state.model.lastBatch.label=locale.lastBatchLabel()
     end
@@ -4755,6 +4760,11 @@ local function sampleMember(ui,physical,previous)
     previewDrag.hide(ui)
     -- Swallow the source's delayed Slate click after a drop or cancel.
     ui.group.waitForRelease=true
+    if ui.nativeDrag and moving and physical==0 and source and not n then
+        -- A cancelled drop already supplied an up edge. The next input
+        -- tick may be a new press on a different member, with no idle tick.
+        ui.group.memberRelease={control=drag.control,at=now}
+    end
     if physical==-1 then ui.group.pointerOutside=true end
     members.highlight(ui,nil,theme)
     -- A mouse-up position alone cannot turn a click into a swap.

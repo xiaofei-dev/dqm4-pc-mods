@@ -75,6 +75,7 @@ class CompletedPointsTests(unittest.TestCase):
             local a,b=mon("11","P","a","c"),mon("12","Q","b","other")
             local c,d=mon("13","P","a","extra"),mon("14","Q","b","other")
             raw.monsters,raw.registered={a,b,c,d},{P=true,Q=true}
+            a.pairIdentity,b.pairIdentity,c.pairIdentity,d.pairIdentity="13","14","15","16"
             local first={a=a.id,b=b.id,species="D",skills={"a","b","c"},skillPoints={30,0,0}}
             local nextPair={a=c.id,b=d.id,species="Z",skills={"a","b"},skillPoints={0,0}}
             local job=assert(B.prepare({first,nextPair},raw,"room",p))

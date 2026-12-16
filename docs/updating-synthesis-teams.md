@@ -1,44 +1,64 @@
-# 维护合成助手的毕业队伍
+# Maintaining the Synthesis Assist team catalog
 
-在仓库根目录使用 Python 3。游戏只读随包生成的 Lua 数据，打开菜单和按 F6 均不访问攻略网站。
+Run these commands from the repository root with Python 3.10 or newer. The game uses the bundled Lua catalog. Opening the menu or pressing F6 never contacts a guide site.
 
-## 1. 检查来源
+## 1. Review the sources
+
+The following checks fetch guide pages. Run individual team checks for a quick review and generate a full report before updating the baseline.
 
 ```powershell
 python -X utf8 -B tools/check_team_sources.py --baseline data/synthesis_sources.json
 python -X utf8 -B tools/check_team_sources.py --team daily --team twincast
+New-Item -ItemType Directory -Force build | Out-Null
 python -X utf8 -B tools/check_team_sources.py --baseline data/synthesis_sources.json --json > build/team-review.json
 ```
 
-检查器按网址去重，读取站点更新日并比较正文和图片替代文字的 SHA-256。退出码 0 表示未发现更新，1 表示有页面需要复核，2 表示配置、访问或解析存在问题。日期按来源网站当地时间记录。发布日期、广告或文字微调都可能引起变化。图片内容单独变化也可能检测不到。核对原文的主队、后备、体型和技能之后再更新记录。
+The checker fetches each URL once, reads the site's local update date and compares SHA-256 hashes of article text and image descriptions. The exit code determines the next step.
 
-## 2. 准备队伍
+| Code | Meaning | Next step |
+| --- | --- | --- |
+| 0 | No update detected | Check for relevant image-only changes before signing off. |
+| 1 | A newer date or changed content | Compare the main party, substitutes, sizes and talents against the source. |
+| 2 | Configuration, network or parsing problem | Fix the error and repeat the check. Keep the previous baseline. |
 
-[队伍数据](../data/synthesis_teams.json) 是配置源。以 twincast 或 buon 为模板，复制完整队伍至 build/team-patch.json。外层保留 `{"version": 1, "teams": [...]}`。可一次放多支。
+A date, advertisement or minor edit can change the result. Replacing an image without changing its description may go undetected. Record the date of the manual review only after checking the actual build.
 
-| 字段 | 填写方式 |
+## 2. Prepare complete team records
+
+Edit a copy of the [team data](../data/synthesis_teams.json). Use `twincast` or `buon` as a template and save one or more complete records to `build/team-patch.json`. Keep the outer structure `{"version": 1, "teams": [...]}`. A matching ID replaces the entire record.
+
+| Field | Requirements |
 | --- | --- |
-| id | 稳定的小写英文字母，收藏按此识别。新打法使用新 ID。同 ID 将替换这一支的完整记录。 |
-| mode、magic | coop、pve、pvp 选一项。法师筛选另设 magic 为 true。 |
-| guide、checked | GameWith、Game8 或已允许的 ggene 攻略地址，以及最近人工核对日 YYYY-MM-DD。 |
-| adapted | 原文只给核心技能、其他技能或成员由助手补配时填 true。 |
-| title、tip | 新队伍提供 zh-Hans、zh-Hant、en、ja、ko、de、fr、es、it 文案。tip 可用 {1} 代表一号成员，{a216} 代表对应招式名。旧队伍沿用原翻译时需保持对应的技能和顺序。 |
-| members | 按出战顺序列出。S 占一格，L 占两格，合计四格。 |
-| species、size、skills | 使用 [本地名称表](../mods/SynthesisAssist/Scripts/local_names.lua) 的日文键，size 为 S 或 L，每只填写三棵不同技能树。 |
-| focus | hp、mp、atk、def、agi、wis 之一，决定血统目标和性格书建议。攻略中为了自动行动选择的性格可能与主属性上限不同。 |
-| role | [现有入队理由](../mods/SynthesisAssist/Scripts/team_roles.lua) 的函数名或九语文案。 |
-| crown、traits、bossTrait | 饰品代号和两个可打造特性 ID。首领系别需临场选择时可另设 bossTrait。饰品只做提示。 |
+| `id` | Use a stable, unique ID containing only lowercase letters a–z. Favorites reference this ID. Assign a new ID to a distinct strategy. |
+| `mode`, `magic` | Choose `coop`, `pve` or `pvp`. Set `magic` to `true` to include the team in the mage filter. |
+| `guide`, `checked` | Use an approved GameWith, Game8 or ggene URL and the latest manual review date in `YYYY-MM-DD` format. |
+| `adapted` | Set to `true` when the source gives only core talents and the assistant supplies other talents or party members. |
+| `title`, `tip` | For new teams, supply `zh-Hans`, `zh-Hant`, `en`, `ja`, `ko`, `de`, `fr`, `es` and `it`. In a tip, `{1}` identifies the first member and `{a216}` identifies a move. When reusing existing translations, keep the referenced talents and member order consistent. |
+| `members` | List two to four monsters in deployment order. S uses one slot and L uses two. The total must be four slots. |
+| `species`, `size`, `skills` | Use Japanese lookup keys from the [local name table](../mods/SynthesisAssist/Scripts/local_names.lua). Set size to `S` or `L` and choose three distinct talent trees per member. |
+| `focus` | Choose `hp`, `mp`, `atk`, `def`, `agi` or `wis` to set the lineage target and personality book advice. A guide may favor a different personality for automated actions. |
+| `role` | Use a function name from the [role library](../mods/SynthesisAssist/Scripts/team_roles.lua) or provide localized text in all nine languages. |
+| `crown`, `traits`, `bossTrait` | Supply the accessory code and two distinct craftable trait IDs. Check for duplicates with innate traits. Use `bossTrait` when the player must choose the boss family for the encounter. The accessory is a recommendation. |
 
-## 3. 预览、写入和验证
+## 3. Preview, apply and verify
+
+Preview the change first.
 
 ```powershell
 python -X utf8 -B tools/synthesis_teams.py import-json build/team-patch.json
+```
+
+After reviewing the diff, apply the patch and verify the generated [offline catalog](../mods/SynthesisAssist/Scripts/team_catalog.lua). The importer preserves unlisted teams and leaves game saves untouched.
+
+```powershell
 python -X utf8 -B tools/synthesis_teams.py import-json build/team-patch.json --write
 python -X utf8 -B tools/synthesis_teams.py check
 python -B -m unittest discover -s tests -p "test_team*.py"
 python -B -m unittest discover -s tests -p test_build_teams.py
 ```
 
-第一次仅打印差异。确认后加 `--write` 更新记录和 [离线表](../mods/SynthesisAssist/Scripts/team_catalog.lua)，其他队伍及玩家存档不受影响。直接编辑 JSON 后用 `python -B tools/synthesis_teams.py build` 重建。新增阵容后核对模式筛选数量、技能来源、队名宽度、手柄顺序及说明书。完成所有页面的复核后，才可用成功的完整报告更新 [比对基准](../data/synthesis_sources.json)。单队报告或联网失败时保留原基准。
+If you edited the source JSON directly, run `python -B tools/synthesis_teams.py build` before verification. Check mode counts, talent sources, team name widths, controller order and the [player guide](synthesis-assist.md).
 
-新域名或路径需要同时维护检查器 GUIDE 和游戏内 [地址校验](../mods/SynthesisAssist/Scripts/team_guide.lua)。网页只提供资料，禁止将网页脚本写入模组。打包使用 `python -B tools/package.py --mod SynthesisAssist`。
+Update the [comparison baseline](../data/synthesis_sources.json) only after reviewing every page and obtaining a complete report without fetch or parsing failures. Keep partial reports separate. For a new domain or path, update both `GUIDE` in the [source checker](../tools/check_team_sources.py) and the [in-game URL validator](../mods/SynthesisAssist/Scripts/team_guide.lua). Treat the pages as reference material and keep web scripts out of the mod.
+
+Follow the [development and acceptance standard](mod-standard.md) before packaging with `python -B tools/package.py --mod SynthesisAssist`.

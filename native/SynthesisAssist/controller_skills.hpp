@@ -156,8 +156,8 @@ const char* selectSkillsForFinal(Ptr base,Ptr save,Ptr root,const FinalChoice& p
     Ptr selection=0,current=0;
     if (!finalSelection(base,state.control,selection,current) || current!=state.child)
         return "provisional child differs from active selection";
-    if (auto error=checkFinalParents(base,save,selection,preview)) return error;
-    if (auto error=checkFinalParents(base,save,state.model+0x28,preview)) return error;
+    if (auto error=checkFinalParents(base,save,selection,preview,species)) return error;
+    if (auto error=checkFinalParents(base,save,state.model+0x28,preview,species)) return error;
     U64 uid{};
     int partA=0,partB=0;
     std::string kind;

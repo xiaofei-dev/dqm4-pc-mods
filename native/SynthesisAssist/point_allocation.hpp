@@ -8,6 +8,16 @@ static_assert(sizeof(SkillSlot)==12 && sizeof(SkillBank)==40);
 struct SlotSpend {std::string key; int points{},add{},numeric=-1;};
 struct ParentSpend {U64 id{}; int unspent{}; std::vector<SlotSpend> trees;};
 struct SpendPlan {ParentSpend parents[2];};
+// A build may keep its own enhanced body across generations. The exception
+// is exact and asymmetric, including in the isolated SP projection.
+struct ParentEnhancement {
+    unsigned maxPlus=0;
+    U64 body=0;
+    unsigned bodyPlus=0;
+    bool permits(U64 id,unsigned plus) const {
+        return body && id==body ? plus==bodyPlus : plus<=maxPlus;
+    }
+};
 struct ProjectedParent {
     alignas(16) std::array<unsigned char,0x140> object{};
     Ptr live{};
@@ -143,7 +153,7 @@ bool planSkillBank(ProjectedParent& p,ParentSpend& request,TextFor name,Ptr tabl
     return true;
 }
 bool prepareSpend(Ptr base,Ptr save,Ptr a,Ptr b,SpendPlan& plan,TextFor skill,
-                  ProjectedParent (&projected)[2],SpendingMethods& methods,unsigned maxPlus=0) {
+                  ProjectedParent (&projected)[2],SpendingMethods& methods,ParentEnhancement limits={}) {
     Ptr table;
     U64 teams[8]{};
     if (!read(save+0x10,teams) || !spendingMethods(base,methods,table)) return false;
@@ -155,7 +165,7 @@ bool prepareSpend(Ptr base,Ptr save,Ptr a,Ptr b,SpendPlan& plan,TextFor skill,
         if (!live || !copy(live,p.object.data(),p.object.size())) return false;
         auto* data=p.object.data();
         if (field<Ptr>(data,0)!=base+0x98b9de8 || field<U64>(data,0x70)!=request.id ||
-            data[0xc8]!=0 || (field<unsigned>(data,0xc0)^field<unsigned>(data,0xc4))>maxPlus) return false;
+            data[0xc8]!=0 || !limits.permits(request.id,field<unsigned>(data,0xc0)^field<unsigned>(data,0xc4))) return false;
         p.live=live;
         std::memcpy(&p.before,data+0x98,sizeof(p.before));
         if (!planSkillBank(p,request,skill,table,methods)) return false;

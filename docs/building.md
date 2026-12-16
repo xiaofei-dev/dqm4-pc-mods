@@ -14,6 +14,12 @@ To test another copy of Mod Hub, append `--hub-scripts "C:\path\to\ModHub\Script
 
 Run `python tools/review_source.py --report build/source-audit.json` to record file hashes, line counts, Lua imports and the line numbers of selected input, file and Hub calls. Create the build folder first. Use the report to locate code for manual review.
 
+## Randomized Synthesis Assist checks
+
+Run the [eleven scenario groups](synthesis-random-tests.md) after the fixed regressions. Use a known seed first, then a fresh range and a new report file. The runner works on source files or on scripts from an extracted archive. It does not need a running game.
+
+Run the [large roster and menu tests](synthesis-validation-3.2.14.md#repeat-the-public-tests) separately to check repeated F6 searches, cache invalidation and widget cleanup. Compare both sides of the 240-parent boundary.
+
 ## Packages
 
 Run from the repository root with Python 3.10 or newer:
@@ -27,9 +33,15 @@ The first command verifies archive paths and bytes, guide versions, README links
 
 For a single mod, add `--mod GamePace`, `--mod MinimapExplorer`, `--mod SynthesisAssist` or `--mod PartySwap`. The packager rejects missing or unexpected native helpers, invalid UTF-8 and common encoding artifacts. It verifies a staged ZIP against the source tree before replacing the previous download.
 
+### Documentation-only revisions
+
+For a published version, preserve the original ZIP. Register the archive stem, runtime version and next documentation revision in `DOC_REVISIONS` in [the packager](../tools/package.py). The suffix `-docs.1` identifies the first revision of the bundled instructions. A new runtime version starts with the normal filename again. Register a separate entry for an optional launcher if its instructions also changed.
+
+Edit the English source in `docs/`. Update the download names, README links, version history and audit checksums. Rebuild only the affected archives and verify that all files other than the guide or launcher README match the original archive byte for byte. Keep the existing launcher executable for a documentation-only revision. Run `python tools/check_release.py` to verify both the package identities and the documentation links.
+
 ## Regression tests
 
-For Synthesis Assist UI changes, use the [UI/UX specification (中文)](synthesis-ui-ux.md) and its [acceptance checklist](synthesis-ui-ux.md#13-回归验收). With Mod Hub scripts configured, `test_mouse_panel.py` runs the catalog layout checks against the same mock widgets as the interaction tests. To generate a browsable copy of the specification in `build/`, run `./tools/render_synthesis_ui.ps1` in PowerShell 7.
+For Synthesis Assist UI changes, use the [UI/UX specification](synthesis-ui-ux.md) and its [acceptance checklist](synthesis-ui-ux.md#13-regression-and-acceptance-checks). With Mod Hub scripts configured, `test_mouse_panel.py` runs the catalog layout checks against the same mock widgets as the interaction tests. To generate a browsable copy of the specification in `build/`, run `./tools/render_synthesis_ui.ps1` in PowerShell 7.
 
 The workshop icons are included as PNG files. To rebuild the original vector paths, run `node tools/workshop_glyphs.cjs` with Node 22 and sharp 0.35.5. Use `--check` to compare decoded pixels.
 
@@ -65,6 +77,7 @@ On Windows, open an **x64 Native Tools Command Prompt for Visual Studio** with t
 
 ```bat
 python tools/fetch_native_deps.py
+REM For Synthesis Assist alone, replace --minhook and its path with --synthesis-only.
 python tools/build_native.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include --minhook build/deps/minhook-1.3.4
 python tools/build_pad.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include
 ```

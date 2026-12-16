@@ -424,6 +424,29 @@ function M.bind(previous, model, dispatch)
             M.page(state,state.selected)
         end
     end
+    -- An item sheet may replace itself after each use. Keep only view
+    -- coordinates, never a roster, draft, callback or stock snapshot.
+    if model.screen=="trainingItems" and previous then
+        if old and old.model.itemOrigin==model.itemOrigin and old.model.itemTarget==model.itemTarget then
+            state.itemReturn=old.itemReturn
+        elseif previous.model.screen==model.itemOrigin and previous.selected==model.itemTarget then
+            state.itemReturn={key=previous.key,mark=listMark(previous),capacity=previous.pageCapacity,
+                position=previous.listPosition,section=previous.buildSection}
+        end
+    elseif previous and previous.itemReturn and previous.itemReturn.key==key and model.selectedId
+        and previous.itemReturn.mark.selected==model.selectedId and state.selected==model.selectedId then
+        local saved=previous.itemReturn
+        local candidate={model=model,facet=saved.mark.facet,pageCapacity=saved.capacity,minSkillCost=0}
+        restoreList(candidate,saved.mark)
+        M.page(candidate,model.selectedId)
+        -- A refreshed name or facet can invalidate the old filter. In that
+        -- case keep the intended monster visible with the new model defaults.
+        if candidate.selected==model.selectedId then
+            restoreList(state,candidate)
+            state.facet,state.pageCapacity,state.listPosition=candidate.facet,saved.capacity,saved.position
+            if model.screen=="builds" then state.buildSection=saved.section end
+        end
+    end
     if model.screen=="wanted" or model.screen=="builds" then
         if previous and previous.model.screen=="routeReserves" then state.reserveReturn=listMark(previous)
         elseif old then state.reserveReturn=old.reserveReturn end
@@ -755,6 +778,7 @@ end
 
 function M.cancelPointer(group)
     group.pointerLast,group.pointerTarget,group.pendingClick=nil,nil,nil
+    group.memberRelease=nil
 end
 
 local function checked(w) return w:IsChecked() end
@@ -794,13 +818,36 @@ function M.release(group, isTrue, now, mouseDown, physical)
         return
     end
     if group.waitForRelease then
+        local release=group.memberRelease
         M.cancelPointer(group)
+        if release and (group.pointerOutside or now-release.at>.42) then release=nil end
+        -- Keep the release barrier for every action. Only an independently
+        -- pressed member selector may claim the next click, and only if its
+        -- own latch was clear before the new press. Never start another drag.
+        if release and physical==1 then
+            if not release.target then
+                for _,b in ipairs(group.buttons) do
+                    if b.dragSource and b.enabled and b.latch and b.latch~=release.control
+                        and not b.ignoreRelease and isTrue(function()
+                            return b.latch:IsHovered() and b.latch:IsPressed() and not b.latch:IsChecked()
+                        end) then
+                        release.target=b
+                        break
+                    end
+                end
+            end
+            if release.target then group.memberRelease=release end
+        end
         local stableUp=physical==0 and group.sawRelease
         group.sawRelease=physical==0
         if physical==1 or (physical~=0 and mouseDown and mouseDown()) then return end
-        local held=false
+        local held,selection=false,nil
         for _,b in ipairs(group.buttons) do
-            takeClick(b.latch)
+            local clicked=takeClick(b.latch)
+            if clicked and physical==0 and release and release.target==b and b.enabled
+                and isTrue(function() return b.latch:IsHovered() and not b.latch:IsPressed() end) then
+                selection=b.onClick
+            end
             -- Physical release can arrive before Slate's release. Do not
             -- replay a cancelled drag as a click on the unlatched button.
             b.pressed,b.armed,b.repeated,b.finished=false,false,false,false
@@ -815,6 +862,7 @@ function M.release(group, isTrue, now, mouseDown, physical)
             group.waitForRelease,group.sawRelease=nil,nil
             if physical~=-1 then group.pointerOutside=nil end
             group.pointerLast=physical
+            return selection
         end
         return
     end

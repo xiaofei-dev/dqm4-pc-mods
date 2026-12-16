@@ -1,595 +1,616 @@
-# 合成助手 UI/UX 开发规范
+# Synthesis Assist UI and UX specification
 
-**适用范围**　Synthesis Assist · Windows / UE4SS / Mod Hub · 基线 3.2.11，Build 115
+**Scope**  Windows, UE4SS and Mod Hub. The current baseline is Synthesis Assist 3.2.14, build 118.
 
-**目标**　玩家看完右边的说明，回到左边时还能找到刚才那一行。连续操作时，鼠标可以停在原处，手柄能沿相同路径到达相同操作。
+**Design goal**  Players should always be able to find the row they were inspecting after reading the details. Repeated actions should keep the mouse target in place and use a predictable controller path.
 
-[01 使用方法](#01-使用方法) · [02 页面结构](#02-页面结构) · [03 窗口与分栏](#03-窗口与分栏) · [04 视觉语言](#04-视觉语言) · [05 通用组件](#05-通用组件) · [06 图鉴与预留](#06-图鉴与预留) · [07 毕业制作](#07-毕业制作) · [08 配对与技能](#08-配对与技能) · [09 输入与焦点](#09-输入与焦点) · [10 状态与安全](#10-状态与安全) · [11 文案与多语言](#11-文案与多语言) · [12 实现路径](#12-实现路径) · [13 回归验收](#13-回归验收) · [14 变更模板](#14-变更模板)
+[01 Using this specification](#01-using-this-specification) · [02 Page structure](#02-page-structure) · [03 Windows and columns](#03-windows-and-columns) · [04 Visual design](#04-visual-design) · [05 Shared components](#05-shared-components) · [06 Monsterpedia and reserves](#06-monsterpedia-and-reserves) · [07 Monster builds](#07-monster-builds) · [08 Pairs and talents](#08-pairs-and-talents) · [09 Input and focus](#09-input-and-focus) · [10 State and safety](#10-state-and-safety) · [11 Copy and localization](#11-copy-and-localization) · [12 Implementation guide](#12-implementation-guide) · [13 Regression and acceptance checks](#13-regression-and-acceptance-checks) · [14 Change template](#14-change-template)
 
-## 01 使用方法
+## 01 Using this specification
 
-同时执行[四个 Mod 的制作与验收规范](mod-standard.md)。原版 Mod Hub 1.3.2 更换语言时可能回到首个设置页，仍须保留选项值。检查 F4 改绑、Ctrl+F9 诊断、切换窗口、暂停与恢复。扫描或批量合成时，同帧更改其他快捷键仍须响应已经按下的 F8 急停。恢复或另开批次时，旧按键和旧确认一律失效。
+Apply the [development and acceptance standards for all four mods](mod-standard.md) alongside this specification. The stock version of Mod Hub 1.3.2 may return to the first settings page when the language changes. It must preserve the option values. Test rebinding **F4**, running **Ctrl+F9** diagnostics, switching windows, pausing and resuming. During a scan or batch synthesis, an **F8** emergency stop must still take effect if another shortcut changes in the same frame. Discard pending input and previous confirmations when resuming or starting a new batch.
 
-本规范面向设计、开发和测试。玩家操作和游戏机制以[使用指南](synthesis-assist.md)及当前业务模型为准。下文的**必须**是改版验收条件，**建议**是新增页面的默认做法，**基线**是当前代码中的可调整数值。变更基线时一起更新对应示例和测试。文中的尺寸均为 UMG 设计单位，字号为字体设置值。
+This specification is for designers, developers and testers. For player actions and game mechanics, follow the [player guide](synthesis-assist.md) and the current application logic. **Must** marks a requirement for accepting a redesign. **Recommended** marks the default approach for new pages. A **baseline** is an adjustable value in the current code. Update the corresponding examples and tests whenever a baseline changes. Dimensions use UMG design units unless otherwise specified. Font sizes are the values in the font settings.
 
-| 要做的事 | 先看 | 首先打开 |
+| Task | Read first | Start with |
 |---|---|---|
-| 新增菜单、改分栏 | 02、03、12 | [workshop_ui.lua](../mods/SynthesisAssist/Scripts/workshop_ui.lua) 与 [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) |
-| 增加列表字段、改头像 | 05、06 | [mouse_panel.lua](../mods/SynthesisAssist/Scripts/mouse_panel.lua) 的 `goalPitch` 和 `search_view.goalDeck` |
-| 改毕业卡片或拖放 | 07、09 | [build_browser.lua](../mods/SynthesisAssist/Scripts/build_browser.lua) 、[team_members.lua](../mods/SynthesisAssist/Scripts/team_members.lua) 和 [drag_preview.lua](../mods/SynthesisAssist/Scripts/drag_preview.lua) |
-| 新增开关、状态或按钮 | 04、05、10、11 | [glass_workshop.lua](../mods/SynthesisAssist/Scripts/glass_workshop.lua)、[pad_focus.lua](../mods/SynthesisAssist/Scripts/pad_focus.lua) |
-| 排查闪烁、误触、回跳 | 09、10、12 | [detail_region.lua](../mods/SynthesisAssist/Scripts/detail_region.lua) 与 `search_view.selectRow` |
-| 提交前自查 | 13、14 | [构建与测试](building.md) 和 [实机清单](release-audit.md) |
+| Add a menu or change the column layout | 02, 03, 12 | [workshop_ui.lua](../mods/SynthesisAssist/Scripts/workshop_ui.lua) and [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) |
+| Add a list field or change portraits | 05, 06 | `goalPitch` in [mouse_panel.lua](../mods/SynthesisAssist/Scripts/mouse_panel.lua) and `search_view.goalDeck` |
+| Change build cards or drag and drop | 07, 09 | [build_browser.lua](../mods/SynthesisAssist/Scripts/build_browser.lua), [team_members.lua](../mods/SynthesisAssist/Scripts/team_members.lua) and [drag_preview.lua](../mods/SynthesisAssist/Scripts/drag_preview.lua) |
+| Add a switch, state or button | 04, 05, 10, 11 | [glass_workshop.lua](../mods/SynthesisAssist/Scripts/glass_workshop.lua) and [pad_focus.lua](../mods/SynthesisAssist/Scripts/pad_focus.lua) |
+| Investigate flicker, accidental activation or unexpected jumps | 09, 10, 12 | [detail_region.lua](../mods/SynthesisAssist/Scripts/detail_region.lua) and `search_view.selectRow` |
+| Check a change before submission | 13, 14 | [Build and test instructions](building.md) and the [in-game checklist](release-audit.md) |
 
-### 五条必须遵守的规则
+### Five mandatory rules
 
-1. **同一窗口、同一页面，布局由容器决定。** 切换分类、选中行、持有量、匹配结果、输入设备和贴图加载状态时，保持分栏、字号、行距和常用操作位置。
-2. **保留信息，按使用顺序分层。** 列表负责找对象，详情首屏回答“还差什么、下一步做什么”，方案树、技能或资料页解释原因。收起后必须有明确入口找回完整内容。
-3. **浏览和写入分开。** 移动焦点、选行、点推荐头像、筛选、返回均不得替换制作方案或启动合成。写入必须有清楚的操作对象和结果。
-4. **同一操作同时考虑鼠标和手柄。** 拖拽提供按钮路径。悬停提示提供手柄或详情路径。按下和松开最多触发一次操作。
-5. **空、未知、未扫描、不可用和已完成分别表达。** 保留原来的空间，给出原因和下一步。数据缺失时不能显示为完成、清零或允许消耗。
+1. **Let the container determine the layout for each page and window size.** Keep column widths, font sizes, row spacing and frequent actions in place when the category, selected row, number owned, search results, input device or texture loading state changes.
+2. **Keep all information available and present it in the order players need it.** Use the list to find an item. Show what is missing and what to do next at the top of the details, before the player scrolls. Explain why in the plan tree, talent view or reference page. Give players a clear way to reopen any collapsed content.
+3. **Keep browsing separate from making changes.** Moving focus, selecting a row, clicking a recommended monster's portrait, filtering or going back must never replace a build plan or start synthesis. Every action that changes data must make its target and outcome clear.
+4. **Support both mouse and controller for every action.** Provide a button alternative for drag and drop. Make hover hints accessible from the controller or the details. A single press and release may trigger at most one action.
+5. **Distinguish empty, unknown, unscanned, unavailable and completed states.** Keep the space allocated to each item. Explain the state and give the next step. Missing data must never imply completion, a zero count or permission to consume a resource.
 
-## 02 页面结构
+## 02 Page structure
 
-### 固定区域和滚动区域
+### Fixed and scrolling regions
 
 ```text
-窗口
-├─ 标题区      名称和版本        手柄提示区       主题 / 上次批次 / 指南 / 关闭
-├─ 主导航      配对预览          配对规则         技能             怪物          预留
-├─ 子导航      当前模块的固定入口，按模块需要出现
-├─ 工具区      搜索 / 筛选 / 批量操作，预留当前页面需要的行数
-├─ 内容区
-│  ├─ 左侧     列表标题或分类 → 列表 → 翻页和说明
-│  └─ 右侧     对象标题 → 进度或页签 → 可滚动正文 → 常用操作
-└─ 窗口底部    规则摘要或返回                         当前任务操作
+Window
+├─ Title bar       Name and version    Controller hints    Theme / Last batch / Guide / Close
+├─ Main tabs       Pairs    Pairing rules    Talents    Monsters    Reserves
+├─ Secondary tabs  Fixed destinations for the current module, shown as needed
+├─ Toolbar         Search / filters / batch actions, with space for the rows this page needs
+├─ Content
+│  ├─ Left         List heading or categories → list → page controls and notes
+│  └─ Right        Item heading → progress or tabs → scrollable body → frequent actions
+└─ Footer          Rule summary or Back                    Actions for the current task
 ```
 
-**必须**在同一页面内保持主导航顺序和按钮语义。主模块切换可以改变内容结构。配对预览、图鉴树、毕业卡片各自有适合任务的分栏。禁止根据某只怪物的名称长度、当前行数或详情多少临时改变列宽。
+The order of the main tabs and the purpose of each button **must** stay consistent within a page. Switching modules can change the content layout. The pair preview, Monsterpedia plan tree and build cards each use columns suited to their tasks. Never change column widths to fit a monster's name, the current number of rows or the amount of detail available.
 
-| 主入口 | 固定顺序或内容 | 约束 |
+| Destination | Fixed order or content | Requirements |
 |---|---|---|
-| 配对预览 | 本批统计、筛选、配对列表、子代详情、核对 | 勾选和查看分开。无配对给出原因和可调整的规则 |
-| 配对规则 | 亲本条件、固定预留开关、普通配对排序 | 同类选项共用标签、说明和控件列。调整排序保持当前项可见 |
-| 技能 | 技能目标、培养步骤 | 无目标时培养步骤保留位置并禁用 |
-| 怪物 | 图鉴目标、毕业制作、已完成、怪物设置 | 剧透授权覆盖整个模块。未同意时不展示图鉴和预设内容 |
-| 预留 | 毕业和图鉴预留、技能预留、已锁亲本 | 图鉴与毕业材料可以按来源筛选，共用个体只计一次。未确认剧透时先打开技能预留 |
-| 上次批次、指南、资料页、方案树 | 从当前上下文打开，再退回原处 | 查看记录不会继续执行。返回还原选中对象、滚动位置和未提交编辑 |
+| Pairs | Batch totals, filters, pair list, offspring details, review | Keep checking a pair separate from inspecting it. If there are no pairs, explain why and identify the rules the player can adjust. |
+| Pairing rules | Parent filters, switches under Fixed reserve order, Ordinary pair order | Align labels, descriptions and controls in shared columns for related options. Keep the current item visible while reordering. |
+| Talents | Talent goal, Breeding steps | With no goal selected, keep Breeding steps in place and disable it. |
+| Monsters | Monsterpedia goals, Monster builds, Completed, Monster settings | Spoiler consent applies to the entire module. Hide Monsterpedia entries and presets until the player opts in. |
+| Reserves | Build & dex reserves, Talents, Locked parents | Let players filter build and Monsterpedia ingredients by source. Count a shared individual only once. Open Talents first if the player has yet to accept spoilers. |
+| Last batch, Guide, reference pages, Plan tree | Open from the current view and return to it | Viewing history must never resume a batch. Going back restores the selected item, scroll position and uncommitted edits. |
 
-**滚动归属**　分页列表以翻页为主，同一列表不再嵌套纵向滚动。毕业制作的槽位与队伍列表共用左侧滚动区，顶部槽位始终可达。右侧正文独立滚动。浮层只接收属于本层的输入。
+**Scrolling** follows the region that owns the content. Use page controls for paginated lists and avoid nested vertical scrolling within the same list. In Monster builds, the slots and team list share the left scroll area. Players must always be able to reach the slots at the top. The body on the right scrolls independently. Each overlay handles only input directed to that layer.
 
-## 03 窗口与分栏
+## 03 Windows and columns
 
-### 逻辑尺寸
+### Logical dimensions
 
-以 [mouse_panel.lua](../mods/SynthesisAssist/Scripts/mouse_panel.lua) 的 `slotSize / window / dragWindow` 及 [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) 的 `placeWindow` 为准。下文用 **W、H** 表示窗口设计宽高，视口宽高是游戏输出尺寸。
+Use `slotSize`, `window` and `dragWindow` in [mouse_panel.lua](../mods/SynthesisAssist/Scripts/mouse_panel.lua) and `placeWindow` in [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) as the reference. **W** and **H** denote the window's design width and height. Viewport width and height refer to the game's output dimensions.
 
-| 项目 | 基线 | 验收 |
+| Property | Baseline | Acceptance criteria |
 |---|---|---|
-| 初始尺寸 | 920 × 560 | 主菜单、弹层返回、同页选行不重置玩家调整后的窗口 |
-| 常规最小尺寸 | 760 × 440 | 可用空间更小时按视口限制。宽高各预留 24 个视口像素的总余量 |
-| 宽窗样本 | 1140 × 670 | 额外空间用于列宽或行数。不能按条目数放大头像 |
-| 边缘与角拖柄 | 边 7，角 16 | 拖动一边时对边固定，不允许另一侧跳动 |
-| 缩放 | `max(1, min(视口宽/1664, 视口高/936))` 再受可用宽高约束 | 统一由窗口层除以 DPI。组件使用逻辑单位，指针命中与绘制采用同一坐标系 |
+| Initial size | 920 × 560 | Preserve the player's window adjustments when visiting the main menu, returning from a dialog or selecting another row on the same page. |
+| Normal minimum size | 760 × 440 | If less space is available, fit the window to the viewport. Leave a total of 24 viewport pixels free along each axis. |
+| Wide window example | 1140 × 670 | Use extra space for wider columns or more rows. Never scale portraits based on the item count. |
+| Resize handles | 7 on edges, 16 at corners | Keep the opposite edge fixed while dragging an edge. It must never jump. |
+| Scale | `max(1, min(viewportWidth/1664, viewportHeight/936))`, then limit the result to the available width and height | Divide by the DPI scale at the window level. Use logical units for components and the same coordinate system for pointer hit testing and drawing. |
 
-### 右栏宽度
+### Right column width
 
-设 `Δ = W - 920`。右栏取整，左栏分配剩余空间。下面是**右侧卡片外框**宽度，未扣卡片内边距。
+Let `Δ = W - 920`. Round the right column width down to a whole unit and give the remaining space to the left column. The values below measure the **outer width of the right card**, including its padding.
 
-| 页面 | 计算方式 | W 760 | W 920 | W 1140 |
+| Page | Formula | W 760 | W 920 | W 1140 |
 |---|---|---:|---:|---:|
-| 图鉴、预留双栏 | `min(floor(578 + Δ × 0.5), W - 368)` | 392 | 552 | 688 |
-| 毕业制作 | `floor(439 + Δ × 0.5)` | 359 | 439 | 549 |
-| 配对预览双栏 | `floor(383 + Δ × 0.5)` | 303 | 383 | 493 |
-| 技能目标、技能预留、已锁亲本、毕业编辑的怪物 / 技能 / 血统 | `floor(353 + Δ × 0.5)` | 273 | 353 | 463 |
-| 方案树 | `min(W - 288, floor(578 + Δ × 0.65))` | 472 | 578 | 721 |
+| Two-column Monsterpedia and reserve views | `min(floor(578 + Δ × 0.5), W - 368)` | 392 | 552 | 688 |
+| Monster builds | `floor(439 + Δ × 0.5)` | 359 | 439 | 549 |
+| Two-column pair preview | `floor(383 + Δ × 0.5)` | 303 | 383 | 493 |
+| Talent goal, talent reserves, Locked parents and the monster, talent and lineage pages in the build editor | `floor(353 + Δ × 0.5)` | 273 | 353 | 463 |
+| Plan tree | `min(W - 288, floor(578 + Δ × 0.65))` | 472 | 578 | 721 |
 
-注意图鉴右栏的 578 是计算起点。默认窗口受左栏空间限制后实际为 552。配对筛选还要从窗口宽度扣除外框 32、栏间距 14、列表内边距 12 和右栏宽度。直接拿全窗宽度分六格，会让末项“进化”越过边框。
+The Monsterpedia calculation starts at 578. At the default window size, the space required for the left column limits the right column to 552. For the pair filters, subtract the frame (32), column gap (14), list padding (12) and right column width from the window width. Dividing the full window width into six cells would push the last filter, **Evolution**, past the border.
 
-### 尺寸变化允许影响哪些内容
+### What can change when the window is resized
 
-| 条件 | 允许变化 | 保持不变 |
+| Condition | Allowed changes | What must stay the same |
 |---|---|---|
-| W ≥ 840 / W ≥ 920 | 五项主导航 / 子导航和规则栏可加图标 | 入口顺序、动作 ID、点击范围归属 |
-| W < 1000 | 工作区标题和手柄提示分行 | 切换到手柄时不新增一行推挤内容 |
-| H ≥ 480 | 图鉴列表下方显示提示 | 翻页区不因筛选消失。拉高不能损失一行 |
-| H < 510 | 毕业和技能使用紧凑标题 | 仍保留页签、详情与操作入口 |
-| W ≥ 900 且 H ≥ 550 | 满足模型条件的配对预览显示扩展工具栏 | “更多 / 收起”保留原位 |
-| H ≥ 600 | 主导航增高，操作区可加间距 | 控件顺序不变 |
-| W ≥ 980 且 H ≥ 650 | 宽松配对行距从 52 增至 60 | 同一尺寸的所有配对筛选共用行距 |
+| W ≥ 840 / W ≥ 920 | The first threshold allows icons on the five main tabs. The second also allows icons on secondary tabs and the rules bar. | Keep the destinations in order, preserve action IDs and keep each hit area assigned to the same control. |
+| W < 1000 | Place the workspace title and controller hints on separate lines. | Switching to a controller must never add a line that pushes the content down. |
+| H ≥ 480 | Show a hint below the Monsterpedia list. | Filtering must leave the page controls in place. A taller window must never reduce the number of visible rows. |
+| H < 510 | Use compact headings for Monster builds and Talents. | Keep tabs, details and actions accessible. |
+| W ≥ 900 and H ≥ 550 | Show the expanded pair preview toolbar when the model allows it. | Keep the control for showing more options or collapsing them in the same position. |
+| H ≥ 600 | Increase the height of the main tabs. The action area can use more spacing. | Preserve the order of the controls. |
+| W ≥ 980 and H ≥ 650 | Increase the row pitch in the spacious pair list from 52 to 60. | At a given window size, use the same row pitch for every pair filter. |
 
-新增断点时测试阈值前后各 1 个单位。不得用“恰好有 4 条记录”“当前角色被锁定”作为断点。
+Test each new breakpoint one unit below and one unit above the threshold. Never use data conditions such as “exactly 4 records” or “the current character is locked” as breakpoints.
 
-## 04 视觉语言
+## 04 Visual design
 
-保持深蓝玻璃外框、金色主操作、青绿色当前选择、浅色或深色阅读卡片。主题切换以详情阅读面为主。主题按钮显示可切换到的主题，宽度取两态较大值。
+Keep the dark blue glass frame, gold primary action, teal selection and light or dark reading cards. Theme changes mainly affect the details area. Label the theme button with the theme it will switch to and size it for the wider of the two labels.
 
-### 颜色角色
+### Color roles
 
-颜色通过 `ui.art.details(light)` 获取。下表是源代码中的 sRGB 字节色值，供设计对照。绘制时走 `srgb` 转为 Slate 线性颜色一次。新增颜色需要同时考虑浅色、深色和原生回退。
+Get colors from `ui.art.details(light)`. The table lists the sRGB byte values from the source for design reference. When drawing, use `srgb` to convert each color to a linear Slate color exactly once. Check new colors against the light theme, dark theme and native fallback.
 
-| 角色 | 深底 | 浅底 | 用途 |
+| Role | Dark background | Light background | Use |
 |---|---|---|---|
-| `title` | #F9FBFC | #112742 | 名称、主要标题 |
-| `text` | #E6EEF2 | #1D3148 | 正文、可读说明 |
-| `hint` | #B5C9D3 | #5F4C33 | 辅助说明、数据来源 |
-| `value` | #A9D7E8 | #1E517A | 预计次数、关键数值 |
-| `accent` | #70E4E1 | #0D7472 | 当前项、定位标记 |
-| `ok` | #9FD7BB | #0B6553 | 已满足项，配合对勾或文字 |
-| `warn` | #F3BC8E | #92411A | 缺口、不确定性、需人工处理 |
+| `title` | #F9FBFC | #112742 | Names and main headings |
+| `text` | #E6EEF2 | #1D3148 | Body text and explanations |
+| `hint` | #B5C9D3 | #5F4C33 | Supporting notes and data sources |
+| `value` | #A9D7E8 | #1E517A | Estimated counts and key values |
+| `accent` | #70E4E1 | #0D7472 | Current item and position markers |
+| `ok` | #9FD7BB | #0B6553 | Met requirements, paired with a check mark or text |
+| `warn` | #F3BC8E | #92411A | Shortages, uncertainty and cases that need manual action |
 
-`primary` 是金色主按钮，`selected` 是薄荷色选项，`rowSelected` 是当前列表行，`danger / remove` 用于删除、覆盖或消耗。选中、高亮焦点、已勾选、保护和已完成是五种不同含义。颜色旁必须有轮廓、选中条、图标或明确文字。禁用时保留可辨识的标签和原因。
+Use `primary` for the gold primary button, `selected` for a mint-colored option and `rowSelected` for the current list row. Use `danger` or `remove` for actions that delete, overwrite or consume something. Selection, focus, a checked item, protection and completion have five distinct meanings. Always pair color with an outline, selection bar, icon or explicit text. Disabled controls must retain a legible label and explain why they are unavailable.
 
-### 字号、间距与资源
+### Type, spacing and assets
 
-| 对象 | 基线 |
+| Element | Baseline |
 |---|---|
-| 图鉴标题、普通按钮与输入、列表、说明 | 17、14、12、10–11。小字仅作辅助，关键信息同时在详情提供 |
-| 图鉴左行与右标题 | 头像外格 26 / 42。内图由 `medallion` 扣除两侧留白，缺图保留等大占位 |
-| 按钮装饰 | 前图标 15、尾图标 14、键帽字 10。键帽与标签间距常用 6 |
-| 圆角 | 外框 19、卡片 12、条带 9、常规按钮 8、列表行 5 |
-| 建议间距 | 行内 4–6、相邻操作 8、卡片内侧 12、双栏间距 14。沿用所在容器，不逐行微调 |
+| Monsterpedia heading, standard buttons and inputs, lists, notes | Use 17 for the heading, 14 for buttons and inputs, 12 for lists and 10–11 for notes. Reserve small text for supporting information. Repeat key information in the details. |
+| Monsterpedia list row on the left and heading on the right | Use outer portrait cells of 26 and 42 respectively. `medallion` subtracts padding on both sides to size the image. Keep an equal-sized placeholder if the image is missing. |
+| Button decoration | Use 15 for the leading icon, 14 for the trailing icon and 10 for keycap text. The usual gap between a keycap and label is 6. |
+| Corner radii | Use 19 for the frame, 12 for cards, 9 for strips, 8 for standard buttons and 5 for list rows. |
+| Recommended spacing | Allow 4–6 within a row, 8 between adjacent actions, 12 inside cards and 14 between columns. Follow the container's spacing consistently across rows. |
 
-保留游戏复合字体和本地化字形。只对兼容的 Roboto 字体设置 Regular / Bold。图标、徽章、背景和高亮装饰不接管点击。贴图或模糊不可用时回退原生控件与文字。保护类开关两态都使用原生样式，避免旧纹理残留。按压与普通态使用相同内边距，左右 2、上下 1。
+Preserve the game's composite fonts and localized glyphs. Apply Regular and Bold only to compatible Roboto fonts. Icons, badges, backgrounds and decorative highlights must let clicks pass through. Fall back to native controls and text if textures or blur are unavailable. Use native styling in both states of protection switches to prevent old textures from lingering. Keep padding identical in the normal and pressed states, with 2 on each side and 1 above and below.
 
-来源见 [glass_workshop.lua](../mods/SynthesisAssist/Scripts/glass_workshop.lua)、[panel_skin.lua](../mods/SynthesisAssist/Scripts/panel_skin.lua) 和 [图标生成器](../tools/workshop_glyphs.cjs)。新增字形检查 64 × 64、RGBA、透明四角、白色笔画与主题着色。纹理缓存只在当前窗口生命周期内使用。
+See [glass_workshop.lua](../mods/SynthesisAssist/Scripts/glass_workshop.lua), [panel_skin.lua](../mods/SynthesisAssist/Scripts/panel_skin.lua) and the [icon generator](../tools/workshop_glyphs.cjs). Check that new glyphs are 64 × 64 RGBA images with transparent corners and white strokes, and verify that theme tinting works. Limit the texture cache to the lifetime of the current window.
 
-## 05 通用组件
+## 05 Shared components
 
-### 组件约定
+### Component conventions
 
-| 组件 | 尺寸和行为 | 需要覆盖的状态 |
+| Component | Dimensions and behavior | States to test |
 |---|---|---|
-| 主导航 | H < 600 高 30，否则 36。整块命中，文本和图标同一控件 | 当前项、可切换、不可进入 |
-| 子导航与分类 | 高 26。九语主导航、子导航、规则页签各占一行。额外长文案估宽超过可用宽度的 135% 时按整组拆两行，分类按实际宽度分行 | 未选、已选、禁用、无结果 |
-| 搜索栏 | 输入框高 34，右侧搜索与清空。怪物模块同尺度预留两键宽度 | 提示、编辑、已提交、无匹配、重置 |
-| 普通按钮 | 默认高 32、字 14。装饰放入同一缩放容器，保留完整命中区 | 普通、悬停、焦点、按下、禁用 |
-| 开关 | 名称和作用在左，状态在右。同组用相同高度、颜色角色、开关文案 | 开启、关闭、受条件限制。焦点靠轮廓体现 |
-| 可选行 | 行主体只选中或查看，勾选、编辑、删除为各自独立操作 | 普通、当前、已勾选、受保护、不可选 |
-| 分页 | 上一页、页码、下一页常驻原列。图鉴翻页键高 25 | 首页、末页、单页、筛选为空均保留占位 |
-| 浮动提示 | 不参加主布局计算，不吃点击，不遮住正在指向的控件 | 鼠标悬停、手柄 Y、关闭、离开、失焦 |
-| 弹窗 | 写明动作、对象、数量、后果。取消和确认位置固定 | 开启默认安全项、查看明细、取消还原、独立确认 |
-| 进度与通知 | 显示阶段、进度或耗时、取消方式。长信息可进详情 | 正在扫描、结果就绪、需重扫、中止、错误 |
+| Main tabs | When H < 600, set the height to 30. Otherwise, use 36. Make the entire tab clickable. Put the text and icon in the same control. | Current, available, inaccessible |
+| Secondary tabs and categories | Use a height of 26. In all nine languages, give the main tabs, secondary tabs and rule tabs one row each. If unusually long labels have an estimated combined width over 135% of the available width, split the group across two rows. Wrap categories according to their actual widths. | Unselected, selected, disabled, no results |
+| Search bar | Use an input height of 34, with search and clear buttons on the right. Reserve space for both buttons at the same scale in the Monsters module. | Placeholder, editing, submitted, no matches, reset |
+| Standard button | Default to a height of 32 and font size 14. Put decorations in the same scaling container and preserve the full hit area. | Normal, hover, focus, pressed, disabled |
+| Switch | Show the name and effect on the left and the state on the right. Use consistent heights, color roles and switch labels within each group. | On, off, restricted by a condition. Indicate focus with an outline. |
+| Selectable row | Use the row body only to select or inspect the item. Give checking, editing and deleting separate controls. | Normal, current, checked, protected, unavailable for selection |
+| Pagination | Keep Previous, the page number and Next in their respective columns. Monsterpedia page buttons are 25 high. | Reserve space on the first page, last page, a single page and when filtering returns no results. |
+| Floating hint | Exclude hints from the main layout calculations. Let clicks pass through and keep the control under the pointer visible. | Mouse hover, controller Y, dismissal, pointer exit, loss of focus |
+| Dialog | State the action, target, quantity and consequences. Keep Cancel and Confirm in fixed positions. | Default to the safe option on open, inspect details, restore the previous state on cancel, require separate confirmation |
+| Progress and notifications | Show the stage, progress or elapsed time, and how to cancel. Let players open details for longer messages. | Scanning, results ready, rescan required, aborted, error |
 
-### 操作区的宽度预算
+### Sizing the action area
 
-1. 枚举这个位置可能出现的所有文案，包括“加入目标 / 移除目标 / 目标已满 / 已获得”。同一语言取最大宽度，再加图标、键帽、内边距和按钮间距。
-2. 从真实父容器扣除外框、间距、其他固定控件和保留文字区。用 `mouse_panel.buttonWidth` 预估文本。它按码点区分窄字、宽字和组合符，不能替代实机字体测量。
-3. 空间不足时先简化次要装饰，再让完整按钮内容等比缩小。筛选栏必要时整组换成两行。只在视口或语言变化时重算布局。
-4. 名称可省略，详情必须能读到全名。按钮说明可移到提示或正文，危险后果、对象、数量、正负号和“至少”等限定词必须看得见。正文按语言自然换行。
+1. List every label that can appear in each position, including **Add goal**, **Remove goal**, **Goal limit reached** and **Collected**. For each language, use the widest label and add space for icons, keycaps, padding and gaps between buttons.
+2. Start with the actual parent container's width. Subtract the frame, gaps, other fixed controls and reserved text area. Estimate text width with `mouse_panel.buttonWidth`. It distinguishes narrow characters, wide characters and combining marks by code point. Verify the measurements with the in-game font.
+3. If space is tight, simplify secondary decorations first, then scale down the entire contents of the button proportionally. If necessary, split the filter group across two rows. Recalculate the layout only when the viewport or language changes.
+4. Names may be truncated if players can read the full name in the details. Button explanations can move to a hint or the body text. Keep harmful consequences, targets, quantities, plus and minus signs, and qualifiers such as “at least” visible. Wrap body text according to the conventions of each language.
 
-### 交互示例
+### Interaction example
 
-**修改前的风险**　某一行有“单对预览”时临时插入按钮，下一行没有该功能，指针下的控件变成“移除目标”。
+**Before the change**, selecting a row that supported **Preview pair** could temporarily insert that button. Moving to a row without a preview could then put **Remove goal** under the pointer.
 
-**验收方式**　在同一位置依次查看有预览、无预览、已获得、筛选为空四种状态。第一格始终是单对预览，不能用时变灰。第三格显示当前目标动作，第四格始终是扫描。手柄跳过禁用格，剩余按钮的屏幕位置不动。
+**To test the fix**, keep the pointer still while checking four states in order. Start with a row that has a preview, then select one without a preview, a collected monster and finally a filter with no results. The first slot always holds **Preview pair**, grayed out when unavailable. The third slot shows the current goal action. The fourth always holds **Scan paddock**. Controller navigation skips disabled slots while the remaining buttons stay in their original positions.
 
-## 06 图鉴与预留
+## 06 Monsterpedia and reserves
 
-### 小头像负责识别，大头像负责确认
+### Use small portraits for recognition and large portraits for confirmation
 
-| 区域 | 已选取 | 未选取 | 已获得 |
+| Area | Selected | Unselected | Collected |
 |---|---|---|---|
-| 左侧第一行 | 名称、锁定标记、评级 | 名称、评级 | 名称、评级 |
-| 左侧第二行 | 剩余次数、下一步或阻塞项 | 系别、特殊来源提示 | 系别、当前持有量 |
-| 右侧标题 | 对象、评级、剩余次数 | 对象、评级、来源或估算 | 对象、评级、登记或持有信息 |
-| 右侧正文 | 任务、路线、预留、计划 | 条件、来源、可用路线 | 持有、资料、相关说明 |
-| 第三操作位 | 移除目标 | 加入目标或已满 | 已获得，禁用 |
+| Left pane, first line | Name, lock icon, rank | Name, rank | Name, rank |
+| Left pane, second line | Syntheses left, next step or obstacle | Family, note on special sources | Family, number currently owned |
+| Right pane header | Monster, rank, syntheses left | Monster, rank, source or estimate | Monster, rank, registration or ownership details |
+| Right pane body | Tasks, route, reserves, plan | Requirements, sources, available routes | Copies owned, reference information, relevant notes |
+| Third action | Remove goal | Add goal or Goal limit reached | Collected, disabled |
 
-头像外格、字号、基线、列表行高和每页容量跨三类一致。**少量条目下方可以留白**。未选取的长列表沿用紧凑行，不把少量已选项放大填满。头像迟到、加载失败或没有可显示对象时保留原格。图鉴登记与当前持有量分开，允许“已获得 · 持有 0”。
+Keep portrait frames, font sizes, baselines, row heights and rows per page consistent across all three lists. **Short lists may leave blank space below the last entry.** Use the same compact rows for both a long **Unselected** list and a handful of **Selected** entries. Keep each portrait frame in place if the image loads late, fails to load or has no monster to show. Track Monsterpedia registration separately from current ownership. **Collected · Owned 0** is valid.
 
-### 布局计算
+### Layout calculations
 
-以下为 [goalPitch](../mods/SynthesisAssist/Scripts/mouse_panel.lua) 的设计单位算法。页面基于容器计算容量，实际数据只决定填入哪几行。
+[goalPitch](../mods/SynthesisAssist/Scripts/mouse_panel.lua) uses the following calculations in design units. The container determines page capacity. The data determines which rows to fill.
 
 ```text
-H ≥ 600 时，可用高度 = H − 364
-H < 600 时，可用高度 = min(H − 356, 236)
-仅图鉴页，可用高度 = max(80, 可用高度 − 32)
-每页容量 = clamp(floor(可用高度 / 34), 2, 64)
-行距 = clamp(floor(可用高度 / 每页容量), 34, 40)
-行按钮高度 = 行距 − 2
+For H ≥ 600, availableHeight = H − 364
+For H < 600, availableHeight = min(H − 356, 236)
+On the Monsterpedia page only, availableHeight = max(80, availableHeight − 32)
+rowsPerPage = clamp(floor(availableHeight / 34), 2, 64)
+rowPitch = clamp(floor(availableHeight / rowsPerPage), 34, 40)
+rowButtonHeight = rowPitch − 2
 ```
 
-| 窗口 | 图鉴容量 | 行距 | 按钮高 | 左头像 / 右头像 |
+| Window | Monsterpedia rows per page | Row pitch | Button height | Left / right portrait |
 |---|---:|---:|---:|---|
 | 760 × 440 | 2 | 40 | 38 | 26 / 42 |
 | 920 × 560 | 5 | 34 | 32 | 26 / 42 |
 | 1140 × 670 | 8 | 34 | 32 | 26 / 42 |
 
-- 左行名称字体 12，首行容器高 16。辅助字 10，次行高 14。行距 ≥ 38 时可加 2 的行间留白。右侧标题高 46，长名只在标题格内适配。
-- 替换按钮内容后，显式清除新槽位的上下内边距。行距为 34 时，按钮高 32，扣除按钮样式上、下各 1 后，正好容纳 16 + 14 两行。两行分别在原格内等比缩小，保留整行字形。26 的头像框内图为 22 × 22，四边各留 2。
-- 图鉴四个底键顺序固定为 **单对预览 → 方案树 → 目标操作 → 扫描牧场**，高 34，间距 8。四键宽度之和最多为 `W − 246`。外框 32、说明后间距 12、三个键间距 24，最少给摘要留下 178。完整规则在提示和详情可查。
-- 评级“全部、X、S、A、B、C、D、E、F、G”支持组合筛选。清空选择或选满九级回到全部。切换分类分别保存查询、评级、页码和所选对象。刷新后对象失效时回到有效项。
-- 图鉴预留页复用卡片和标题尺寸。第二行显示预留来源、目标、等级和个体编号。查看目标按来源进入图鉴或毕业槽位。无计划和未扫描都保留搜索栏、分栏、翻页和操作位，保留各自原因。
-- 只有野外、赠送或活动来源的对象要提供来源说明。没有可用合成路线时不得给出虚假的可执行操作。定向关闭、剧透授权和毕业制作是三种独立状态，不能用一个开关推断另外两项。
+- In the left pane, use font size 12 for the name in a first line 16 units high. Use size 10 for supporting text in a second line 14 units high. At a row pitch of 38 or more, allow an optional 2-unit gap between lines. The right header is 46 units high. Fit long names within the title cell alone.
+- After replacing a button's content, explicitly clear the new slot's top and bottom padding. At a pitch of 34, the button is 32 units high. The button style uses 1 unit each at the top and bottom, leaving exactly 16 + 14 for the two lines. Scale each line down proportionally within its own cell so every glyph remains visible. In a 26-unit portrait frame, center a 22 × 22 image with 2 units on each side.
+- Keep the Monsterpedia footer buttons in the order **Preview pair → Plan tree → Goal action → Scan paddock**. Use a height of 34 and gaps of 8. The four widths together must fit within `W − 246`. Allow 32 for the frame, 12 after the summary and 24 for the three button gaps, leaving at least 178 for the summary. Keep the full rules available in tips and details.
+- Offer **All ranks**, **X**, **S**, **A**, **B**, **C**, **D**, **E**, **F** and **G**. Allow any combination of ranks. Clearing the selection or choosing all nine restores **All ranks**. Store each category's query, ranks, page and selected entry separately. If a refresh invalidates the selection, fall back to a valid entry.
+- Reuse the card and header dimensions in **Build & dex reserves**. On the second line, show the source of the reserve, goal, level and individual ID. **View goal** opens the corresponding Monsterpedia entry or build slot according to the source. With no plan or before a scan, keep the search bar, split panes, paging controls and action positions. Explain each state separately.
+- Explain how to obtain monsters available only in the wild, as gifts or through events. Never offer an executable action when no synthesis route is available. Track targeting, spoiler consent and monster builds independently. A single switch cannot determine the other two states.
 
-## 07 毕业制作
+## 07 Monster builds
 
-### 统一四种详情
+### One layout for four detail views
 
-[build_browser.frame](../mods/SynthesisAssist/Scripts/build_browser.lua) 负责外框和固定位置，[build_overview.mount](../mods/SynthesisAssist/Scripts/build_overview.lua) 负责单体内容。空槽、已保存槽位、推荐整队和推荐成员进入同一框架。
+[build_browser.frame](../mods/SynthesisAssist/Scripts/build_browser.lua) lays out the frame and fixed controls. [build_overview.mount](../mods/SynthesisAssist/Scripts/build_overview.lua) supplies the content for one monster. Use the same frame for empty slots, saved builds, recommended teams and individual members of those teams.
 
-| 从上到下 | H < 510 | H ≥ 510 | 规则 |
+| Top to bottom | H < 510 | H ≥ 510 | Rules |
 |---|---:|---:|---|
-| 标题 / 头像外格 | 41 / 35 | 43 / 43 | 主名与副行。成员提供返回队伍。空态保留图标格 |
-| 三个页签 | 23 | 26 | 概览、血统与成长、技能与饰品。等宽，间距 4 |
-| 详情正文 | 自适应 | 自适应 | 唯一纵向滚动区。三个技能格等宽，长译名在格内换行 |
-| 底部工具 / 资料 | 28 | 28 | 宽度权重 2 比 1，间隙 4。资料入口固定在右侧，空态禁用 |
+| Header / portrait frame | 41 / 35 | 43 / 43 | Show the name and a secondary line. Include **Back to team** for members. Keep the icon slot when empty. |
+| Three tabs | 23 | 26 | Give **Overview**, **Lineage & growth** and **Talents & gear** equal widths with gaps of 4. |
+| Detail body | Flexible | Flexible | Only this area scrolls vertically. Give the three talent cells equal widths and wrap long translations inside each cell. |
+| Footer tools / reference | 28 | 28 | Allocate width in a ratio of 2 to 1 with a gap of 4. Keep the reference button on the right and disable it when empty. |
 
-**概览**　优先显示对象、预计次数、当前状态、下一步和缺少的条件。保留目标技能和配队理由。已保存方案的方案树、编辑目标、能力与特性留在底部。复制和移除放在概览正文末尾，与执行区分开。
+**Overview**
 
-**血统与成长**　展示主属性、血统当前分与目标分、强化进度、建议体型和性格。六维按 HP、MP、攻击力、防御力、敏捷、智力排列。分清种族基础上限、当前个体裸值、预估值、上限和缺口。方案树区分当前血统、本批预估和后续父母或祖辈需求。等级、种子或性格书任务继续保留。
+Show the monster, estimated syntheses left, current status, next step and unmet requirements first. Include the target talents and the reason for the monster's place on the team. For saved builds, keep **Plan tree**, **Edit target** and **Stats & traits** in the footer. Place **Duplicate** and **Remove build** at the end of the scrollable overview, separate from the controls that start synthesis.
 
-当前个体与方案树使用相同的个体编号。仅有本批配方时，从实际参与的双亲中寻找唯一同种本体。无法确认时写“尚未确定本体”，已知个体但缺数据的指标写“待核验”。本批预计与毕业要求分区呈现，目标分数不使用达标色。例如本批血统 5/10，目标 10/10，两项应同时显示并标明含义。
+**Lineage & growth**
 
-**技能与饰品**　各技能可进入解锁说明。推荐装备、装备特性、固有特性、技能效果各自命名。区分 S 体型基础特性与 L 体型追加项，保留解锁等级、用途和来源。缺失共斗技能时告诉玩家获取途径，随机奖励不能写成必得。
+Show the primary stat, current and target lineage scores, enhancement progress, recommended size and personality. List the six stats in the order HP, MP, Attack, Defense, Agility and Wisdom. Distinguish the species' base caps, the individual's current unbuffed values, estimates, personal caps and shortfalls. In the plan tree, distinguish current lineage, the forecast for this batch and any parents or grandparents needed later. Keep tasks for leveling, seeds and personality books visible.
 
-### 点击与拖放
+Use the same individual ID in **Current monster** and the plan tree. If the only data available is this batch's recipe, check the two actual parents. Use the parent of the target species if exactly one matches. If the individual cannot be identified, show **No individual confirmed yet**. For a known individual, mark any missing measurements **Verify**. Give **Batch forecast** and **Build requirements** separate sections. Reserve the success color for scores already achieved. For example, display **Batch forecast · Lineage 5/10** and **Target · Lineage 10/10** together with both labels visible.
 
-- 可复用列表行共用不带选中条的底图。切换详情时用同一行对象同步更新底色、已有选中条和焦点。悬停只改变底色，手柄切换不能留下第二个选框。选中变化不切换带亮条的贴图。
-- 拖动时头像跟随指针，浮层与鼠标间隔 12 个设计单位，不拦截输入。单只头像为 40，整队头像各为 30。绿色编号表示目标槽，整队显示 1–4，无效落点显示 ×。关闭悬停说明后仍显示拖动反馈。
-- 有效落点用金色标记，暂时取消原行的选中效果。取消或失焦时还原，松手时按同一坐标系重新命中。切页、打开 Mod Hub 和关窗都要清除浮层，延迟到达的点击不执行。
-- 捕获期间复用浮层，每帧只移动和更新变化的目标。禁止遍历整页按钮或强制重排。高 DPI 下用桌面位移映射到视口，回放视口坐标停在非零位置的情况，检查从 #1 拖至 #4 时头像、落点和写入一致。
+**Talents & gear**
 
-| 起点 | 单击或手柄查看 | 拖入有效槽位 | 不拖动的路径 |
+Let players open the unlock details for each talent. Label recommended gear, gear traits, innate traits and talent effects separately. Distinguish base traits at size S from additional traits at size L. Include unlock levels, uses and sources. Explain how to obtain missing co-op talents and make clear when rewards are random.
+
+### Clicking and dragging
+
+- Cancel a drag outside the slots and immediately click another member. Even if the input loop sees no idle frame, that click should select only the new member. A delayed release from the source, a held control after focus loss or a click through Mod Hub must never apply a build.
+- Give reusable rows a shared background texture without a selection stripe. When details change, update the background color, existing stripe and focus together on the same row object. Hover changes only the background color. Gamepad navigation must leave only one selection outline. Never swap in a texture with a bright stripe when selection changes.
+- During a drag, keep the portrait overlay 12 design units from the pointer and let input pass through it. Use a portrait size of 40 for one monster or 30 per member for a team. Show the destination slot number in green, **1–4** for a team and **×** for an invalid drop. Keep this feedback visible even with hover tips off.
+- Mark valid drop targets in gold and temporarily suppress the source row's selection highlight. Restore it on cancellation or focus loss. On release, repeat the hit test in the same coordinate system. Remove the overlay when changing pages, opening Mod Hub or closing the window. Ignore delayed clicks.
+- Reuse the overlay while the pointer is captured. Each frame, move it and update only targets that changed. Never scan all buttons on the page or force a layout pass. At high DPI, map desktop displacement to viewport coordinates. Replay the case where viewport coordinates stop updating at a nonzero position. Drag from #1 to #4 and verify that the portrait, highlighted target and saved slot agree.
+
+| Starting point | Click or inspect with the gamepad | Drop on a valid slot | Without dragging |
 |---|---|---|---|
-| 推荐队名 | 看战术与成员 | 套用整队，落点编号不改变队伍顺序 | 套用队伍 |
-| 推荐成员头像 | 看该成员完整详情 | 只放入或替换一个槽位 | 成员详情底部选 #1 至 #4 |
-| 已保存槽位 | 看该槽进度 | 两个槽互换，目标为空则移动 | 概览末尾选“移动到”或“互换”对应编号。当前槽禁用，手柄可跳过 |
-| 空槽 | 显示如何添加 | 可作落点 | 选择槽位并创建方案 |
+| Recommended team name | Show tactics and members. | Apply the full team in its original order regardless of the slot number. | Choose **Apply team**. |
+| Recommended member portrait | Show full member details. | Fill or replace one slot. | Choose #1 through #4 at the bottom of the member details. |
+| Saved slot | Show progress for that slot. | Swap the two builds or move the build if the destination is empty. | At the end of **Overview**, choose **Move to** or **Swap** with the destination number. Disable the current slot and let the gamepad skip it. |
+| Empty slot | Explain how to add a build. | Accept a drop here. | Select the slot and create a build. |
 
-- [team_members.lua](../mods/SynthesisAssist/Scripts/team_members.lua) 从按下沿记录来源，位移平方达到 36 才进入拖动。按下与释放用同一坐标系。拖动时只亮有效落点。拖回原槽、拖出区域、丢失指针或失焦均不写入。释放后清理按压状态，拦截迟到的点击。
-- 单体、互换和整队分别走 `buildApplyMember`、`buildSwap`、`buildApplyTeam`。整队会替换四槽，已有方案时必须复核。取消后四槽不变。任何拖动都不能直接合成。
-- 顶部四个镜像槽是便捷落点，不能让手柄在同一槽位重复停两次。点成员返回时恢复原来的队伍和成员焦点。
-- 槽位操作按当前方案 ID 绑定焦点。换位只更改方案顺序。空槽、已保存方案、推荐成员和整队不能混用同一个回调。推荐头像缺失时保留 23 × 23 的位置和 6 的间距。
-- 成长表七列时可用宽度小于 380、八列时小于 440 就分成上下两组。上组按属性列出血统、当前值、Lv.100，下组重复属性名并列出上限、缺口和种子数。中途分列显示当前差和满级差。预计用量加 ≈，已核实无缺口显示 0，无法估算的格子显示「待核验」。
-- “收藏队伍”用于收藏预设，“喜爱个体”影响牧场保护。两者图标、文案与数据分开。对勾只采用规划器给出的同一个体结果，不能把多只同种怪的条件拼在一起。同队重复成员按个体数量分配。
+- [team_members.lua](../mods/SynthesisAssist/Scripts/team_members.lua) records the source on the initial press. Start dragging once the squared displacement reaches 36. Use the same coordinate system for press and release. Highlight only valid targets during a drag. Leave plans unchanged if the player drops on the original slot or outside the drop area, the pointer is lost or the window loses focus. On release, clear the press state and suppress delayed clicks.
+- Use `buildApplyMember` for a single member, `buildSwap` for swaps and `buildApplyTeam` for a full team. Applying a team replaces all four slots. Require review if any slot already holds a build. Canceling must leave all four slots unchanged. Dragging must never start synthesis.
+- The four tiles above the list mirror the slots as convenient drop targets. Avoid duplicate gamepad stops for the same slot. **Back to team** must restore the previous team and the member that had focus.
+- Bind focus for slot actions to the current build ID. Swapping slots changes only the order of the builds. Use separate callbacks for empty slots, saved builds, recommended members and full teams. If a recommended portrait is missing, keep its 23 × 23 space and the gap of 6.
+- Split the growth table into two stacked groups when the available width is below 380 for seven columns or below 440 for eight columns. The upper group lists lineage, current value and Lv.100 by stat. Repeat the stat names below with caps, gaps and seed counts. During leveling, give the current gap and the projected gap at maximum level separate columns. Prefix estimated quantities with **≈**, show **0** for a verified zero gap and use **Verify** when no estimate is available.
+- **Star team** saves a preset as a favorite. Marking an individual as a favorite affects paddock protection. Use separate icons, labels and data for the two actions. Each check mark must reflect the planner's result for one individual. Never combine matches from several monsters of the same species. Assign a distinct individual to each repeated member of the same team.
 
-## 08 配对与技能
+## 08 Pairs and talents
 
-| 场景 | 页面规则 | 重点回归 |
+| View | Layout and behavior | Regression checks |
 |---|---|---|
-| 配对预览 | 保留全选及展开键。分类按实际左栏宽度分配，必要时分两行且保持顺序 | 六类末项可见。展开说明后开关留在原位。切分类不丢勾选 |
-| 子代详情 | 先看子代、目标和预计次数，再看继承、遗漏、亲本、SP 与风险 | 同页换行只更新卡片。复杂子代渲染失败回退文本，保持窗口和当前行 |
-| 配对规则 | 标题、说明、操作列对齐。说明在本行换行。共享保存和错误反馈 | 新增长译名、优先级重排、快速连续按键、离开后重新进入 |
-| 技能目标 | 搜索、SP 档位、持有筛选和列表位置稳定。查看和采用分开 | 清理项、持有和缺失技能来回切换。筛选为空时仍能清空条件 |
-| 培养步骤、预留、已锁亲本 | 当前目标与下一步优先。份数编辑位于常用操作下方，保护项标明原因 | 修改份数不推走主操作。禁用控件不可被手柄激活 |
-| 怪物设置 | 同组开关共用控件、文字和启用样式，说明文字独立 | 开启、关闭、焦点三种语义可辨识，变化后开关仍在原列 |
-| 方案树、能力与特性、抓怪指引 | 当前对象和返回路径明确。图区留出标题、图例和可读的步骤文字 | 深树、缺料、无路线、任务完成、无头像、长名称、返回原位置 |
-| 搜索进度、上次批次 | 后台搜索可显示状态，详情不抢游戏操作。历史分别标记完成、跳过、待核验 | 只读记录不会恢复执行。牧场或规则变化后重新扫描 |
-| 使用说明、链接、浮层 | 提供完整文本和返回路径。外部攻略可点按钮或地址，明确语言 | 离线仍可浏览已有资料。关闭指南恢复原选择和草稿 |
+| Pair preview | Keep **Select all** and its expand button. Size the categories to the measured width of the left pane. Wrap to two rows if necessary, preserving the order. | All six categories remain visible through the last item. Expanding the explanation leaves the toggle in place. Switching categories preserves checked pairs. |
+| Offspring details | Show the offspring, goal and estimated syntheses left first, followed by inheritance, omitted talents, parents, SP and risks. | Selecting a different row on the same page updates only the card. If a complex offspring card fails to render, fall back to text and keep the window and selected row in place. |
+| Pairing rules | Align the title, description and action columns. Wrap each description within its row. Use consistent feedback for saves and errors. | Test new long translations, reordered priorities, rapid key presses and leaving and reopening the page. |
+| Talent goal | Keep search, SP thresholds, ownership filters and the list in place. Provide separate actions to inspect and adopt a goal. | Switch repeatedly between **Cleanup + reserves**, owned talents and missing talents. Players can still clear the filters when nothing matches. |
+| Breeding steps, Reserves, Locked parents | Lead with the current goal and next step. Place the copy count editor below common actions. Give the reason for each protection. | Editing a count leaves primary actions in place. The gamepad cannot activate disabled controls. |
+| Monster settings | Use the same controls, label styles and enabled appearance for switches in a group. Keep descriptions separate. | Make on, off and focus visually distinct. Each switch stays in its column after a change. |
+| Plan tree, Stats & traits, Scouting guide | Identify the current monster and how to return. Reserve space in diagrams for the title, legend and readable step labels. | Check deep trees, missing ingredients, unavailable routes, completed tasks, missing portraits, long names and returning to the original position. |
+| Search progress, Last batch | Show background search status without taking control away from the game when displaying details. Distinguish **Completed**, **Skipped** and **Needs verification** in the history. | Viewing history must never resume synthesis. Rescan after the paddock or rules change. |
+| Guide, links, overlays | Provide the full text and a way back. Make both the button and URL open the external guide. Identify its language. | Bundled material remains available offline. Closing the guide restores the previous selection and draft. |
 
-**配对说明**　展开时或需要常驻提示时给说明单独的滚动区。适用 `pairSummaryHeight` 的高度为 42，H ≥ 600 时为 58。说明变长不能推走触发它的按钮。出现两行筛选时重新扣除实际占用高度。
+**Pair explanations**
 
-**配对预览和核对**
+Give the explanation its own scroll area when expanded or when a tip needs to stay visible. Where `pairSummaryHeight` applies, use 42 units. At H ≥ 600, increase the height to 58. A longer explanation must leave the button that opened it in place. If filters wrap to two rows, recalculate the space available by subtracting their measured height.
 
-- W < 920 时统计项上下排，标题和数量各占 16、18。更宽窗口用一行 27。增减数字位数和点开可用亲本均不得改变预览区高度。
-- 全选和重新全选按较长文案留位。没有勾选项时保留禁用的 F9 和原位 F6。占位只在视图层创建，不生成执行指令。分类筛空时依然按整个批次的勾选状态决定能否核对。
-- 确认标题和摘要高度固定。核对的两个页签按所在行宽度限宽。明细统计在 W < 960 时从第 4 项起换行。警告正文可以独立滚动。缺图时保留头像宽度，保持数字和成员名对齐。
+**Pair preview and batch review**
 
-**技能、预留与毕业编辑**
+- At W < 920, stack each label above its count, allowing 16 units for the label and 18 for the count. In wider windows, use a single row 27 units high. Keep the preview height fixed when digit counts change or the player opens **Eligible parents**.
+- Reserve enough space for the longer of the initial and reset labels for **Select all**. With no pairs checked, keep F9 visible but disabled and F6 in its usual position. Create placeholders only in the view, without generating execution commands. Even if the current category is empty, enable review according to the checked pairs across the entire batch.
+- Keep the confirmation header and summary at fixed heights. Constrain both review tabs to the available row width. At W < 960, start a new row of detail statistics at item 4. Let the warning text scroll independently. Reserve the portrait width when images are missing to keep numbers and member names aligned.
 
-- 搜索、SP 档位、翻页和右栏从有结果到无结果都留在原位。无匹配时置灰依赖选择的操作，清理原对象和份数输入，不可沿用上一个目标。已锁亲本为空时右栏解释预留规则，底部仍可跳到怪物预留。
-- SP 文案与按钮总宽需要给输入框和搜索键留出空间。空间不足时把整组放到下一行，先扣除说明、间距与外框，再按文案比例分配，禁止最后一项越界。
-- 暂停和启用技能预留使用相同的宽度。份数编辑的技能名另占一行，不得挤走主标题和输入提示。毕业编辑的血统摘要只在搜索上方展示首行，完整信息保留在提示与详情中。
-- 同一窗口内搜索或清空时复用列表容量。换尺寸时按测量值重新分页。九语检查应覆盖多项、单项、零项和再清空四种状态。
+**Talents, reserves and the build editor**
 
-**数量文案**　使用 [synthesis_count.lua](../mods/SynthesisAssist/Scripts/synthesis_count.lua) 的 `short` 和 `label`。槽位、推荐成员、图鉴行、详情、树和配对预览读取相同目标的同一份估算。
+- Keep search, SP thresholds, paging and the right pane in place as the results go from some to none. If nothing matches, disable and gray out actions that require a selection. Clear the previous selection and copy count field so the previous goal cannot carry over. When **Locked parents** is empty, explain the reserve rules in the right pane and keep the footer shortcut to **Build & dex reserves**.
+- Leave room for the input field and **Search** when sizing the SP label and buttons. If space runs short, move the entire SP group to the next row. Subtract the space for the description, gaps and frame first. Divide the remaining width in proportion to the label widths and keep the last item within bounds.
+- Give **Pause reserves** and **Enable reserves** the same width. Put the talent name on its own line in the copy count editor so the main heading and input hint stay in place. Above search in the build editor, show only the first line of the lineage summary. Keep the full information in tips and details.
+- Reuse the current page capacity when searching or clearing a query at the same window size. On resize, recalculate pagination from the measured dimensions. Test all nine languages with multiple matches, one match, no matches and cleared filters in that order.
 
-| 数据 | 列表 | 详情含义 |
+**Synthesis counts**
+
+Use `short` and `label` from [synthesis_count.lua](../mods/SynthesisAssist/Scripts/synthesis_count.lua). For a given goal, the build slot, recommended member, Monsterpedia row, details, plan tree and pair preview must all read the same estimate.
+
+| Available data | List text | Meaning in details |
 |---|---|---|
-| 有估算 | ≈ 3 次 | 预计还需合成 3 次，含当前计划批次 |
-| 只知道下限 | ≥ 2 次 | 至少还需合成 2 次 |
-| 未扫描 / 已扫描但无可靠数值 | 待扫描 / 待核对 | 保留未知状态并说明下一步 |
-| 已知为零 | 0 次 | 合成步骤已结束。仍可能需要捕获、用书、练级或补种子 |
+| Estimate | ≈ 3 synth. | About 3 syntheses remain, including those planned for this batch. |
+| Lower bound only | ≥ 2 synth. | At least 2 syntheses remain. |
+| No scan / no reliable count after scanning | Scan needed / To verify | Keep the count unknown and explain the next step. |
+| Verified zero | 0 synth. | Synthesis is complete. Scouting, personality books, leveling or seeds may still be required. |
 
-不同目标可能共享材料，禁止直接相加作为批次总数。已排除的配对不能算成已推进。重新扫描以当前牧场和规则为准，界面保留选中位置不能改变路线优先级。
+Goals can share ingredients. Never add individual estimates to get a batch total or credit excluded pairs as progress. Each rescan uses the current paddock and rules. Restoring the UI selection must leave route priorities unchanged.
 
-## 09 输入与焦点
+## 09 Input and focus
 
-### 操作对照
+### Controls by task
 
-键位按当前页面解释。下表列默认值，F5 和 F6 可以改键。确切分派以 [main.lua](../mods/SynthesisAssist/Scripts/main.lua)、[pad_input.lua](../mods/SynthesisAssist/Scripts/pad_input.lua) 与 [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) 为准。
+Interpret each shortcut in the context of the current page. The table lists the defaults. Players can remap F5 and F6. See [main.lua](../mods/SynthesisAssist/Scripts/main.lua), [pad_input.lua](../mods/SynthesisAssist/Scripts/pad_input.lua) and [search_view.lua](../mods/SynthesisAssist/Scripts/search_view.lua) for the exact input handling.
 
-| 目的 | 鼠标 / 键盘 | 手柄 | 约束 |
+| Task | Mouse / keyboard | Gamepad | Constraints |
 |---|---|---|---|
-| 切主菜单、子菜单 | 点页签 | LB / RB、LT / RT | 子菜单或筛选取决于上下文。禁用项不可激活 |
-| 选择和查看 | 点行、头像或队名 | 方向键 / 左摇杆，A 激活 | 列表移动只更新详情。B 回上级 |
-| 翻阅长内容 | 滚轮、上一页 / 下一页 | 右摇杆滚动，焦点到翻页键后 A | 先滚详情。展开预览说明时按焦点滚动相应区域 |
-| 修改份数 | 数值框、步进键 | A 进入编辑，左右 ±1，A 或 B 结束 | 数值步进可连按，确认和破坏性动作不连发 |
-| 勾选 / 当前页辅助动作 | 勾选框、Insert | X | 预览中切换纳入。毕业页按焦点旁提示执行辅助动作 |
-| 提示、帮助 | 悬停、使用说明 | Y、View | 关闭鼠标提示后仍保留手柄提示 |
-| 搜索 / 指引 | 空白选亲页 F6 搜索，其他可读取牧场的页面 F6 打开方案并刷新任务，野外 F2 切换指引并保存 | 摇杆回中，单独长按 L3 满 1 秒。野外切换指引，空白选亲页搜索 | 忙碌、输入中和非目标页面不能误触发 |
-| 上次批次 | 上次批次、F5 | 标题栏对应控件 | 查看记录不消耗任何资源 |
-| 核对 / 执行 | F9 打开核对，另点确认 | Menu 打开核对，移动到确认，再单独按 A | 核对、明细和正式执行是不同状态 |
-| 返回 / 停止 | 返回、关闭、F8 | B | 搜索中 B 仍归游戏。执行中请求停止后续，已提交的一对仍需核验 |
+| Switch tabs and subtabs | Click a tab. | LB / RB for tabs, LT / RT for subtabs. | The current view determines whether to switch subtabs or filters. Disabled controls cannot activate. |
+| Select and inspect | Click a row, portrait or team name. | Move with the D-pad or left stick. Press A to activate. | Moving through the list updates only the details. B returns one level. |
+| Read long content | Use the wheel or **Previous** / **Next**. | Scroll with the right stick or focus a paging button and press A. | Scroll details first. With the preview explanation expanded, scroll the area that has focus. |
+| Change a copy count | Use the number field or step buttons. | Press A to edit, left or right for ±1 and A or B to finish. | Allow repeat input for number steps. Never repeat confirmations or destructive actions. |
+| Toggle a selection or use a secondary action | Use the checkbox or Insert. | X | Toggle inclusion in the preview. In **Monster builds**, follow the action hint beside the focused control. |
+| Show tips or help | Hover or open **Guide**. | Y for a tip, View for the guide. | Keep gamepad tips available when mouse tips are off. |
+| Search or toggle the guide | With both parent slots empty, F6 searches. Elsewhere, if the paddock is readable, F6 opens plans and refreshes tasks. In the field, F2 toggles the guide and saves the setting. | Center the sticks and hold L3 alone for 1 second. Toggle the guide in the field or search at empty parent selection. | Prevent accidental activation while busy, during text entry or on unrelated screens. |
+| Inspect the last batch | Choose **Last batch** or press F5. | Use the corresponding title bar control. | Reading history consumes no resources. |
+| Review and run | Press F9 to open review, then click the confirmation separately. | Open review with Menu, move to the confirmation and press A separately. | Keep review, contribution details and execution as distinct states. |
+| Go back or stop | Use **Back**, **Close** or F8. | B | During a search, B still belongs to the game. During synthesis, request a stop for the remaining pairs and verify any pair already submitted. |
 
-**仅规划模式**　选亲页外将配对预览替换为任务清单，保留规则、技能和怪物入口。已允许剧透时首先显示毕业制作。点击任务清单或再次按 F6 更新任务。禁止上次批次、执行配对和自动收藏。返回空白选亲页后重新核对存档、个体和规则。没有可靠数据时不显示虚构进度。
+**Planning only**
 
-**键盘细节**　普通列表 PgUp / PgDn 移动选中行，F7 到下一页首项。报告、指南、野外指引按各自翻页逻辑处理。预览有预留时 Tab 可进入预留。面板内 F6 随当前任务变化，规则页可用于保存，技能页可用于采用选择。界面标签只能显示当前上下文的动作。
+Outside parent selection, replace the pair preview with **Tasks** and keep **Pairing rules**, **Talents** and **Monsters** available. Open **Monster builds** first if the player has accepted spoilers. Refresh tasks when the player selects **Tasks** or presses F6 again. Disable **Last batch**, pair execution and automatic marking of favorites. On return to empty parent selection, recheck the save, individuals and rules. Show progress only when reliable data is available.
 
-**手柄细节**　双摇杆回中，单独按住 L3 满 1 秒立即触发一次。空白选亲页启动搜索。在可以自由移动的野外只切换任务指引，打开方案用键盘 F6。提前松开无效，持续按住不重复触发。搜索中可松开后重新短按 L3 取消。野外 F2、L3 与 F4「常驻抓怪指引」共用一个持久开关。打开菜单、刷新任务和重新进游戏必须保留选择。切换输入设备或重连后，首次 A / X 只显示焦点。提示已打开时，首次 A、B、X、Y 先关闭提示，不能同时触发下面的按钮。
+**Keyboard**
 
-### 焦点规则
+In ordinary lists, PgUp / PgDn move the selected row and F7 selects the first entry on the next page. Reports, the guide and the field scouting guide each use their own paging behavior. When reserves are present in the preview, Tab opens them. Inside the panel, F6 follows the current task. It can save on the rules page or adopt the selection on the talents page. Label only the action available in the current context.
 
-1. 按视觉阅读顺序调用 `pad_focus.row` 和 `add`。行键使用稳定标识，如 `row:<id>`、`buildSections`、`details`、`footer`。记录对象、行和列，禁止用翻译文本或旧控件指针识别行。
-2. 左右在一行操作间移动，上下选可用行。优先恢复相同对象和列，找不到时选择就近有效项。空结果保留可返回的搜索或筛选入口。手柄移到页外才让列表跟随。
-3. 查看成员时焦点可进入详情，退出后回原头像或原成员。切详情页签保留当前页签焦点。查看技能、方案树、帮助后还原上层草稿和位置。
-4. 弹窗默认落在取消。重绘、上下移动或来源变化不能把焦点推到危险确认。确认必须有明确的横向移入和独立按下。
-5. 菜单切换后丢弃旧按压。Mod Hub 覆盖、失焦、断连、切地图或采样中断后等待输入回中。后台搜索不能占用游戏菜单焦点。
-6. 行内按钮上按上下方向，先让右栏、当前行和焦点指向同一新对象。不得执行上一行的操作。键盘翻页和 F7 跳过禁用项，找不到有效目标时页码保持原值。
+**Gamepad**
 
-### 鼠标规则
+With both sticks centered, holding L3 alone triggers one action at the 1-second mark. It starts a search at empty parent selection. When the player can move freely in the field, it only toggles the task list. Use F6 on the keyboard to open plans. Releasing early has no effect and holding longer never repeats the action. During a search, the player can release L3 and tap it again to cancel.
 
-- 按下时记录来源，释放时验证目标。移出取消。每帧最多分派一个操作。长按、双击、释放时重绘、停在新控件上的旧鼠标都不能多执行一次。
-- 提示默认静止约 0.52 秒后出现。滚动使指针下的对象变化时重新计时。失焦、拖动、关闭或模态切换时撤销。
-- 鼠标与手柄交替时只改变当前提示和焦点样式。不能因控件重建而自动抢回输入。
-- 可恢复的漏点只用于明确允许的同一导航控件。确认、保护、执行一律禁止推断点击。触发区和标签的禁用状态必须一致。
+In the field, F2 and L3 share the persistent **Keep scouting guide visible** setting in F4. Preserve the choice across menus, task refreshes and game restarts. After switching input devices or reconnecting a controller, the first A or X press only reveals focus. With a tip open, the first A, B, X or Y press dismisses the tip without activating the control underneath.
 
-## 10 状态与安全
+### Focus rules
 
-### 状态对照
+1. Call `pad_focus.row` and `add` in visual reading order. Give rows stable keys such as `row:<id>`, `buildSections`, `details` and `footer`. Record the object, row and column. Never identify rows by translated text or stale widget pointers.
+2. Move left and right between actions in a row and up and down between available rows. Restore the same object and column when possible, then fall back to the nearest valid entry. With no results, keep search or filters reachable. Scroll the list only when gamepad focus moves beyond the visible page.
+3. Allow focus to enter member details and return to the original portrait or member on exit. When switching detail tabs, keep focus on the active tab. Restore the parent view's draft and position after viewing a talent, plan tree or help.
+4. Default dialogs to **Cancel**. Redrawing, moving vertically or changing the source must never shift focus onto a destructive confirmation. Require a deliberate horizontal move to the confirmation followed by a separate press.
+5. Discard old presses after menu changes. Wait for input to return to neutral after Mod Hub covers the window, focus is lost, a controller disconnects, the map changes or input sampling stops. Background searches must leave game menu focus alone.
+6. When the player presses up or down on a button within a row, first align the right pane, current row and focus with the same new object. Never run the previous row's action. Keyboard paging and F7 skip disabled entries. Keep the original page number if no valid target exists.
 
-| 状态 | 给玩家看的信息 | 可做的事 | 禁止行为 |
+### Mouse rules
+
+- Record the source on press and validate the target on release. Moving outside cancels the click. Dispatch at most one action per frame. A long press, double-click, redraw on release or stationary pointer over a newly created control must never trigger an extra action.
+- By default, show a tip after the pointer rests for about 0.52 seconds. Restart the timer if scrolling changes the item under the pointer. Dismiss the tip on focus loss, dragging, closing or a change of modal dialog.
+- Switching between mouse and gamepad changes only the current input hints and focus styling. Rebuilding a widget must never reclaim input automatically.
+- Recover a missed click only on the same navigation control and only where explicitly allowed. Never infer clicks for confirmation, protection or execution. The hit area and label must agree on whether the control is disabled.
+
+## 10 State and safety
+
+### States and available actions
+
+| State | What the player sees | Available actions | Prohibited behavior |
 |---|---|---|---|
-| 尚未扫描 | 待扫描，说明需要牧场数据 | 扫描或返回 | 写成 0 次或暂无任何目标 |
-| 扫描进行中 | 当前阶段、耗时、取消方式 | 继续浏览、取消搜索 | 进度更新抢焦点、重复启动 |
-| 无计划 | 还没有目标，说明从哪里添加 | 进入未选取或毕业制作 | 删除原有配置或折叠整个框架 |
-| 筛选为空 | 没有匹配项，保留原筛选 | 清空、重置或切分类 | 把其他分类中的选中项当作当前动作目标 |
-| 当前不可用 | 原位禁用，提示条件、数量或冲突 | 查看原因、处理条件 | 用无关动作占用同一位置 |
-| 资料缺失 | 待核对、文字回退、缺图占位 | 继续浏览或返回 | 隐藏整个 Mod、显示伪造数值 |
-| 仅人工任务 | 具体物品、属性、训练或获得途径 | 查任务、练级、用书或补种子 | 为了改性格或补六维重新消耗成品 |
-| 牧场已变 | 数据失效，说明需要重新扫描 | 保留意图并重新计算 | 沿用旧个体或旧确认结果执行 |
-| 执行异常 | 已执行、已跳过、待核验分别列出 | 查看记录，按有效状态恢复 | 将未知写成成功、再次提交已执行项目 |
+| No scan yet | **Scan needed** and an explanation that paddock data is required. | Scan or go back. | Show **0 synth.** or claim there are no goals. |
+| Scan in progress | Current phase, elapsed time and how to cancel. | Keep browsing or cancel the search. | Let progress updates take focus or start another search. |
+| No plan | A message that there are no goals yet and where to add one. | Open **Unselected** or **Monster builds**. | Delete existing settings or collapse the entire frame. |
+| No filter matches | A no-match message with the original filters intact. | Clear, reset or switch categories. | Apply the current action to a selection from another category. |
+| Currently unavailable | A disabled control in its usual position and a tip explaining the requirement, count or conflict. | Inspect the reason and address the requirement. | Substitute an unrelated action in that position. |
+| Missing information | **To verify**, a text fallback or a placeholder for a missing image. | Continue browsing or go back. | Hide the entire mod or invent values. |
+| Manual tasks only | The specific item, stat, training task or source. | Check tasks, level up, use a book or supply seeds. | Consume a completed monster again to change its personality or raise its six stats. |
+| Paddock changed | A notice that the data is stale and a new scan is required. | Keep the player's goals and recalculate. | Run synthesis using outdated individuals or a previous confirmation. |
+| Execution error | Separate lists for **Completed**, **Skipped** and **Needs verification**. | Inspect history and resume according to verified status. | Treat an unknown outcome as success or resubmit a completed pair. |
 
-### 显示正确的“毕业”
+### Reporting build completion accurately
 
-- **制作匹配**取规划器对同一个体的结果，涉及种类、指定技能阶级、主属性目标血统及适用的强化条件。按怪物与主属性显示实际目标分母。不能把所有血统写成 10，也不能把各评级强化一律写成 +100。
-- **成长进度**另列等级、六维当前与上限、Lv.100 估计和种子缺口。推荐性格提供用书任务，体型提供调整提示。装备建议不参与制作匹配。“合成已完成”和“六维全满”允许同时显示不同结果。
-- **保护状态**区分预留、成品保护、游戏喜爱和收藏队伍。只在对应数据已核验时显示成功。匹配标记必须能解释对象与原因，不能靠一枚颜色相同的锁表达全部状态。
-- **路线优先级**由规划器唯一决定。已选未解锁 X 目标优先，缺料时每目标最多预留一只，材料齐时按实际需求，登记后解除对应预留。多次扫描采用当前牧场与规则，更优可行路线优先，同等条件延续旧路线。UI 不得借保留焦点重用过期结果。
+- **Build match** uses the planner's result for a single individual. Check species, required talent tiers, the primary stat's lineage target and any applicable enhancement requirements. Show the actual target denominator for that monster and primary stat. Never assume a lineage target of 10 for every stat or an enhancement target of +100 for every rank.
+- **Growth progress** lists level, current values and caps for all six stats, Lv.100 estimates and seed shortfalls separately. Give a book task for the recommended personality and guidance on adjusting size. Exclude gear recommendations from the build match. A monster can be **Bred** while some of its six stats remain below their caps.
+- **Protection status** distinguishes reserves, protection for completed monsters, in-game favorites and starred teams. Show success only after verifying the corresponding data. Each match indicator must identify the monster and explain the match. A single lock icon in one color cannot convey every state.
+- **Route priority** belongs exclusively to the planner. Selected, unregistered X goals take priority. If ingredients are missing, reserve at most one individual per goal. With all ingredients available, reserve the quantities the recipe requires. Release the corresponding reserve on registration. Each scan uses the current paddock and rules. Switch to a better feasible route and keep the previous route on a tie. Restoring UI focus must never reinstate stale results.
 
-### 有后果的操作
+### Actions and their consequences
 
-| 层级 | 示例 | 要求 |
+| Level | Examples | Requirements |
 |---|---|---|
-| 只读 | 浏览队伍、看资料、打开核对 | 不修改方案、牧场或批次 |
-| 计划调整 | 切筛选、勾选、单槽编辑、拖入单体 | 标出目标和结果，使用单一提交路径。未提交草稿可返回 |
-| 覆盖或消耗 | 套用整队覆盖已有方案、删除、消耗亲本 | 明示作用范围，沿用相应复核或确认流程。取消不得有副作用 |
-| 已提交 | 合成开始后请求停止 | 显示已发生的变化和后续处理，不能承诺撤销 |
+| Read only | Browse teams, consult reference material, open review. | Leave plans, the paddock and the batch unchanged. |
+| Plan change | Switch filters, check a pair, edit one slot, drag in one member. | Identify the target and outcome. Route changes through a single commit path. Allow the player to go back with an uncommitted draft. |
+| Overwrite or consume | Apply a full team over saved builds, delete a build, consume parents. | State the scope and follow the applicable review or confirmation process. Canceling must have no side effects. |
+| Already submitted | Request a stop after synthesis starts. | Show what has changed and what happens next. Never promise to undo the action. |
 
-批量核对页固定左减、右增，两栏等宽。按全批净变化统计，区分无净变化和筛选后无结果。预留用量按实际动用的份数单独统计，保留在页签和 SP 筛选之外，允许展开技能查看涉及的配对。即使另一对补回同种技能也要显示用量。页签高 27，垂直居中。确认按钮按普通与动用预留两种文案的较宽值预留位置，默认焦点始终在返回。
+In batch review, keep losses on the left and gains on the right in equal-width columns. Calculate net changes across the entire batch. Distinguish zero net change from no matches after filtering. Count each reserved copy used separately and keep that count visible across tabs and SP filters. Let players expand a talent to see the pairs involved. Show reserve use even if another pair restores a copy of the same talent. Make the tabs 27 units high and center their labels vertically. Size the confirmation button for the longer of the standard label and the label for using reserves. Always default focus to **Back**.
 
-批次确认读取刚刚核对的对象、数量、目标、SP、涉及喜爱个体与最后一份技能的风险。查看贡献明细不能直接开始。仅已明确批准、身份与本次核对一致的喜爱个体才可沿原确认流程继续。身份变化、保护冲突、旧回执、未知弹窗均不得自动放行。见 [喜爱确认测试](../tests/test_favorite_consent.py)。
+Batch confirmation must use the individuals, counts, goals and SP just reviewed, along with the risks of consuming favorites or the last copy of a talent. Opening contribution details must never start synthesis. A favorite can proceed through the existing confirmation flow only with explicit approval and an identity match against this review. Never approve an identity change, protection conflict, stale acknowledgment or unrecognized dialog automatically. See the [favorite consent tests](../tests/test_favorite_consent.py).
 
-## 11 文案与多语言
+## 11 Copy and localization
 
-### 语言选择与切换
+### Language selection and switching
 
-- F4 的“设置 → 语言”将“自动（跟随游戏）”放在第一项，默认选中。游戏加载后读取游戏文字语言。暂时读不到有效值时保持现有显示。玩家手动选择的语言跨重启和游戏语言切换保留，只有选回“自动”才恢复同步。每个 Mod 独立保存。
-- Hub 保存 `auto` 或九个语言码之一。旧版“游戏语言/助手语言”两侧相同时迁移为自动，不同时保留右侧语言。单独保存的语言码按手动选择处理。切换语言时通过页签别名保持当前设置页，保留热键、任务显示与其他偏好。
-- 实际显示语言发生变化时，保存规则草稿，关闭旧预览，清除旧语言索引并刷新任务文案。任何旧确认都不能继续执行。批量合成进行中保留原语言，待本批结束再应用最后一次选择，完成提示和返回工作区后的报告使用同一种语言。
-- 回归覆盖首次加载、暂时无游戏语言、手动指定当前语言、切回自动、跨重启迁移、停用后恢复和批次中改选。见 [真实 Hub 测试](../tools/check_synthesis_hub.py)、[切换测试](../tests/test_synthesis_shortcuts.py) 和 [批次入口测试](../tests/test_entry.py)。
+- Put **Auto (game)** first under **F4 → Mod Hub → Synthesis Assist → Settings → Language** and select it by default. Read the game's text language once the game loads. If a valid value is temporarily unavailable, keep the current display language. A manual selection survives restarts and changes to the game's language. Only **Auto (game)** restores synchronization. Each mod saves its own setting.
+- Mod Hub stores `auto` or one of the nine language codes. For a legacy `game language/assistant language` setting, migrate matching codes to automatic mode. If the codes differ, keep the one on the right. Treat a single saved code as a manual selection. Use tab aliases to keep the current settings page open across language changes. Preserve shortcuts, task visibility and other preferences.
+- When the display language changes, save the draft rules, close the old preview, clear the old language indexes and refresh task text. Invalidate all previous confirmations. During a batch, keep the original language until the batch ends, then apply the last selection. Use the same language for the completion notice and the report shown on return to the workspace.
+- Test first load, a temporarily unavailable game language, manually selecting the current language, switching back to automatic mode, migration across restarts, reactivation after disabling the mod and changing the selection during a batch. See the [Mod Hub integration checks](../tools/check_synthesis_hub.py), [switching tests](../tests/test_synthesis_shortcuts.py) and [batch entry tests](../tests/test_entry.py).
 
-### 写法
+### Writing guidelines
 
-- 短标签用动作加对象，如“加入目标”“移除方案”“扫描牧场”。状态用结果或下一步，如“已登记”“需改善血统”“练到 10 级”。“取消编辑”丢弃草稿，“移除方案”删除计划，“取消搜索”停止查找，不能混叫“取消”。
-- 先写玩家能做的事，再写原因。框架内优先显示对象和数量。长说明放入详情或可滚动的帮助。不要在狭窄按钮上塞完整操作教程。
-- 术语统一用“图鉴、毕业制作、方案树、血统、性格、体型、强化、预留、喜爱、收藏队伍”。评级 A、体型 S、强化 +70、等级 Lv.100、技能点 SP 分开标记。
-- 数字说明单位和范围。例，“至少还需合成 2 次”“智力血统 7/10”“Lv.100 · 六维当前满值 4/6”。未知数据用“待核对”，已知为零才写 0。
-- 提示、按钮、手柄提示、帮助和文本回退共用语义。若展示链接，按钮和地址指向同一目标。提示不能成为唯一的操作说明。
+- Use a verb and an object for short labels such as **Add goal**, **Remove build** and **Scan paddock**. State a result or the next step in status text, as in **Registered**, **Improve lineage** or **Train to Lv.10**. **Cancel edit** discards a draft, **Remove build** deletes a plan and **Cancel search** stops a search. Keep these actions distinct instead of labeling all three **Cancel**.
+- Lead with what the player can do, then explain why. Give the object and quantity priority inside a panel. Put longer explanations in the details pane or scrollable help. Keep full instructions off narrow buttons.
+- Use **Monsterpedia**, **Monster builds**, **Plan tree**, **Lineage**, **Personality**, **Size**, **Enhancement**, **Reserves**, **Favorite** and **Star team** consistently. Label rank A, size S, enhancement +70, level Lv.100 and skill points (SP) separately.
+- Give numbers a unit and a range where relevant. Examples include **At least 2 syntheses left**, **Wisdom lineage 7/10** and **Lv.100 · 4/6 stats currently at cap**. Use **To verify** for missing data. Show 0 only for a known zero.
+- Keep the meaning consistent across tooltips, buttons, gamepad prompts, help and text fallbacks. A link button and its displayed address must lead to the same destination. Make instructions available outside tooltips.
 
-### 翻译流程
+### Translation workflow
 
-九种语言为 `en / fr / it / de / es / zh-Hans / zh-Hant / ja / ko`。界面使用 [synth_locale.lua](../mods/SynthesisAssist/Scripts/synth_locale.lua) 解析。新文案优先复用已有键，在使用处写稳定的简中和英文双引号字面量。
+The nine language codes are `en / fr / it / de / es / zh-Hans / zh-Hant / ja / ko`. The UI resolves them through [synth_locale.lua](../mods/SynthesisAssist/Scripts/synth_locale.lua). Reuse existing keys where possible. At each call site, supply stable, double-quoted Simplified Chinese and English literals. The example uses Lua Unicode escapes for the Simplified Chinese key for **Add goal**.
 
 ```lua
 local locale = require("synth_locale")
 local tr = locale.t
-local action = tr("加入目标","Add goal")
+local action = tr("\u{52a0}\u{5165}\u{76ee}\u{6807}", "Add goal")
 local estimate = require("synthesis_count").label(n, lowerBound, scanned)
 local key = locale.keys("F6")
 ```
 
-1. [synth_traditional.lua](../mods/SynthesisAssist/Scripts/synth_traditional.lua) 以简体中文为键。[synth_translations.lua](../mods/SynthesisAssist/Scripts/synth_translations.lua) 以英文为键，值的列顺序严格为 **fr、it、de、es、ja、ko**。已有功能专用多语言表要同时更新九种语言。
-2. 保留占位符的数量、类型和顺序。先翻译完整句子，再格式化。不要把中英文片段直接拼接到其他语言。键帽使用映射后的 F5 / F6。
-3. 搜索复用 `mouse_panel.searchText` 处理常用拉丁重音、组合符和全角。显示名来自游戏本地化数据。名称无法读取时保留安全回退，原始 ID 用于身份核验。
-4. 长译文先看窄窗法、意、德、西语，再看中日韩字体、全角、数字和英文混排。用长怪名、组合按键、三技能满格和多位数测试，不用字符串字节数估槽宽。
-5. **语言真的切换时**，按现有逻辑先处理编辑，运行批次时延后，关闭旧语言窗口并失效相关目录与搜索缓存。普通选行、滚动和焦点变化不能触发该路径。
+1. [synth_traditional.lua](../mods/SynthesisAssist/Scripts/synth_traditional.lua) uses Simplified Chinese keys. [synth_translations.lua](../mods/SynthesisAssist/Scripts/synth_translations.lua) uses English keys with values in the exact column order **fr, it, de, es, ja, ko**. Update all nine languages together in any existing feature-specific translation tables.
+2. Preserve the number, type and order of placeholders. Translate the whole sentence before formatting it. Avoid assembling other languages from Chinese or English fragments. Show the current mappings for F5 and F6 on keycaps.
+3. Reuse `mouse_panel.searchText` to handle common Latin accents, combining marks and full-width characters in searches. Use localized game data for display names. Keep a safe fallback for unreadable names and use raw IDs to verify identity.
+4. Test long translations in narrow windows first in French, Italian, German and Spanish. Then check Chinese, Japanese and Korean fonts, full-width characters and mixtures of numbers and English text. Include long monster names, key combinations, all three talent slots filled and multi-digit values. Never estimate slot width from a string's byte count.
+5. **Run the language change logic only when the display language changes.** Follow the existing sequence for handling edits, deferring changes during a batch, closing windows in the old language and invalidating the relevant catalog and search caches. Row selection, scrolling and focus changes must never trigger this sequence.
 
-## 12 实现路径
+## 12 Implementation guide
 
-### 按改动范围找入口
+### Where to make a change
 
-| 改动 | 首选入口 | 不得引入的副作用 |
+| Change | Start here | Side effects to avoid |
 |---|---|---|
-| 导航与页面模型 | `workshop_ui.workspace`、[wanted_view.lua](../mods/SynthesisAssist/Scripts/wanted_view.lua)、[build_view.lua](../mods/SynthesisAssist/Scripts/build_view.lua) | 改按钮排列时修改业务状态，或把无数据强制改成空数组 |
-| 分栏、行高与分页 | `mouse_panel.window / fitRows / goalPitch / measurePairs / pairFilterLayout`、`search_view.placeWindow` | 每条数据各算一次布局。用上一个窗口的测量覆盖当前窗口 |
-| 标题、行、按钮 | `search_view.header / segments / buildSearch / goalDeck / button`、`glass_workshop.decorate` | 重新造一套不注册焦点、提示或禁用状态的控件 |
-| 选行与局部刷新 | `search_view.selectRow`、`detail_region.mark / swap / attempt` | 同页普通选行重建整个窗口，保留失效按钮引用 |
-| 方向键、手柄、浮层 | `pad_focus.row / add / bind / move`、`search_view.handlePad`、[hover_panel.lua](../mods/SynthesisAssist/Scripts/hover_panel.lua) | 让底层游戏同时收到确认，或把光标位置当选择意图 |
-| 方案、头像、拖动 | `build_browser.frame / tabs / talents`、`team_members.tick / drop` | 单击即替换、缺图改变行距、整队误写为单槽 |
-| 确认与执行 | `mouse_panel.action / confirm`、[main.lua](../mods/SynthesisAssist/Scripts/main.lua) 的分派路径 | 界面控件直接调用执行、改写回执或绕开保护 |
-| 翻译、图标、皮肤 | `synth_locale`、`panel_skin`、`glass_workshop` | 在单个页面写死颜色、字号补丁或翻译列顺序 |
+| Navigation and page models | `workshop_ui.workspace`, [wanted_view.lua](../mods/SynthesisAssist/Scripts/wanted_view.lua), [build_view.lua](../mods/SynthesisAssist/Scripts/build_view.lua) | Changing application state while rearranging buttons or forcing missing data into an empty array. |
+| Columns, row heights and pagination | `mouse_panel.window / fitRows / goalPitch / measurePairs / pairFilterLayout`, `search_view.placeWindow` | Recalculating the layout for each record or overwriting current measurements with those of a previous window. |
+| Headers, rows and buttons | `search_view.header / segments / buildSearch / goalDeck / button`, `glass_workshop.decorate` | Creating a second set of controls that bypass focus, tooltip or disabled-state registration. |
+| Row selection and partial updates | `search_view.selectRow`, `detail_region.mark / swap / attempt` | Rebuilding the entire window for an ordinary selection on the same page or keeping stale button references. |
+| Arrow keys, gamepad and overlays | `pad_focus.row / add / bind / move`, `search_view.handlePad`, [hover_panel.lua](../mods/SynthesisAssist/Scripts/hover_panel.lua) | Passing the same confirmation to the game or treating pointer position as a selection request. |
+| Builds, portraits and dragging | `build_browser.frame / tabs / talents`, `team_members.tick / drop` | Replacing a build on a single click, changing row spacing for missing art or writing a whole team into one slot. |
+| Confirmation and execution | `mouse_panel.action / confirm`, dispatch in [main.lua](../mods/SynthesisAssist/Scripts/main.lua) | Letting controls execute actions directly, rewrite receipts or bypass protections. |
+| Translations, icons and themes | `synth_locale`, `panel_skin`, `glass_workshop` | Hard-coding colors, font size overrides or translation column order on individual pages. |
 
-表中以文件名限定的函数包含模块内部局部函数。外部调用只使用模块实际导出的接口。
+The module-qualified names in this table include functions local to each file. Callers outside the module may use only its exported interfaces.
 
-### 同一页换行如何避免闪烁
+### Prevent flicker when selecting another row on the same page
 
 ```text
-收到选择意图
-  → 核对当前窗口、对象 ID、禁用和确认状态
-  → 保存草稿与滚动，按需生成所选详情
-  → 同行同页签重复选择，只恢复该行焦点
-  → 新旧行都可见，构建新右卡，替换详情区
-  → 更新行高亮、选中条、焦点、提示和对应操作
-  → 仅确需翻页或局部更新失败时走页面重绘
+Receive a selection request
+  → Check the current window, object ID, disabled state and confirmation state
+  → Save the draft and scroll position, then generate the selected details as needed
+  → For the same row and tab, restore row focus and stop
+  → If both rows are visible, build the new right-hand card and replace the details region
+  → Update row highlighting, the selection bar, focus, tooltips and available actions
+  → Redraw the page only if a page change is necessary or the partial update fails
 ```
 
-- 同页换行复用窗口、左侧列表、搜索输入和输入拦截层。旧卡注册的按钮、字段、提示和焦点行须一起解绑。注册失败先回滚，阻止重复命中和幽灵焦点。
-- 新卡复杂控件不可用时先尝试安全文本回退。记录对象与错误位置，保留关闭或返回入口，不能让背景游戏收到本次点击。
-- 拖动或按住控件时先处理释放，再提交尺寸和分页变化。页面完成测量后不要因每帧布局回报反复重建。手动翻页后，晚到的测量不能跟着旧选中行把玩家拉回。
-- 通过稳定 ID 绑定数据，行号只用于显示。跨帧缓存必须区分布局测量、查询文本索引和实际搜索结果。列表选中、查看详情、提示和滚动不得调用整个牧场扫描。牧场、规则、图鉴或语言变化沿现有逻辑失效并重算。
-- 跨地图只保留已完成的搜索数据。重新进入合成页后，核对本次游戏、存档、牧场个体与规则，再建立新的预览。旧页面、勾选修改、焦点和执行确认都不能沿用。
-- 缺外部技能时，毕业槽位、方案树与任务指引优先显示「等待技能」和获取方向。单独准备其他技能或取消勾选材料时，状态仍须可见。已持有但等级不足的技能来源继续提示练级。
+- Reuse the window, left list, search field and input interception layer on the same page. Unregister the old card's buttons, fields, tooltips and focus rows together. If registration fails, roll back first to prevent duplicate actions and focus on removed controls.
+- If the new card's advanced controls are unavailable, try a safe text fallback first. Log the affected object and error location. Keep **Close** or **Back** accessible and prevent the click from reaching the game.
+- During a drag or a sustained press, handle the release before applying size and pagination changes. Once the page has been measured, avoid rebuilding it on every frame's layout report. After a manual page change, late measurements must never pull the player back to the previous selection.
+- Bind data by stable ID. Use row numbers only for display. Keep separate caches across frames for layout measurements, search text indexes and actual search results. Row selection, detail views, tooltips and scrolling must never trigger a full paddock scan. Use the existing invalidation and recalculation logic when the paddock, rules, Monsterpedia or language changes.
+- Carry only completed search data across map changes. When the player reopens synthesis, verify the game instance, save, paddock individuals and rules before creating a fresh preview. Discard the old page, checkbox edits, focus and execution confirmation.
+- When a talent must come from an unavailable external source, prioritize **Need talent** and explain how to obtain it in the build slot, plan tree and scouting guide. Keep this status visible while preparing other talents separately or deselecting ingredients. If the player already owns the source but its level is too low, keep showing the training task.
 
-### 在图鉴增加任务提示的示例
+### Example of adding a task hint to the Monsterpedia
 
-1. 在 `wanted_view` 的行模型提供简短状态和可展开的完整任务，给特殊来源提供无数据分支。
-2. 复用左行第二行和右侧任务区。保留 26 的头像格、16 + 14 的文字区域、右标题和底部四格。完整解释放入正文。
-3. 使用统一翻译、提示和手柄详情路径。若某个目标不可操作，禁用原格并说明原因。
-4. 同时测试普通、特殊、已获得、过滤为空和缺图状态。若确实要增加第三行，先调整整个列表的密度策略、可用高度、三类共用测试和本规范，不能只增高特殊项。
+1. Add a short status and an expandable full task to the row model in `wanted_view`. Handle missing data for special sources explicitly.
+2. Reuse the second line of the left row and the task area on the right. Keep the 26-unit portrait cell, the 16 + 14 text area, the right header and the four footer cells. Put the full explanation in the body.
+3. Use the shared translation, tooltip and gamepad detail handlers. If an action is unavailable for a goal, disable its existing cell and explain why.
+4. Test ordinary, special, obtained, empty-filter and missing-portrait cases together. If a third line is essential, first update the density rules for the whole list, the available height, the tests shared by all three categories and this specification. Keep row heights consistent across categories.
 
-## 13 回归验收
+## 13 Regression and acceptance checks
 
-### 可重复运行的检查
+See the [Synthesis Assist audit](synthesis-audit.md) for checks across pages. Pass only the view position and target ID between **Completed**, build slots and the item page. Verify the individual again on return. If the previous filters hide that individual, give the target priority. Switching builds or opening a comparison must never generate tasks. After a shortcut change, show the new binding the next time an action prompt appears. Leave nicknames and original guide text intact.
 
-在仓库根目录运行。离线测试使用 Python、Lupa 及 Lua 5.4。带控件的集成测试需要 Mod Hub 的 `mh/ui.lua`。完整原生测试需要 MSVC x64、Windows SDK 和已准备的依赖，见[构建说明](building.md)。
+### Repeatable checks
+
+Run these commands from the repository root. Offline tests use Python, Lupa and Lua 5.4. Integration tests with controls require Mod Hub's `mh/ui.lua`. The full native suite requires MSVC x64, the Windows SDK and the dependencies prepared as described in the [build instructions](building.md).
 
 ```powershell
-# 将此处替换为本机 Mod Hub Scripts 目录
+# Replace this path with your local Mod Hub Scripts directory
 $env:DQM4_HUB_SCRIPTS = 'C:\path\to\ue4ss\Mods\ModHub\Scripts'
 if (-not (Test-Path -LiteralPath (Join-Path $env:DQM4_HUB_SCRIPTS 'mh/ui.lua'))) {
     throw 'Missing Mod Hub UI fixture'
 }
 
-# 图鉴、分页、毕业详情
+# Monsterpedia, pagination and build details
 python -B -m unittest discover -s tests -p 'test_mouse_panel.py'
 python -B -m unittest discover -s tests -p 'test_paged_layout.py'
 python -B -m unittest discover -s tests -p 'test_build_card_layout.py'
 
-# 全量与文档链接检查
+# Full suite and documentation link checks
 python -B -m unittest discover -s tests
 python -B tools/check_release.py
 ```
 
-`check_release.py` 同时验证归档包与源文件。改动运行时代码后按构建说明准备匹配的版本与包。只改规范或测试时无需重打包。记录实际结果、用时、跳过项与原因，不得将缺少依赖的跳过项记为已通过。
+`check_release.py` verifies both release archives and source files. After a runtime change, follow the build instructions to prepare matching versions and packages. Changes confined to this specification or the tests require no repackaging. Record actual results, elapsed time, skipped checks and reasons. A check skipped for a missing dependency never counts as a pass.
 
-| 范围 | 检查内容 | 测试入口 |
+| Area | What to verify | Tests |
 |---|---|---|
-| 工作区 | 九种语言 × 最小、默认、宽窗。搜索清空、份数编辑、锁定、规则切换、最后一对取消及恢复 | [布局与输入模拟](../tests/fixtures/workspace_layout.lua)、[切换输入](../tests/test_ui98_input.py) |
-| 毕业与核对 | 鼠标换位、手柄移入空槽、成长表列、复核页签、警告位置、取消零执行 | [槽位与成长](../tests/test_ui98_build.py)、[双行排版与本体核验](../tests/test_ui100_cards.py)、[批次核对](../tests/test_review_layout.py) |
-| 图鉴 | 每种语言、尺寸和状态下的行距、头像、主标题、按钮宽度及顺序、分页、手柄提示 | [test_mouse_panel.py](../tests/test_mouse_panel.py) 的 `test_catalog_layout_contract` 与 [synthesis_layout.lua](../tests/fixtures/synthesis_layout.lua) |
-| 高度变化 | 图鉴与预留每个整数高度 440–1080，容量非递减且整行放得下 | `test_catalog_layout_depends_on_viewport_not_filter_or_count` |
-| 毕业 | 同一框架、只读查看、成员拖放、队伍操作、手柄返回 | [卡片](../tests/test_build_card_layout.py)、[拖放](../tests/test_member_drag.py)、[导航](../tests/test_build_nav30.py) |
-| 列表与详情 | 预览分类、技能行距、空态、子代卡片渲染失败 | [分页](../tests/test_paged_layout.py)、[子代回退](../tests/test_offspring_recovery.py) |
-| 焦点与输入 | 禁用、首次按键、切设备、悬停与返回 | [焦点](../tests/test_pad_focus.py)、[输入](../tests/test_pad_input.py)、[提示](../tests/test_hover_panel.py) |
-| 翻译与美术 | 九语键、占位符、语言跟随、资源完整性 | [词条](../tests/test_manual_languages.py)、[语言](../tests/test_game_language.py)、[图标](../tests/test_glass_art.py) |
-| 风险控制 | 复核、取消、喜爱身份、重扫与旧缓存 | [批次](../tests/test_batch_review_entry.py)、[喜爱](../tests/test_favorite_consent.py)、[缓存](../tests/test_room_scan_cache.py) |
+| Workspace | All nine languages at minimum, default and wide window sizes. Clear search, edit copy counts, lock, switch rules, deselect the last pair and restore it. | [Layout and input simulation](../tests/fixtures/workspace_layout.lua), [input switching](../tests/test_ui98_input.py) |
+| Builds and review | Swap slots with the mouse, move into an empty slot with a gamepad, check growth table columns, review tabs and warning placement, and verify that canceling executes nothing. | [Slots and growth](../tests/test_ui98_build.py), [two-line layout and individual verification](../tests/test_ui100_cards.py), [batch review](../tests/test_review_layout.py) |
+| Monsterpedia | Row spacing, portraits, main heading, button width and order, pagination and gamepad prompts for each language, size and state. | `test_catalog_layout_contract` in [test_mouse_panel.py](../tests/test_mouse_panel.py) and [synthesis_layout.lua](../tests/fixtures/synthesis_layout.lua) |
+| Height changes | At every integer height from 440 through 1080, Monsterpedia and Reserves must fit whole rows. Capacity must never decrease as height increases. | `test_catalog_layout_depends_on_viewport_not_filter_or_count` |
+| Monster builds | Shared frame, read-only browsing, member drag and drop, team actions and gamepad back navigation. | [Cards](../tests/test_build_card_layout.py), [drag and drop](../tests/test_member_drag.py), [navigation](../tests/test_build_nav30.py) |
+| Lists and details | Preview categories, talent row spacing, empty states and offspring card rendering failures. | [Pagination](../tests/test_paged_layout.py), [offspring fallback](../tests/test_offspring_recovery.py) |
+| Focus and input | Disabled controls, first press, device changes, hover and back navigation. | [Focus](../tests/test_pad_focus.py), [input](../tests/test_pad_input.py), [tooltips](../tests/test_hover_panel.py) |
+| Localization and art | Keys in all nine languages, placeholders, following the game language and asset integrity. | [Strings](../tests/test_manual_languages.py), [language](../tests/test_game_language.py), [icons](../tests/test_glass_art.py) |
+| Protections | Review, cancellation, the identity of favorite parents, rescans and stale caches. | [Batch review](../tests/test_batch_review_entry.py), [favorites](../tests/test_favorite_consent.py), [cache](../tests/test_room_scan_cache.py) |
 
-**图鉴对照矩阵**　基线为 9 种语言 × 15 种尺寸 × 9 种状态，共 1,215 个状态。每组只比较相同语言和尺寸下的布局约束。目标文字、按钮名称与可用性允许变化。检查普通头像和缺图、单对预览、其他分类、无匹配、返回、放宽规则、无已选目标和全部登记。修改某一断点时补充对应样本。
+The **Monsterpedia comparison matrix** covers 9 languages × 15 sizes × 9 states, for a baseline of 1,215 cases. Compare layout constraints only within each language and size combination. Goal text, button labels and availability may change. Cover normal and missing portraits, a single-pair preview, other categories, no matches, returning to the page, relaxed rules, no selected goals and all entries registered. Add corresponding samples whenever a breakpoint changes.
 
-### 实机验收路径
+### In-game acceptance checklist
 
-模拟控件可以验证尺寸约束与事件分派。实际 Slate 字体截断、纹理、鼠标捕获、手柄物理输入和游戏背景穿透必须单独记录。只做界面验收时停在复核页，不消耗亲本。
+Simulated controls can verify size constraints and event dispatch. Record actual Slate text clipping, textures, mouse capture, physical gamepad input and input reaching the game behind the UI separately. For a UI-only check, stop at the review page so no parents are consumed.
 
-- [ ] 720p、1080p、高 DPI 或 4K 下分别检查窄窗、默认和宽窗。拖四边和角，再关闭、打开。确认窗口位置不漂移。
-- [ ] 在图鉴三个分类间循环，切换有无单对预览和空筛选。把指针留在同一按钮上，核对边界、名称、启用状态和提示。
-- [ ] 从预留跳到图鉴或毕业目标，返回，检查搜索、评级、页码和个体。确认未扫描与已扫描无结果的说明不同。
-- [ ] 反复点技能、切到清理项、修改份数、收起展开说明。连续用鼠标和方向键各切换 20 行。左列表、标题和背景不能闪动，右侧长文可滚动。
-- [ ] 毕业页依次看空槽、已保存、整队、个人、资料卡。使用测试方案检查单体拖入、互换、拖出取消、整队覆盖取消、同种不同个体。确认点头像不会写槽位。
-- [ ] 同一批次点选普通与带血统或种子提示的子代。打开 F9 核对，进技能明细再取消。选中项保持，未消耗亲本，窗口仍在。
-- [ ] 完成搜索后关窗、重进、跨地图再进，核对日志中的 `hit` 与 `travel-hit`。更换存档时不沿用旧结果。准备其他技能期间检查缺蛋、缺捕获来源的提示，补齐后重扫应更新。
-- [ ] 手柄测试首按、长按、连续返回、Y 提示、断连重连、鼠标接管、Mod Hub 覆盖再返回。无焦点陷阱、重复操作和输入穿透。
-- [ ] 深浅主题、长译名、无头像、禁用、无网络各检查一次。缺图时仍能看清对象和操作。隐藏风险说明、关键字截断、按钮移位和错误确认均需修复。
+- [ ] Check narrow, default and wide windows at 720p, 1080p and high DPI or 4K. Drag all four edges and the corners, then close and reopen the window. Verify that its position stays fixed.
+- [ ] Cycle through the three Monsterpedia categories. Test with and without a single-pair preview and with filters that yield no results. Keep the pointer over the same button and check its bounds, label, enabled state and tooltip.
+- [ ] From **Reserves**, open a Monsterpedia goal or build, then return. Check the search, rank, page number and selected individual. Verify that the messages distinguish a pending scan from a completed scan with no results.
+- [ ] Repeatedly select talents, switch to cleanup, edit copy counts and collapse and expand descriptions. Move through 20 consecutive rows with the mouse and another 20 with the arrow keys. The left list, header and background must stay steady. Long text on the right must scroll.
+- [ ] In **Monster builds**, inspect an empty slot, a saved build, a whole team, a member and the stats card in sequence. Use test builds to drag in a single member, swap slots, cancel by dragging outside, cancel a whole-team replacement and distinguish two individuals of the same species. Clicking a portrait must leave the slots unchanged.
+- [ ] In one batch, select both ordinary offspring and offspring with lineage or seed hints. Open review with **F9**, inspect talent details and cancel. Verify that the selection remains, no parents are consumed and the window stays open.
+- [ ] Finish a search, close and reopen the window, then change maps and reopen it again. Check for `hit` and `travel-hit` in the log. Switching saves must discard old results. While preparing other talents, check prompts for missing egg and scouting sources. Obtain the missing sources and verify that a rescan updates the prompts.
+- [ ] Test the first gamepad press, holding a button, repeated back presses, **Y** hints, disconnecting and reconnecting, switching to the mouse and returning from the Mod Hub overlay. Check for trapped focus, duplicate actions and input reaching the game.
+- [ ] Check both themes, long translated names, missing portraits, disabled controls and offline use. Objects and actions must stay clear without artwork. Fix any hidden risk notices, clipped keywords, displaced buttons or incorrect confirmations.
 
-### 结果记录
+### Recording results
 
-发现问题时记录版本、实际窗口宽高、游戏分辨率与 DPI、语言、主题、输入设备、初始选择、最短复现步骤和期望结果。布局问题保留同一窗口切换前后的两张图。标明“自动检查通过 / 实机通过 / 待实机 / 未通过”及所覆盖的范围。
+For each issue, record the version, actual window width and height, game resolution and DPI, language, theme, input device, initial selection, shortest reproduction steps and expected result. For layout issues, capture the same window before and after the change. State the scope covered and mark the result **Automated checks passed**, **Passed in game**, **Pending in-game verification** or **Failed**.
 
-### 3.2.8 逐代重做与任务指引
+### 3.2.8 Rebuilding across generations and scouting tasks
 
-- 优先检查本代直接达标和练级可达标的组合。显式重做才可在血统和强化达标后，以严格降低目标配置下的预计种子数作为中间步骤。每代重新核对，不能把练级节约量逐代相减。
-- 能靠练级降低缺口时，任务显示具体亲本和等级。若原个体优于这组的最好结果，提示换亲本并解释种子用量。数据不足时显示待核验。
-- 另有一对可独立在本批达标时，列出亲本供选择。「另做一只」取消使用原个体的许可，保留原锁并重新搜索。确认前可取消重做。
-- 游戏内帮助、攻略与采集说明按所选语言读取随包译文。校验新增攻略时，检查非目标语种的整段原文。外部站点不受影响。
+- First check pairs that can meet the goal this generation, either immediately or after training. Only an explicit rebuild may use an intermediate cross once lineage and enhancement meet the target. The projected seed count must strictly decrease under the target configuration. Recheck each generation. Never subtract the same training savings again in later generations.
+- When training can reduce the gap, name the parent and target level in the task. If the original individual beats the pair's best possible result, recommend changing parents and explain the seed cost. Show a verification prompt when data is missing.
+- If an independent pair can meet the goal this batch, list both parents as an option. **Start fresh** revokes permission to use the original individual, preserves its lock and starts a new search. Allow cancellation of the rebuild before confirmation.
+- Load bundled translations for in-game help, strategy guides and acquisition notes in the chosen language. Check new guides for entire source passages left in another language. External sites remain unchanged.
 
-### 3.2.7 预留和道具
+### 3.2.7 Reserves and items
 
-- 在怪物右侧增加「预留」。预览的 Tab 快捷键直接打开预留材料。按图鉴或毕业筛选共用亲本时，详情跳转到对应来源。
-- 配对规则的合成优先级顶部固定显示 1 图鉴预留、2 怪物预留、3 技能预留。未登记的 X 级图鉴目标优先，毕业使用剩余亲本，技能按最低份数核对。上下移动和恢复默认只影响下方五项普通排序。
-- 三个开关分别同步怪物设置和技能预留。暂停毕业保留方案，暂停技能保留自定义份数，已完成个体和手动锁定继续受保护。开关变化后清除旧预览，重新核对牧场。
-- 已完成和毕业制作均支持在失焦恢复后单击打开道具及返回。消耗道具只接受明确操作。若同一按钮收到了完整按下和松开但丢失激活，仅显示带个体和道具名称的确认框。若库存发生变化，更新数量并显示原因，等待下次手动使用。
+- Place **Reserves** to the right of **Monsters**. From the preview, **Tab** opens reserved materials directly. For a shared parent filtered by Monsterpedia goal or build, the details action must open the corresponding source.
+- Pin **1. Monsterpedia**, **2. Builds** and **3. Talents** at the top of **Pairing rules → Synthesis priorities**. Give unregistered X-rank Monsterpedia goals priority. Allocate the remaining parents to builds and check talent minimums. Moving entries up or down and restoring defaults affect only the five ordinary criteria below.
+- Keep the first two switches in sync with **Monster settings** and the third with talent reserves. Pausing builds preserves plans. Pausing talent reserves preserves custom copy counts. Completed individuals and manual locks stay protected. Clear the old preview and recheck the paddock after any switch changes.
+- After focus returns, a single click must open or leave the item list from both **Completed** and **Monster builds**. Require an explicit action to consume an item. If the same button receives both press and release but misses activation, show only a confirmation dialog naming the individual and item. If stock changes, refresh the quantity, explain the change and wait for another manual action.
 
-### 3.2.6 已完成与毕业制作
+### 3.2.6 Completed and Monster builds
 
-- 比较方案按个体保存。翻页、切换怪物、切回自动或重启后，列表头像与详情头像应指向同一方案并同步更新颜色、勾和装备角标。无技能匹配时回到自定义，保留原图和六维，隐藏比较角标。
-- 重做中显示槽位号，暂停自动用道具和加点，禁止移出已完成。其他方案、图鉴路线、普通合成均不能借用本体。核验子代后继承比较选择及锁定状态。旧版另做一只的请求不转换成消耗原个体的许可。
-- 校验覆盖 test_completed_badges.py、test_build_rework.py 和 test_click_recovery.py。道具页核对实际个体与库存，失焦后不重放使用操作。
+- Save the comparison build per individual. After paging, changing monsters, returning to **Auto match** or restarting, the list and detail portraits must refer to the same build and update colors, check marks and gear badges together. If no talents match, fall back to **Custom**, keep the original portrait and all six stats, and hide comparison badges.
+- While **Rebuilding**, show the slot number, pause automatic item use and SP allocation, and block removal from **Completed**. Other builds, Monsterpedia routes and ordinary synthesis cannot use the original individual. The verified offspring inherits the comparison choice and lock. A legacy request to breed another copy never grants permission to consume the original.
+- Cover these behaviors with `test_completed_badges.py`, `test_build_rework.py` and `test_click_recovery.py`. The item page must verify the actual individual and inventory. Never replay item use after losing focus.
 
-### 3.2.5 F6 单击与焦点
+### 3.2.5 Single clicks and focus in the F6 window
 
-- 鼠标在窗口内按下非焦点控件时，键盘焦点可暂时离开助手。先处理当前手势，保留按钮已收到的完整点击。禁止仅因键盘焦点丢失清空整页点击、强制等待下一次松手或模拟确认。
-- 测试正常按下与松开、两帧之间完成的快速单击、延迟一帧的点击、鼠标与手柄切换。F4 覆盖、指针移出窗口和拖动中断后，残留松手不得触发新动作。未完成的合成确认不可由悬停推断。
+- Pressing an unfocused control inside the window can briefly move keyboard focus away from the assistant. Handle the current gesture first and preserve any complete click the button has received. Losing keyboard focus alone must never clear clicks across the page, force a wait for another release or simulate confirmation.
+- Test ordinary presses and releases, quick clicks completed between frames, clicks delayed by one frame and switching between mouse and gamepad. A leftover release after an **F4** overlay, the pointer leaving the window or an interrupted drag must never trigger a new action. Hovering cannot complete an unfinished synthesis confirmation.
 
-### 3.2.4 推荐头像与选中反馈
+### 3.2.4 Recommended team portraits and selection feedback
 
-- 头像占位固定，左上显示培养进度，右下独立显示装备。左上无标表示本槽无可分配个体或尚待扫描，蓝色加号表示同种但技能未齐，橙勾表示技能已齐但培养未完成或待核实。绿勾要求目标技能、主属性血统、评级强化、性格、体型全部达标，且 Lv.100 六项裸值实测满值。队伍达标数按绿勾统计。
-- 有匹配个体时，右下空白表示确认未装备，金色宝石要求同一只怪物佩戴推荐王冠、强化到 ++ 且两条特性相符，顺序不限。叉号表示不符，问号表示读取不足。换装后按 F6 刷新。每个位置独占一只，跨队可重新对比。配队只读，图标不能改变预留、已完成锁定、配对或物品。
-- 图标只占头像两角，不增加点击区、焦点或拖动目标。小尺寸角标占 10，大尺寸占 11。没有贴图时使用文字符号。悬停、队伍详情与成员卡必须提供相同的文字说明。成员个体的属性和装备不得被预测方案中的另一只覆盖。
-- 使用说明按选中主题同步底色、定位条、焦点与正文。列表复用固定底图，切换时只改颜色。配对规则优先级的说明跟随当前行。草稿中已经勾选的值与当前浏览焦点各用不同标记。页眉和 Mod Hub 使用同一版本号。
-- 回归用例见 test_team_badges.py、test_build_teams.py、test_roster_build_traits.py、test_list_selection.py。覆盖重复个体、装备换序与空槽、读取失败、九语、宽窄布局、手柄和鼠标切换及贴图回退。
+- Keep portrait space fixed. Show training progress in the upper left and gear independently in the lower right. A blank upper corner means no individual is available for that slot or a scan is pending. A blue plus means the species matches but talents are missing. An orange check means all talents match but training or verification remains. A green check requires all target talents, primary stat lineage, rank enhancement, personality and size to match, with all six measured unbuffed stats at their caps at Lv.100. Count green checks for the team's **Fully trained** total.
+- For a matching individual, a blank lower corner means the assistant verified that no accessory is equipped. A gold gem requires that same individual to wear the recommended crown at ++ with both traits in either order. A cross indicates a mismatch and a question mark indicates insufficient data. Refresh with **F6** after changing gear. Use a distinct individual for each slot within a team. Other teams may compare the same individual again. Team comparisons are read-only. Badges must leave reserves, completion locks, pairings and items unchanged.
+- Limit badges to the two portrait corners. Give them no extra click area, focus stop or drop target. Use 10 units for small badges and 11 for large ones. Fall back to text symbols when textures are missing. Hover tips, team details and member cards must give the same explanation. Never replace the member's own stats or gear with those of another individual in a projected build.
+- Apply the chosen theme to the guide background, position indicator, focus and body text together. Reuse a fixed list background texture and change only its tint when switching. The priority explanation under **Pairing rules** follows the current row. Give checked draft values and the current browsing focus different markers. The header and Mod Hub must show the same version.
+- Run `test_team_badges.py`, `test_build_teams.py`, `test_roster_build_traits.py` and `test_list_selection.py`. Cover duplicate individuals, reordered accessory traits, empty gear slots, read failures, all nine languages, wide and narrow layouts, gamepad and mouse switching, and texture fallbacks.
 
-### 3.2.3 怪物导航与列表
+### 3.2.3 Monster navigation and lists
 
-- 怪物入口按第 02 节顺序固定在一行。每项分配权重 1、左右各留 2。长译名按可用宽度使用短标题，保留完整提示。LT / RT 按可见顺序循环，使用道具页点亮来源页。
-- 「已完成」与「从牧场添加」各占一半。头像、名字、等级和编号分别占列。姓名列随宽度变化，宽度不足时保留详情中的完整信息。任务指引优先显示当前等级。
-- 选新行时，旧行即刻恢复未选底色。悬停、鼠标离开、手柄接管、翻页、切分类或同页重扫均不得把旧焦点重新涂成选中态。测试见 test_list_selection.py，覆盖带贴图和回退样式。
-- 手动改变对比方案只改变查看目标。归档方案的缺货提示要单独标明原方案。已完成个体的「优化属性」绑定当前个体和槽位。核对时明确提示确认后消耗亲本，确认前可取消。
+- Keep the **Monsters** tabs on one row in the order specified in section 02. Give each tab a weight of 1 and 2 units of padding on each side. Use shorter labels for long translations when space is limited and retain full tooltips. **LT / RT** cycle in visible order. The item page highlights its source tab.
+- Give **Completed** and **Add from paddock** half the width each. Use separate columns for portrait, name, level and ID. Let the name column resize with the window and keep full details available when space is tight. Give the current level priority in the scouting guide.
+- Restore the old row's unselected background immediately when the selection changes. Hovering, leaving the row, switching to the gamepad, paging, changing categories or rescanning the same page must never repaint the previous focus as selected. See `test_list_selection.py` for textured and fallback styles.
+- Changing a comparison manually changes only the build on display. Identify the original archived build separately in any shortage notice. Bind **Optimize stats** to the current completed individual and slot. Review must warn that confirmation consumes parents and allow cancellation before confirmation.
 
-### 3.2.1–3.2.2 任务与核对
+### 3.2.1–3.2.2 Tasks and review
 
-- F6 场外只规划。任务清单打开时收到新的练级结果，待输入空闲后原位更新，保留焦点和滚动。指引隐藏时继续刷新，保持 F4 的可见性设置。
-- 单纯的血统、强化和待核验进度放在详情。需要练级时标明当前等级和估计目标，替代配对分别指向实际亲本。到级后按实际数值核算。
-- 「考虑种子用料」分为不限制、严格零颗、最多两项且各需 1–9 颗。当前数值与满级预测分开，升级途中的近似值只作提示。通关后自动使用性格和体型道具仍受各自开关控制。
-- 预留风险、损失与增加放在同一核对页。净变化为零时也须保留实际动用预留的风险提示。
+- In the field, **F6** only plans. If new training results arrive while the task list is open, update it in place when input is idle. Preserve focus and scroll position. Continue refreshing the hidden guide and respect the **F4** visibility setting.
+- Keep progress that concerns only lineage, enhancement or pending verification in the details pane. For training tasks, show the current level and estimated target. Identify the actual parents for each alternative pair. Recalculate from measured values when the target level is reached.
+- **Seed budget** offers **Ignore** for no limit, **Zero** for strictly zero seeds and **Small** for at most two stats needing 1–9 items each. Separate current values from level-cap projections. Use mid-training estimates only as guidance. Automatic use of personality and size items after the story remains subject to each item's own switch.
+- Show reserve risks, losses and gains on the same review page. Keep warnings for actual use of reserved copies visible even when the net change is zero.
 
-### 3.2.0 使用道具与毕业养成
+### 3.2.0 Item use and build training
 
-- 毕业槽位右上方固定放「使用道具」。只有确定了个体 ID 才能用。推荐队伍仅供查看。「已完成」和「从牧场添加」共用底部入口，使用道具无需先锁定。
-- 左侧按体型、性格书、种子与果实筛选现有库存，右侧显示个体 ID、体型、性格和所选道具。按一次只用一个。耗尽后保留原行并禁用，避免连续操作误用相邻道具。
-- 手柄右移直达当前道具的使用按钮，左移返回同一行。按 A 执行。切换到其他个体须重新核查身份和库存。无法确认结果时中止，提示复查。
-- 怪物设置分开控制血统与强化、亲本练级、自动加点、自动体型、自动性格。通关判定以通关后地图记录为依据。已完成页切换对比方案不改变自动培养目标。缺货显示所需物品、商店及下次检查方式，不自动购买。
-- 回归覆盖同种不同个体、无库存、用完最后一个、缺货后补货、点数不足、未通关、阵容占位超限、按键中断和九种语言宽窄布局。
+- Pin **Use items** to the upper right of the build slot. Enable it only for a verified individual ID. Recommended teams are read-only. **Completed** and **Add from paddock** share an action at the bottom. Manual item use requires no prior lock.
+- On the left, filter current stock by size items, personality books, seeds and fruit. On the right, show the individual's ID, size, personality and selected item. Use one item per press. Keep a depleted row in place and disable it so repeated input cannot consume an adjacent item.
+- On a gamepad, move right from the current row to **Use one**. Press **A** to use the item or move left to return to the same row. Recheck identity and inventory when switching individuals. Stop and request verification if the result is uncertain.
+- In **Monster settings**, provide separate controls for lineage and enhancement, training parents, automatic SP allocation, automatic size adjustment and automatic personality adjustment. Use records of post-story maps to determine story completion. Switching comparisons on **Completed** must preserve the automatic training target. For missing items, show the item, shop and how to check again. Never buy items automatically.
+- Cover individuals of the same species, empty inventory, using the last copy, restocking, insufficient points, incomplete story progress, formation overflow, interrupted input and narrow and wide layouts in all nine languages.
 
-### 3.1.0 已完成与对比
+### 3.1.0 Completed and comparisons
 
-- “已完成”位于“毕业制作”和“怪物设置”之间。在同一左栏切换已锁定和可添加的牧场个体。姓名、等级、个体编号应能区分同种副本。保留搜索、分页与单选状态。
-- 右栏固定个体标题、锁定及喜爱状态、同种方案切换和底部操作。仅中间的技能、血统、性格、体型、六维与饰品对比滚动。显示自动或手动模式、队伍名和方案序号。手柄上下切换区域，左右切换按钮，确认后才执行。
-- 区分合成达标、加入完成锁、游戏喜爱和完美毕业。用书、换队、切对比或关闭喜爱保护均不能解除完成锁。手动移出必须确认，取消后原个体仍受保护。移出保留喜爱，不自动再加。
-- 回归用例见 `test_completed_view.py`、`test_completed_compare.py`、`test_completed_protection.py` 与 `test_completed_store.py`。测试同种副本、场外待写喜爱、换档、取消、重启回读、错位确认、旧预览失效及无同种方案。
+- Place **Completed** between **Monster builds** and **Monster settings**. Use the same left pane for locked individuals and paddock individuals available to add. Make copies of the same species distinguishable by name, level and individual ID. Preserve search, pagination and single selection.
+- Pin the individual header, lock and favorite status, same-species build selector and footer actions in the right pane. Only the middle comparison of talents, lineage, personality, size, six stats and accessories scrolls. Show automatic or manual mode, team name and build number. On a gamepad, move up or down between regions and left or right between buttons. Execute only on confirmation.
+- Distinguish meeting the breeding requirements, adding a completion lock, marking an in-game favorite and reaching **Fully trained** status. Using a book, changing teams, switching comparisons or disabling favorite protection must leave the completion lock intact. Manual removal requires confirmation. Canceling keeps the individual protected. Removal preserves the favorite flag and prevents automatic reentry.
+- Run `test_completed_view.py`, `test_completed_compare.py`, `test_completed_protection.py` and `test_completed_store.py`. Cover duplicate species, pending favorite updates outside synthesis, switching saves, cancellation, reloading after restart, a confirmation targeting the wrong individual, stale preview invalidation and no available build for the same species.
 
-### 3.0.8 列对齐验收
+### 3.0.8 Column alignment checks
 
-- 同组列表共用列宽。队名从同一位置靠左开始，收藏标记独立占位。体型和头像各保留四格，只有真实成员参与焦点、点击和拖放。两个 L、一个 L 两个 S、四个 S 交替出现时，列起点不变。
-- 标签、数值、单位分列。数值按列对齐，长名称只在本列缩放，禁止用空格模拟列。缩放框与内部文字必须使用相同对齐方向。居中用于按钮和固定网格，列表文本左对齐。
-- 切换语言、过滤列表、滚动或丢失头像时，标题、SP、等级、次数、六维数值和底部操作保持锚点。鼠标可点击区与高亮区域重合，手柄跳过占位格。
-- 更换队伍数据后运行 test_team_catalog、test_build_teams、test_team_alignment、test_text_alignment 和 test_member_drag。真机验收再检查系统缩放、焦点和长文本边界。
+- Share column widths across lists in the same group. Left-align team names at the same starting position and reserve a separate cell for the star. Keep four cells each for sizes and portraits. Only real members receive focus, clicks and drag-and-drop actions. Column positions must stay fixed when alternating between two L members, one L with two S members and four S members.
+- Give labels, values and units separate columns. Align values by column and scale long names only within their own column. Never use spaces for alignment. Align the scaling box and its text in the same direction. Center buttons and fixed grids. Left-align list text.
+- Keep headings, SP, levels, counts, all six stat values and footer actions anchored when changing language, filtering, scrolling or losing a portrait. Mouse hit areas must match the highlights. Gamepad navigation skips placeholder cells.
+- After updating team data, run `test_team_catalog`, `test_build_teams`, `test_team_alignment`, `test_text_alignment` and `test_member_drag`. Check system scaling, focus and long text boundaries in game as well.
 
-## 14 变更模板
+## 14 Change template
 
-提交界面改动时复制以下内容。只填写相关项。改变规范时写明旧基线、新基线和原因，并补上能复现旧问题的回归用例。
+Copy this template when submitting a UI change. Fill in only the applicable fields. For changes to the specification, document the old baseline, new baseline and reason for the change. Add a regression test that reproduces the original issue.
 
 ```text
-版本与范围
-玩家要完成的操作
-原问题和最短复现路径
-改动后的入口与返回路径
-需要固定的位置、可变化的区域
-尺寸参数与断点，旧值 → 新值
-空态、缺图、长文本和错误回退
-鼠标、键盘、手柄及输入切换
-只读操作、写入对象、确认与取消
-翻译键、九语验证、主题
-新增或修改的测试
-自动检查结果及跳过项
-实机检查结果及待验项
-安装范围、备份位置和回退办法
+Version and scope
+Player action to support
+Original issue and shortest steps to reproduce it
+Updated entry point and return path
+Fixed positions and areas that can change
+Dimensions and breakpoints, old values → new values
+Empty states, missing art, long text and error fallbacks
+Mouse, keyboard, gamepad and input switching
+Read-only actions, write targets, confirmation and cancellation
+Translation keys, verification in all nine languages and themes
+New or updated tests
+Automated results and skipped checks
+In-game results and pending checks
+Installation scope, backup location and rollback procedure
 ```
 
-### 维护约定
+### Maintenance
 
-- 代码改动涉及入口、控件尺寸、快捷键、确认语义或显示含义时，同时更新本文件、对应测试和受影响的玩家指南。仅补文字说明时无需修改运行时版本。
-- 资料分工为本文件维护交互规范，[玩家指南](synthesis-assist.md)维护用法，[构建说明](building.md)维护工具依赖，[发行审计](release-audit.md)记录每个版本的验证结果。
-- 用 PowerShell 7 运行 `./tools/render_synthesis_ui.ps1` 可生成离线阅读版。修改规范以此 Markdown 为准，生成文件不参与游戏打包。
+- When code changes an entry point, control size, shortcut, confirmation behavior or the meaning of a displayed value, update this file, its tests and affected player guides together. Documentation-only clarifications require no runtime version change.
+- Keep interaction requirements in this file, usage instructions in the [player guide](synthesis-assist.md), tool dependencies in the [build instructions](building.md) and verification results for each version in the [release audit](release-audit.md).
+- Run `./tools/render_synthesis_ui.ps1` in PowerShell 7 to generate an offline copy. Edit this Markdown source when changing the specification. Exclude the generated file from game packages.

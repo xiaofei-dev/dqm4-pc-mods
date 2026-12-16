@@ -201,7 +201,7 @@ local function better(b,a,d,minimum,map)
     if M.prefer(b,a)~=M.prefer(b,d) then return M.prefer(b,a)>M.prefer(b,d) end
     return tostring(a.id)<tostring(d.id)
 end
-function M.sources(b,m,map,available,p,slot)
+function M.sources(b,m,map,available,p,slot,db)
     local need=M.complement(b,m,map)
     local own=family(map,m.kind)
     if not own then return {},{} end
@@ -212,18 +212,17 @@ function M.sources(b,m,map,available,p,slot)
     -- An eligible donor that can never meet the seed budget must not
     -- outrank a complementary young branch just because it is Lv.100.
     -- Keep the same preference in the field guide and in the workshop.
-    local blocked={}
-    local function stuck(other)
-        if blocked[other]==nil then
-            local hold=require("build_condition").assess(p,slot,m,other)
-            blocked[other]=hold and hold.condition.blocked or false
+    local stages={}
+    local function stage(other)
+        if not stages[other] then
+            stages[other]=require("build_condition").trainingStage(p,slot,m,other,db)
         end
-        return blocked[other]
+        return stages[other]
     end
     local function prefer(other,train)
         if not best then return true end
         if need and m.baseStats and p and p.buildSeedMode and p.buildSeedMode~="ignore"
-            and stuck(other)~=stuck(best) then return not stuck(other) end
+            and stage(other)~=stage(best) then return stage(other)<stage(best) end
         if train~=training then return train<training end
         if need and p and m.baseStats then
             local left,lf=M.quality(b,m,other,p,slot)

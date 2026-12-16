@@ -52,7 +52,7 @@ bool inheritedRows(const SkillVector& result, TextFor skill, std::string& wire) 
 
 bool readSkills(Ptr base, Ptr save, U64 first, U64 second, std::string_view childHexKey,
                 TextFor kind, TextFor skill, int& slots, std::string& wire, const char*& error,
-                SpendPlan* spend=nullptr,ProjectedParent (*capture)[2]=nullptr,unsigned maxPlus=100) {
+                SpendPlan* spend=nullptr,ProjectedParent (*capture)[2]=nullptr,ParentEnhancement limits={100}) {
     Ptr a,b;
     uint32_t species[1024];
     ChildSpeciesVector children{species,species,species+1024};
@@ -82,7 +82,7 @@ bool readSkills(Ptr base, Ptr save, U64 first, U64 second, std::string_view chil
     if (spend) {
         auto& projection=capture?*capture:scratch;
         SpendingMethods methods{};
-        if (!prepareSpend(base,save,a,b,*spend,skill,projection,methods,maxPlus)) {
+        if (!prepareSpend(base,save,a,b,*spend,skill,projection,methods,limits)) {
             error="parent eligibility, skill tree, cap or balance changed";
             return false;
         }

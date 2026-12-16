@@ -22,11 +22,15 @@ local function members(snapshot)
     if type(snapshot) ~= "table" or type(snapshot.monsters) ~= "table" then return end
     local ids, values = {}, {}
     for _, m in ipairs(snapshot.monsters) do
-        if type(m.id) ~= "string" or m.id == "" or ids[m.id] or type(m.skills) ~= "table" then return end
+        if type(m)~="table" or type(m.id) ~= "string" or m.id == "" or ids[m.id] or type(m.skills) ~= "table" then return end
         ids[m.id] = m
         values[m.id] = fingerprint(m)
     end
     return ids, values
+end
+
+local function hasGeneration(m)
+    return type(m.pairIdentity)=="string" and m.pairIdentity~=""
 end
 
 -- Shared with restart reconciliation. Fingerprints include the complete
@@ -34,6 +38,7 @@ end
 M.fingerprint=fingerprint
 
 local function equalMap(a,b)
+    if type(a)~="table" or type(b)~="table" then return false end
     for k,v in pairs(a) do if b[k] ~= v then return false end end
     for k,v in pairs(b) do if a[k] ~= v then return false end end
     return true
@@ -53,6 +58,7 @@ end
 -- Seal the allocation shown in the preview and calculate the only two
 -- fingerprints that may change before the game's parent-selection step.
 local function plannedSpend(row, ids, entry)
+    if row.allocation~=nil and type(row.allocation)~="table" then return false end
     if not row.allocation or not next(row.allocation) then return true end
     local allocation, after, total = {}, {}, 0
     for id in pairs(row.allocation) do
@@ -60,12 +66,13 @@ local function plannedSpend(row, ids, entry)
     end
     for _,id in ipairs({row.a,row.b}) do
         local m, plan = ids[id], row.allocation[id]
-        if not plan or math.type(plan.unspent)~="integer" or plan.unspent~=m.unspent
+        if type(plan)~="table" or math.type(plan.unspent)~="integer" or plan.unspent~=m.unspent
+            or plan.unspent<0 or plan.unspent>999
             or type(plan.skills)~="table" or #plan.skills~=#m.skills then return false end
         local changes, copy, spent = {}, {unspent=m.unspent,skills={}}, 0
         for _,s in ipairs(plan.skills) do
-            if changes[s.id] or math.type(s.add)~="integer" or s.add<0 or math.type(s.points)~="integer"
-                or s.points<0 or s.points+s.add>999 then return false end
+            if type(s)~="table" or not s.id or changes[s.id] or math.type(s.add)~="integer" or s.add<0
+                or math.type(s.points)~="integer" or s.points<0 or s.add>999-s.points then return false end
             changes[s.id]={id=s.id,points=s.points,add=s.add}
         end
         local projected=setmetatable({skills={}}, {__index=m})
@@ -128,10 +135,25 @@ end
 
 -- Even a different pair that could make the same build was never approved.
 -- Seal both individual IDs and the specific child between F9 and submission.
-local function buildSeal(row)
-    if not row.buildSlot then return end
-    local bits={atom(row.buildSlot),atom(row.buildTarget),atom(row.buildFinal),atom(row.a),atom(row.b),atom(row.species)}
+local function planSeal(row)
+    if type(row.skills)~="table" or type(row.skillPoints)~="table" or #row.skills~=#row.skillPoints then return end
+    local bits={atom(row.buildSlot),atom(row.buildTarget),atom(row.buildFinal),atom(row.reworkParent),
+        atom(row.wantedTarget),atom(row.wantedFinal),atom(row.xRouteGoal),atom(row.a),atom(row.b),
+        atom(row.species),atom(row.cost),atom(#row.skills)}
     for i,id in ipairs(row.skills) do bits[#bits+1]=atom(id)..atom(row.skillPoints[i]) end
+    if row.allocation then
+        if type(row.allocation)~="table" or not row.after then return end
+        for id in pairs(row.allocation) do if id~=row.a and id~=row.b then return end end
+        for _,id in ipairs({row.a,row.b}) do
+            local p=row.allocation[id]
+            if type(p)~="table" or type(p.skills)~="table" then return end
+            bits[#bits+1]=atom(p.unspent)..atom(#p.skills)..atom(row.after[id])
+            for _,s in ipairs(p.skills) do
+                if type(s)~="table" then return end
+                bits[#bits+1]=atom(s.id)..atom(s.points)..atom(s.add)
+            end
+        end
+    end
     return table.concat(bits)
 end
 
@@ -161,18 +183,22 @@ end
 -- Pass the same room identity and freshly read roster at confirmation time.
 function M.prepare(rows, snapshot, room, settings, originalStock)
     local ids, values = members(snapshot)
-    if not room or not ids or #rows == 0 then return nil, tr("没有可执行的配对", "No pairs selected.") end
+    if not room or not ids or type(snapshot.registered)~="table" or #rows == 0 then return nil, tr("没有可执行的配对", "No pairs selected.") end
     local policy,why=safety.copy(settings)
     if not policy then return nil,why end
     local finished,seals=safety.bindBuilds(policy,snapshot.monsters,snapshot),{}
     local stock=safety.capStock(safety.stock(snapshot.monsters),originalStock)
+    -- In a session-aware ROSTER2, a missing individual record means the
+    -- native reader could not verify that member. Legacy rosters lack S.
+    local requireGeneration=snapshot.nativeRoster and snapshot.pairSession~=nil
     local claimed, entries, registered, planned, favorites = {}, {}, {}, {}, {}
     for _, row in ipairs(rows) do
         local rowPolicy=safety.forRow(policy,row)
         if row.a == row.b or claimed[row.a] or claimed[row.b] or type(row.skills)~="table" or #row.skills < 1 or #row.skills > 3 or
             not M.activeRoute(row,rowPolicy,snapshot.registered) or
             (rowPolicy.xUnlock and not row.xRouteGoal and planned[row.species]) or
-            not ids[row.a] or not ids[row.b] or not row.species then
+            not ids[row.a] or not ids[row.b] or not row.species or
+            (requireGeneration and (not hasGeneration(ids[row.a]) or not hasGeneration(ids[row.b]))) then
             return nil, tr("配对或亲本状态已变化", "A pairing or parent has changed.")
         end
         local seen, skills, points = {}, {}, {}
@@ -181,7 +207,7 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             seen[id] = true
             skills[#skills+1] = id
             local n=row.skillPoints and row.skillPoints[i]
-            if type(n)~="number" or n<0 or n%1~=0 then return nil,tr("缺少已预览的继承点数", "The preview is missing the inherited skill points.") end
+            if math.type(n)~="integer" or n<0 or n>999 then return nil,tr("缺少已预览的继承点数", "The preview is missing the inherited skill points.") end
             points[i]=n
         end
         if not (rowPolicy.xUnlock or rowPolicy.buildUse) and not materials.permits(policy.materialClaims,ids[row.a],ids[row.b],skills) then
@@ -198,7 +224,6 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             entry.buildSlot,entry.buildFinal,entry.buildTarget=row.buildSlot,row.buildFinal==true,row.buildTarget
             entry.buildRequired={}
             for id in pairs(row.buildRequired or {}) do entry.buildRequired[id]=true end
-            seals[#entries+1]=buildSeal(entry)
         end
         if row.carrySkills then
             entry.carrySkills={}
@@ -210,7 +235,9 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             end
         end
         entry.upgradeCount=#(row.upgrades or {})
-        if not plannedSpend(row,ids,entry) then return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.") end
+        if not plannedSpend(row,ids,entry) or row.spend~=nil and row.spend~=(entry.cost or 0) then
+            return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.")
+        end
         entry.reworkParent=safety.reworkParent(policy,entry,ids[row.a],ids[row.b])
         if entry.reworkParent then
             entry.reworkProgress=require("build_condition").progress(policy,entry.buildSlot,ids[row.a],ids[row.b])
@@ -222,6 +249,7 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
             favorites[#entries+1]={a=row.a,b=row.b}
         end
         entries[#entries+1] = entry
+        seals[#entries]=planSeal(entry)
         claimed[row.a],claimed[row.b] = true,true
         planned[row.species]=true
     end
@@ -232,13 +260,14 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
         return nil,tr("配对或亲本状态已变化", "A pairing or parent has changed.")
     end
     for k,v in pairs(snapshot.registered) do registered[k] = v end
-    -- These native identity tokens last only until confirmation. Keep them
-    -- out of the persistent fingerprints used to resume a batch after a restart.
+    -- A UID can be reused for another individual with identical stats.
+    -- Keep native generations for the entire live batch, but never include
+    -- them in the persistent fingerprints used to resume after a restart.
     local identities={}
     for id,m in pairs(ids) do identities[id]=m.pairIdentity end
-    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,buildSeals=seals,
+    return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,planSeals=seals,
         room=room,expected=values,registered=registered,saveKey=snapshot.saveKey,pairSession=snapshot.pairSession,identities=identities,
-        favorites=favorites}
+        requireGeneration=requireGeneration,favorites=favorites}
 end
 
 function M.cancel(job, reason)
@@ -250,19 +279,47 @@ local function sameSession(job,snapshot)
     return snapshot and snapshot.saveKey==job.saveKey and snapshot.pairSession==job.pairSession
 end
 
+local function sameIndividuals(job,ids)
+    for id,m in pairs(ids) do
+        if m.pairIdentity~=job.identities[id] then return false end
+    end
+    return true
+end
+
+-- Only a verified size seed or book changes a newborn's generation. A
+-- no-op or SP-only training pass returns the original roster. Never adopt
+-- another member's generation from the training readback.
+function M.trainNewborn(job,raw,store,train)
+    local id=job.lastBornId
+    local m=raw and store and store.live and store.live[id]
+    if not (m and m.completed) then return raw end
+    local function stale()
+        return nil,tr("实际子代与预览不符，已停止后续配对", "The offspring differs from the preview. The remaining pairs have been stopped.")
+    end
+    if store.raw~=raw or not sameSession(job,raw) or job.expected[id]~=fingerprint(m)
+        or job.identities[id]~=m.pairIdentity then return stale() end
+    local token,size,nature=m.completionToken,m.size,m.personality
+    local live,why=train(raw,id)
+    if not live then return nil,why end
+    local after=store.live and store.live[id]
+    if store.raw~=live or not sameSession(job,live) or not after or not after.completed
+        or after.completionToken~=token then return stale() end
+    if after.pairIdentity~=job.identities[id] then
+        if live==raw or not token or not hasGeneration(after) or not store:verified(after)
+            or (size==after.size and nature==after.personality) then return stale() end
+        job.identities[id]=after.pairIdentity
+    end
+    job.expected[id]=fingerprint(after)
+    return live
+end
+
 function M.confirm(job, snapshot, room)
     if job.state ~= "preview" then return false end
     local ids, values = members(snapshot)
-    if room ~= job.room or not values or not sameSession(job,snapshot) or not equalMap(values,job.expected) or
-        not equalMap(snapshot.registered,job.registered) then
+    if room ~= job.room or not values or #job.rows~=#job.planSeals or not sameSession(job,snapshot) or not equalMap(values,job.expected) or
+        not equalMap(snapshot.registered,job.registered) or not sameIndividuals(job,ids) then
         return M.cancel(job,tr("牧场或图鉴已变化，请重新搜索", "The paddock or Monsterpedia changed. Search again."))
     end
-    for id,m in pairs(ids) do
-        if m.pairIdentity~=job.identities[id] then
-            return M.cancel(job,tr("牧场或图鉴已变化，请重新搜索", "The paddock or Monsterpedia changed. Search again."))
-        end
-    end
-    job.identities=nil
     local finished=safety.bindBuilds(job.policy,snapshot.monsters)
     for i,row in ipairs(job.rows) do
         if not allowedParents(job.policy,row,ids[row.a],ids[row.b])
@@ -275,7 +332,7 @@ function M.confirm(job, snapshot, room)
                 return M.cancel(job,tr("配对或亲本状态已变化", "A pairing or parent has changed."))
             end
         end
-        if job.buildSeals[i]~=buildSeal(row) or not validParents(job.policy,row,ids[row.a],ids[row.b]) then
+        if job.planSeals[i]~=planSeal(row) or not validParents(job.policy,row,ids[row.a],ids[row.b]) then
             return M.cancel(job,tr("制作方案已变化，请重新搜索。","The build changed. Search again."))
         end
         if row.buildSlot then
@@ -301,7 +358,8 @@ end
 -- Reject a changed roster before moving even the first cursor of the next pair.
 local function checkMembers(job,snapshot,ids,values)
     local row=job.rows[job.index]
-    if not sameSession(job,snapshot) or not values or not equalMap(values,job.expected) or not row or not ids[row.a] or not ids[row.b] then return false end
+    if not sameSession(job,snapshot) or not values or not equalMap(values,job.expected)
+        or not sameIndividuals(job,ids) or not row or not ids[row.a] or not ids[row.b] then return false end
     if not allowedParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
     if job.state~="preview" then
         local pair=job.favorites[job.index]
@@ -309,7 +367,8 @@ local function checkMembers(job,snapshot,ids,values)
         if row.approvedFavoriteA~=(ids[row.a].favorite==true and row.a or nil)
             or row.approvedFavoriteB~=(ids[row.b].favorite==true and row.b or nil) then return false end
     end
-    if job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] or job.buildSeals[job.index]~=buildSeal(row) then return false end
+    if job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] or #job.rows~=#job.planSeals
+        or job.planSeals[job.index]~=planSeal(row) then return false end
     if not validParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
     -- Recheck route eligibility before spending points and again at submit.
     if not M.activeRoute(row,row.policy,snapshot.registered,job.bornSpecies)
@@ -332,7 +391,7 @@ function M.acceptAllocation(job,snapshot)
     if not allowedParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
     local expected={}
     for id,value in pairs(job.expected) do expected[id]=row.after[id] or value end
-    if not equalMap(expected,actual) then return false end
+    if not equalMap(expected,actual) or not sameIndividuals(job,ids) then return false end
     job.expected=actual
     return true
 end
@@ -374,12 +433,18 @@ function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPla
     end
     if not born then return true end
     for id, fingerprint in pairs(job.expected) do
-        if id ~= row.a and id ~= row.b and values[id] ~= fingerprint then
+        if id ~= row.a and id ~= row.b and (values[id] ~= fingerprint or ids[id].pairIdentity~=job.identities[id]) then
             return M.cancel(job,tr("其他怪物状态有变化，已停止后续配对", "Another monster changed. The remaining pairs have been stopped."))
         end
     end
     if job.bornId and job.bornId~=born.id then return M.cancel(job,tr("新生怪物的个体编号发生变化", "The newborn monster's individual ID changed.")) end
-    job.bornId=born.id
+    -- The native birth dialog may rename or place this child between
+    -- snapshots. Neither operation replaces its object or pedigree.
+    if (job.requireGeneration and not hasGeneration(born)) or
+        (job.bornId and job.identities[born.id]~=born.pairIdentity) then
+        return M.cancel(job,tr("实际子代与预览不符，已停止后续配对", "The offspring differs from the preview. The remaining pairs have been stopped."))
+    end
+    job.bornId,job.identities[born.id]=born.id,born.pairIdentity
     if deferPlacement then return true end
     -- Only a matching native completion can authorize an automatic placement.
     -- All surviving members, including their party flags, were checked above.
@@ -399,6 +464,7 @@ function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPla
         goal.rework,goal.redo=nil,nil
     end
     if next(job.policy.builds) then safety.bindBuilds(job.policy,snapshot.monsters) end
+    job.identities[row.a],job.identities[row.b]=nil,nil
     job.expected,job.index,job.receipt,job.bornId = values,job.index+1,nil,nil
     job.state = job.index > #job.rows and "done" or "ready"
     return true

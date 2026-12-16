@@ -487,10 +487,12 @@ function J:begin(job,raw,opts)
     for _,r in ipairs(job.rows) do
         if opts.resuming then
             local old=allowed[r.a]
+            -- A pinned route can relax numeric filters even without an X
+            -- unlock. Keep that permission tied to the recorded child/goal.
             if not old or old~=allowed[r.b] or r.a==r.b or old.xRouteGoal~=r.xRouteGoal or old.buildSlot~=r.buildSlot or
+                old.wantedTarget and (old.wantedTarget~=r.wantedTarget or old.species~=r.species) or
                 (old.wantedFinal or old.xRouteGoal or r.policy.xUnlock) and
-                (not r.policy.xUnlock or (old.wantedFinal==true)~=(r.wantedFinal==true)
-                    or old.wantedTarget~=r.wantedTarget or old.species~=r.species) then
+                (not r.policy.xUnlock or not old.wantedTarget or (old.wantedFinal==true)~=(r.wantedFinal==true)) then
                 return nil,tr("续做配对已变化，请重新预览", "A recovery pairing changed. Preview it again.")
             end
             if old.buildSlot then

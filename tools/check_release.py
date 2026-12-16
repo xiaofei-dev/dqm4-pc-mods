@@ -10,11 +10,10 @@ import package
 
 
 def check_links(root):
-    sources = [root / "README.md", root / "THIRD_PARTY.md", *(root / "docs").glob("*.md")]
+    sources = [*root.glob("*.md"), *(root / "docs").rglob("*.md")]
     for source in sources:
         text = source.read_text("utf-8")
-        if package.BAD_TEXT.search(text):
-            raise ValueError(f"Check text encoding in {source.name}")
+        package.check_manual(source, text)
         for link in re.findall(r"\]\(([^)]+)\)", text):
             url = urlsplit(link)
             if url.scheme or url.netloc:
@@ -44,12 +43,24 @@ def check_install(ue4ss, mod, archive):
 
 def check_download(readme, stem, version):
     # A stale table used to pass if a newer link existed elsewhere on the page.
-    filename = f"{stem}-{version}.zip"
+    filename = package.archive_name(stem, version)
     links = re.findall(rf"\]\(packages/({re.escape(stem)}-[^/)]+\.zip)\)", readme)
     rows = [line for line in readme.splitlines() if line.startswith("| ")
             and f"](docs/{stem.lower()}.md)" in line]
     if links != [filename] or len(rows) != 1 or f"[{version} ZIP](packages/{filename})" not in rows[0]:
         raise ValueError(f"Check current README download for {stem}")
+
+
+def check_document_revision(path, stem, version, guide):
+    original = path.with_name(f"{stem}-{version}.zip")
+    if path == original:
+        return
+    with ZipFile(original) as before, ZipFile(path) as after:
+        if guide not in before.namelist() or sorted(before.namelist()) != sorted(after.namelist()):
+            raise ValueError(f"Documentation revision changed the file list: {path.name}")
+        for entry in before.namelist():
+            if entry != guide and before.read(entry) != after.read(entry):
+                raise ValueError(f"Documentation revision changed {entry} in {path.name}")
 
 
 def check(ue4ss=None):
@@ -61,6 +72,7 @@ def check(ue4ss=None):
     picker_version = None
     for mod, (stem, _) in package.MODS.items():
         path, version, build = package.package(mod, verify=True)
+        check_document_revision(path, stem, version, f"{package.INSTALL}/{mod}/GUIDE.md")
         check_download(readme, stem, version)
         label = stem.replace("-", " ")
         digest = sha256(path.read_bytes()).hexdigest()
@@ -77,6 +89,7 @@ def check(ue4ss=None):
             picker_version = version
     if picker_version:
         picker = package.picker(picker_version)
+        check_document_revision(picker, "DQM4Launcher-Optional", picker_version, "DQM4Launcher-README.txt")
         digest = sha256(picker.read_bytes()).hexdigest()
         rows = [line for line in audit.splitlines() if f"](../packages/{picker.name})" in line]
         if len(rows) != 1 or f"`{digest}`" not in rows[0] or f"](packages/{picker.name})" not in readme:

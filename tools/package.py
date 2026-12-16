@@ -27,6 +27,30 @@ HELPERS = {
 BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufeff\u202a-\u202e]|ï¿½|â€|Ã[\x80-\xbf]")
 
 
+# A new runtime version automatically returns to its usual archive name.
+DOC_REVISIONS = {
+    ("Party-Swap", "1.1.12"): 1,
+    ("DQM4Launcher-Optional", "1.1.12"): 1,
+}
+
+
+def archive_name(stem, version):
+    revision = DOC_REVISIONS.get((stem, version))
+    suffix = f"-docs.{revision}" if revision else ""
+    return f"{stem}-{version}{suffix}.zip"
+
+
+def check_manual(path, text):
+    if BAD_TEXT.search(text):
+        raise ValueError(f"Check documentation encoding: {path}")
+    # Catch accidental copies from East Asian translations. Review other
+    # languages manually. Runtime localization data stays outside this check.
+    match = re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]", text)
+    if match:
+        line = text.count("\n", 0, match.start()) + 1
+        raise ValueError(f"{path}:{line}: use English for documentation")
+
+
 def runtime_files(folder, mod):
     files = {}
     if folder.resolve() != folder.absolute():
@@ -105,14 +129,15 @@ def package(mod, verify):
         raise ValueError(f"Linked guide: {guide}")
     data = guide.read_bytes()
     text = data.decode("utf-8")
+    check_manual(guide, text)
     tags = re.findall(r"\b(\d+\.\d+\.\d+) (?:· )?[Bb]uild (\d{3})\b", text)
-    if tags != [(version, build)] or BAD_TEXT.search(text) or "## Installation" not in text:
+    if tags != [(version, build)] or "## Installation" not in text:
         raise ValueError(f"Check installation guide, encoding and build for {mod}")
     if (f"]({HUB_PAGE})" not in text or "github.com/xiaofei-dev/dqm4-mods" in text.lower()
             or f"{INSTALL}/{mod}/Scripts/main.lua" not in text):
         raise ValueError(f"Check public Mod Hub link and standalone install path in the guide for {mod}")
     files[f"{INSTALL}/{mod}/GUIDE.md"] = data
-    output = ROOT / "packages" / f"{MODS[mod][0]}-{version}.zip"
+    output = ROOT / "packages" / archive_name(MODS[mod][0], version)
     write_or_verify(output, files, verify)
     record_archive(mod, version, build, output, len(files), verify)
     return output, version, build
@@ -141,7 +166,7 @@ def write_or_verify(output, files, verify):
 def picker(version, executable=None):
     """Keep the opt-in Windows launcher separate. Never run code from an archive."""
     name = "DQM4Launcher.exe"
-    path = ROOT / "packages" / f"DQM4Launcher-Optional-{version}.zip"
+    path = ROOT / "packages" / archive_name("DQM4Launcher-Optional", version)
     if executable is None:
         with ZipFile(path) as z:
             binary = z.read(name)
@@ -149,8 +174,10 @@ def picker(version, executable=None):
         binary = executable.read_bytes()
     if not binary.startswith(b"MZ") or "DQM4_LAUNCHER_ACTIVE".encode("utf-16-le") not in binary:
         raise ValueError("Check optional launcher binary")
-    manual = (ROOT / "docs/launcher.md").read_bytes()
-    if b"--steam %command%" not in manual or BAD_TEXT.search(manual.decode("utf-8")):
+    source = ROOT / "docs/launcher.md"
+    manual = source.read_bytes()
+    check_manual(source, manual.decode("utf-8"))
+    if b"--steam %command%" not in manual:
         raise ValueError("Check optional launcher instructions")
     write_or_verify(path, {"DQM4Launcher-README.txt": manual, name: binary}, executable is None)
     print(f"{path.name}: optional launcher | SHA-256 {sha256(path.read_bytes()).hexdigest()}")

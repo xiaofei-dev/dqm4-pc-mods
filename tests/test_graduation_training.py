@@ -142,6 +142,60 @@ class GraduationTraining(unittest.TestCase):
             assert(train()==raw and #calls==2 and #requests==1)
         """)
 
+    def test_next_pair_after_automatic_newborn_training(self):
+        for scenario in ("both", "size", "book", "points", "failed", "replaced", "other"):
+            with self.subTest(scenario=scenario):
+                self.setup_training()
+                self.vm.globals().scenario = scenario
+                self.vm.execute("""
+                    local a,b=mon("11","P","a","c"),mon("12","Q","b","other")
+                    local c,d=mon("13","P","a","extra"),mon("14","Q","b","other")
+                    raw.monsters,raw.registered={a,b,c,d},{P=true,Q=true}
+                    for i,m in ipairs(raw.monsters) do m.pairIdentity=tostring(i+15) end
+                    local first={a=a.id,b=b.id,species="D",skills={"a","b","c"},skillPoints={30,0,0}}
+                    local second={a=c.id,b=d.id,species="Z",skills={"a","b"},skillPoints={0,0}}
+                    local job=assert(B.prepare({first,second},raw,"room",p))
+                    assert(B.confirm(job,raw,"room"))
+                    assert(B.advance(job,raw,"room",0,function() return true,nil,body.id end))
+                    body.level=1
+                    raw.monsters={body,c,d}
+                    assert(B.advance(job,raw,"room",1,nil,false,"ranch"))
+                    assert(F.newborn(raw,job,db,log,ledger))
+                    assert(body.completed and B.recheck(job,raw))
+                    local prior=job.identities[body.id]
+                    options.buildAutoSize=scenario~='book' and scenario~='points'
+                    options.buildAutoNature=scenario~='size' and scenario~='points'
+                    local function read()
+                        raw.monsters,raw.registered={body,c,d},{P=true,Q=true}
+                        if scenario=='failed' then return nil end
+                        if scenario=='other' then c.pairIdentity='replacement' end
+                        return raw
+                    end
+                    local function trainOne(current,id)
+                        if scenario=='replaced' then
+                            body.pairIdentity='replacement'
+                            raw={nativeRoster=true,pairSession='11',monsters={body,c,d}}
+                            assert(ledger:bind(raw))
+                            return raw
+                        end
+                        return T.train(current,ledger,db,options,log,id,read)
+                    end
+                    local live=B.trainNewborn(job,raw,ledger,trainOne)
+                    if scenario=='failed' or scenario=='replaced' then
+                        assert(not live and job.identities[body.id]==prior and not B.recheck(job,raw))
+                        return
+                    end
+                    assert(live and job.identities[body.id]==body.pairIdentity)
+                    assert((prior==body.pairIdentity)==(scenario=='points'))
+                    assert(#calls==(scenario=='points' and 0 or (scenario=='size' or scenario=='book') and 1 or 2))
+                    local submitted=false
+                    local ok=B.advance(job,live,"room",2,function(row)
+                        submitted=row.a==c.id and row.b==d.id
+                        return true
+                    end)
+                    assert(ok==(scenario~='other') and submitted==ok)
+                """)
+
     def test_rework_member_does_not_spend_skill_points_or_items(self):
         self.setup_training()
         self.vm.execute("""

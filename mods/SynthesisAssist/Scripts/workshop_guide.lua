@@ -6,7 +6,7 @@ local priorityView=require("priority_view")
 local M={}
 local topics={"start","rules","goals","reserves","monsters","review","recovery","gamepad","builds"}
 local source={
-    gamepad="gamepad",builds="builds",
+    gamepad="gamepad",builds="builds",completed="builds",trainingItems="builds",
     settings="rules",parents="rules",priorities="rules",
     goals="goals",route="goals",skills="goals",
     quotas="reserves",locks="reserves",

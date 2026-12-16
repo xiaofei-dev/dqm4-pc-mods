@@ -1,6 +1,6 @@
 # Ultimate Synthesis Assist - Endgame Monster Builds
 
-**3.2.11 build 115.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
+**3.2.14 build 118.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
 
 To plan up to four individuals, including several of the same species, open **Monsters → [Monster builds](#monster-builds)**. Start with one of 22 co-op, PvE and PvP teams or choose each monster's talents, primary stat and size. Check the [build requirements](#build-requirements) for the matching personality, lineage and enhancement. **Before confirming, check F9 for any reserved co-op talents the batch would use up.**
 
@@ -16,13 +16,19 @@ During route planning the display shows the pass and the total number of checks 
 
 Use the arrow beside **Select all** for the evolution and endgame selection actions. The category tabs change only the visible list. **Parents & SP** shows both parents, spending and inheritance sources.
 
-Click once to select a row or open a tab. If you switch out of the game or open F4 while holding the mouse button, release it before clicking again.
+Click once to select a row or open a tab. Drop a build outside the slots to cancel, then click another member to inspect it. If you switch out of the game or open F4 while holding the mouse button, release it before clicking again.
 
 The glass preview shows the two parents under each offspring. Click the check mark to include or exclude a pair. Select the row to inspect its inherited talents and SP. Open the parent breakdown to see how the planned spending splits between the parents. **Dark** and **Light** switch the cards for this game session.
 
 In the route diagram, solid lines show this batch and dashed lines show later steps. A lock identifies a parent reserved for a goal. Scroll down for the full recipe. If a portrait or blur effect is unavailable, the labels and controls still work.
 
 Mod Hub 1.3.2 pauses the assistant on online screens by default. A pause cancels queued input and stops an active batch. Check the last batch with your history key (F5 by default) before starting another. The assistant never automatically continues an interrupted batch. The 5× option requires faster batch synthesis, and guide position requires a visible guide.
+
+**Updating to 3.2.14**  Extract the complete archive with the game closed. Keep the controller and roster DLLs together with the scripts. The field guide now checks whether a spare monster has reached the required level or an adult has become available again. A substitute must still meet the lineage and reservation rules for the remaining goals.
+
+During automatic training, the assistant checks the next individual again after using an item on a different monster. If a stat or skill seed cannot be verified against the original individual, check that monster and your inventory before trying again. The game may have already consumed the item.
+
+During a confirmed batch the assistant checks the identity of each parent before spending SP and submitting the pair. It also checks the newborn before accepting placement. If automatic training changes the newborn's size or personality, the next pair can proceed once the assistant verifies the change. An unexpected roster change stops the batch. Inspect the current roster and the last batch with F5 before using F6 to plan again. Actions already completed in the game remain in effect.
 
 ## Mod Hub and shortcuts
 
@@ -33,7 +39,7 @@ In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to se
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once. Use 1.3.2 for the controls below. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-3.2.11.zip` here, alongside the existing `DragonQuestMonsters4` folder.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-3.2.14.zip` here, alongside the existing `DragonQuestMonsters4` folder.
 3. Check that `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/SynthesisAssist/Scripts/main.lua` exists. Start the game and press **F4** outside battle to check that **Synthesis Assist** appears in Mod Hub.
 
 ### Update or remove
@@ -342,9 +348,11 @@ To plan your own team, follow these steps.
 
 **Seed budget** in Monster settings applies to the last cross for a build. Choose **Small** (default, one to nine ordinary seeds or fruit in each of at most two stats), **Zero** (all six stats projected to reach their caps) or **Ignore** (no seed limit). Round each stat up separately at three points per item. Earlier settings that explicitly disabled parent training migrate to Ignore. This setting never spends items.
 
-With **Train parents first** enabled, the assistant can also pause intermediate crosses for worthwhile training. Ignore disables these pauses. Low starting stats can prevent a final cross from meeting the budget. The field guide shows the current level and an estimated target for each parent that can help. Training both together can shorten the wait. If the best replacement requires two different parents, the guide lists the ones that need training. After scanning in the field, the open task list updates as soon as the plan is ready and the controls are idle. Press F6 to recalculate from the current stats. A level estimate does not authorize a birth. If even both parents at their limits fall short, choose a stronger partner or change the budget. Lineage and plus progress stay in the build panel. The field guide lists actions such as training and finding missing skills.
+With **Train parents first** enabled, the assistant can also pause intermediate crosses for worthwhile training. Ignore disables these pauses. Low starting stats can prevent a final cross from meeting the budget. The field guide shows the current level and an estimated target for each parent that can help. Training both together can shorten the wait. If the best replacement requires two different parents, the guide lists the ones that need training. After scanning in the field, the open task list updates as soon as the plan is ready and the controls are idle. Press F6 to recalculate from the current stats. A level estimate does not authorize a birth. When comparing training partners, the planner prefers reaching the budget in one generation, then a cross that can reduce the gap over several generations. A fully levelled partner with no improvement should leave a useful training task visible. If neither path helps, choose a stronger partner or change the budget. Lineage and plus progress stay in the build panel. The field guide lists actions such as training and finding missing skills.
 
-**Optimize stats** plans a new cross using the exact individual shown in the slot. **Confirming the batch consumes that monster**, even if it is a favourite. The partner must pass the normal filters. Only that slot can use the protected parent. Other completed monsters remain locked. Choose **Cancel rebuild** before confirming to keep the original. A retry started in 3.2.5 or earlier reverts to the protected match on upgrade. Select **Optimize stats** again to approve the new plan.
+For example, a projected cost of 152 seeds with up to 71 saved by training still leaves about 81 for this cross. It does not predict a further saving of 71 for the next one. Check the new offspring after each generation. A plan with no useful training step will not create a level target.
+
+**Optimize stats** plans a new cross using the exact individual shown in the slot. **Confirming the batch consumes that monster**, even if it is a favourite. An approved final build can use its assigned parent above the normal enhancement limit. The partner must pass the normal filters. Only that slot can use the protected parent. Other completed monsters remain locked. Choose **Cancel rebuild** before confirming to keep the original. A retry started in 3.2.5 or earlier reverts to the protected match on upgrade. Select **Optimize stats** again to approve the new plan.
 
 The **Completed** page shows **Rebuilding** and the slot number. Automatic training pauses for that parent. After the game confirms placement, the verified offspring inherits its lock and comparison choice. The offspring stays in the same slot if it needs another generation. Check actual stats again after training.
 
@@ -414,6 +422,8 @@ The item list is read-only until the assistant can verify the field player or th
 - The assistant never buys items. Stat seeds, fruit and talent seeds are manual. If an operation cannot be verified, check inventory and the monster before trying again.
 
 #### Completed individuals
+
+In **Completed** and **Use item**, F8 opens the build instructions. Returning from the item list restores the selected individual and its search when the result still matches. From a build slot, it also restores the detail tab. The assistant checks the live roster before automatic item use and stops if the save or session changes.
 
 **Monsters → Completed** sits beside **Monster builds**. A verified match for a saved slot goes here as soon as it meets the [breeding requirements](#build-requirements), even before using a personality book. The lock stays on the individual through scans, plan changes and restarts. Training, a book, a size adjustment or seeds can still be needed. A locked monster can only become a parent through its own explicit **Optimize stats** request. Turning off **Protect favourites** alone never authorizes this.
 

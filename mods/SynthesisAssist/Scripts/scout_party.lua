@@ -63,25 +63,52 @@ function M.pin(s,claims)
             for uid in pairs(v.held or {}) do parent(uid) end
         end
     end
+    local trainees={}
     for _,section in ipairs(s.sections) do
         for _,item in ipairs(section.members or {}) do
             if item.uid then bind(item.uid,section.portraitKind); watch[item.uid]=true end
+            if s.route.field and item.mode=="training" and item.kind and assigned[item.uid]
+                and not section.buildTasks and not section.talentTasks then trainees[item.kind]=0 end
         end
     end
-    local original,spares={},{}
+    local original,spares,adults={},{},{}
     for _,m in ipairs(s.monsters) do
         local blocked=excluded(s,m)
         local eligible=not (m.protected and not (m.party or m.reserve or m.favorite))
             and (not m.plus or p and m.plus<=policy.effectiveMax(p))
-        if (blocked or assigned[m.id]) and m.level and m.level<s.minimum then watch[m.id]=true end
+        -- A younger spare may reach the threshold while the HUD is hidden.
+        -- Watch only species with outstanding field training obligations.
+        if (blocked or assigned[m.id] or trainees[m.kind] and eligible) and m.level and m.level<s.minimum then watch[m.id]=true end
         original[m.id]={blocked=blocked,eligible=eligible,level=m.level,completed=m.completed,
             free=not (used[m.id] or assigned[m.id] or (s.route.held or {})[m.id])}
         if original[m.id].free and not blocked and eligible and (not m.level or m.level>=s.minimum) then
             spares[m.kind]=(spares[m.kind] or 0)+1
+            if trainees[m.kind] then adults[m.id]=m.kind end
         end
     end
+    for id in pairs(trainees) do trainees[id]=spares[id] or 0 end
+    s.trainingSpare=next(trainees) and trainees or nil
+    s.trainingAdults=s.trainingSpare and adults or nil
     s.base,s.assigned,s.watch,s.spares=original,assigned,watch,spares
     s.expanded=claims and claims.expanded or {}
+    -- Catching an intermediate can replace an entire subtree. Remember
+    -- species and stock counts only, keeping checked workshop routes
+    -- on their original ledger. Roots already have a separate payment path.
+    s.intermediates=nil
+    if s.route.field and claims and claims.recipes then
+        local seen,ids={},{}
+        local function visit(node)
+            if not node or not node.a or seen[node] then return end
+            seen[node]=true
+            if not s.expanded[node.id] and s.db.species[node.id] then ids[node.id]=0 end
+            visit(node.a)
+            visit(node.b)
+        end
+        for _,roots in pairs(claims.recipes) do
+            for _,root in ipairs(roots) do visit(root.node) end
+        end
+        if next(ids) then s.intermediates=ids end
+    end
     s.replacements=nil
 end
 
@@ -123,6 +150,7 @@ function M.compare(s,live)
         end
     end
     local carrier=next(lost) and require("species_route_graph").carrier
+    local adults=s.trainingSpare and {}
     local function credit(pool,uid,kind,level)
         local parents=s.original[uid]==kind and s.pedigree and s.pedigree[uid]
         if level and level<s.minimum then
@@ -132,6 +160,7 @@ function M.compare(s,live)
             return
         end
         inc(pool,kind)
+        if adults and s.trainingSpare[kind] then adults[uid]=kind end
         if carrier and parents and parents[1] and parents[2] then
             carriers[#carriers+1]={pool=pool,kind=kind,parents=parents}
         end
@@ -197,7 +226,7 @@ function M.compare(s,live)
             table.insert(pool[m.kind],m)
         end
     end
-    return {seen=seen,levels=levels,active=active,gained=gained,flags=flags,party=party,fresh=fresh,
+    return {seen=seen,levels=levels,active=active,gained=gained,flags=flags,party=party,fresh=fresh,adults=adults,
         favorites=favorites,lost=lost,free=free,low=low,blocked=blocked,moved=moved,standby=standby,training=training}
 end
 

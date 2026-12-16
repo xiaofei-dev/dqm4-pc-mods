@@ -18,6 +18,14 @@ M.blocked={all=true,recovery=true,resume=true,discard=true,freshPreview=true,lin
     reserve=true,unreserve=true,unlock=true,locks=true,route=true,excludeReviewPair=true}
 function M.decorate(model)
     local l=strings()
+    -- Talent goals live in the selected row's detail card, not the footer.
+    if model.screen=="goals" then
+        for _,row in ipairs(model.rows or {}) do
+            for _,a in ipairs(row.detailActions or {}) do
+                if a.id=="target" or a.id=="cleanup" then a.label=l[3] end
+            end
+        end
+    end
     if model.lastBatch then model.lastBatch={id="planTasks",label=l[2],discardEdits=true} end
     for _,row in ipairs(model.tabs or {}) do if row.id=="tabPreview" then row.label=l[1] end end
     for _,list in ipairs({model.subtabs or {},model.actions or {}}) do
@@ -31,6 +39,8 @@ function M.decorate(model)
         end
     end
 end
+
+local function taskHint() return locale.keys(strings()[4]) end
 
 function M.status(hud,notice)
     local l=strings()
@@ -49,7 +59,7 @@ function M.status(hud,notice)
         sections[#sections+1]={label=label,text=table.concat(detail," · ")}
     end
     if not sections[1] then sections[1]={label=l[1],text=notice or l[5]} end
-    return {screen="status",title=l[2],description=locale.keys(l[4]),sections=sections,
+    return {screen="status",title=l[2],description=taskHint(),descriptionForKeys=taskHint,sections=sections,
         actions={{id="builds",label=tr("毕业制作","Monster builds")},{id="search",label=l[3]}}}
 end
 

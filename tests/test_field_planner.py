@@ -234,6 +234,60 @@ class FieldPlannerTests(unittest.TestCase):
             assert(not ui and restores==1 and started==0,trace())
         """)
 
+    def test_left_build_draft_cannot_suppress_the_next_task_refresh(self):
+        self.workspace(True).execute("""
+            keys[6]();advance()
+            fire('buildEdit',1)
+            assert(ui.model.key=='buildSpecies')
+            keys[6]();advance()
+            assert(ui.model.key=='buildSpecies','lost an active draft')
+            fire('settings')
+            keys[6]();advance()
+            assert(ui.model.screen=='status',trace())
+            assert(started==0 and flagsRead==0 and backupGates==0)
+        """)
+
+    def test_plan_keys_belong_to_the_visible_page_and_never_enter_a_batch(self):
+        self.workspace(True).execute("""
+            local view=require('search_view')
+            local seen,typing,dialog={},false,false
+            view.typing=function() return typing end
+            view.confirming=function() return dialog end
+            view.navigate=function(a) seen[#seen+1]=a; return true end
+            view.adjustGoalCopies=function(n) seen[#seen+1]=n; return true end
+            view.editPriorities=function(a) seen[#seen+1]=a;return true end
+            keys[6]();advance()
+            keys[33]();keys[34]();keys[7]();keys[35]();keys[45]()
+            assert(table.concat(seen,',')=='up,down,page',trace())
+            fire('settings')
+            keys[34]();keys[45]();keys[35]();keys[36]()
+            assert(table.concat(seen,',')=='up,down,page,down,raise,lower,reset')
+            fire('goals')
+            local l=ui.model.rows
+            local old=ui.model
+            assert(l[1].detailActions[1].label=='刷新任务' and l[2].detailActions[1].label=='刷新任务')
+            assert(l[1].detailActions[2].label~='刷新任务')
+            local picked=0
+            view.acceptTarget=function()
+                picked=picked+1
+                fire('target',l[2].id,{copies=2})
+                return true
+            end
+            seen={}
+            for i=1,3 do
+                typing,dialog,hubOpen=i==1,i==2,i==3
+                keys[45]();keys[33]();keys[6]();keys[9]()
+                assert(ui.model==old and #seen==0 and picked==0)
+            end
+            typing,dialog,hubOpen=false,false,false
+            keys[45]();keys[35]();keys[33]()
+            assert(table.concat(seen,',')=='1,-1,up')
+            keys[6]();advance()
+            assert(picked==1 and ui.model.screen=='status',trace())
+            keys[5]();keys[9]();keys[13]()
+            assert(started==0 and flagsRead==0 and backupGates==0)
+        """)
+
     def test_field_scan_repaints_open_task_report_after_checked_estimate(self):
         self.workspace(True).execute("""
             local tracker=require('scout_tracker')

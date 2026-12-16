@@ -151,10 +151,12 @@ class FavoriteBatchTests(unittest.TestCase):
             local rows,s=scan({body,a,sibling,b},p.builds,p)
             assert(count(rows)==2)
             raw.nativeRoster,raw.pairSession=true,'1'
+            for i,m in ipairs(raw.monsters) do m.pairIdentity=tostring(i+1) end
             local job=assert(B.prepare(rows,raw,'room',s.policy))
             assert(B.confirm(job,raw,'room'))
             assert(B.advance(job,raw,'room',0,function() return true,nil,'new' end))
             local born=mon('new','D','b','a','c')
+            born.pairIdentity='6'
             born.level,born.plus,born.favorite=1,100,false
             raw.monsters={born,lookup[rows[2].a],lookup[rows[2].b]}
             assert(B.advance(job,raw,'room',1,nil,false,'ranch'))

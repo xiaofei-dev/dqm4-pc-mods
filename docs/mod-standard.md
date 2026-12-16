@@ -1,44 +1,78 @@
-# DQM4 四个 Mod 的制作与验收规范
+# Mod development and acceptance standard
 
-适用项目为 Synthesis Assist、Minimap Explorer、Game Pace 和 Party Swap。Windows Steam 版 1.0.1.0、UE4SS 4.0.0、[官方 Mod Hub 1.3.2](https://github.com/OneCritNick/DQM4-ModHub/releases/tag/v1.3.2) 是当前验收环境。另测本地化 Hub，正式包无需它。新版 Hub 发布后，先用原版复核，再单独验证本机扩展。
+Apply this standard to Synthesis Assist, Minimap Explorer, Game Pace and Party Swap. Use it as the starting point for new mods. Each mod must work independently and coexist with the others.
 
-## 一份源码对应一份下载
+The current test environment uses the Windows Steam game 1.0.1.0, UE4SS 4.0.0 and [stock Mod Hub 1.3.2](https://github.com/OneCritNick/DQM4-ModHub/releases/tag/v1.3.2). Test stock Hub first, then repeat with the local translation. Public downloads must work with stock Hub. Repeat both checks when adopting another Hub release.
 
-- 运行代码放在 `mods/<ID>`，原生助手和启动器放在 `native`，用户指南放在 `docs`。用 [共用打包工具](../tools/package.py) 复制指南为包内 GUIDE.md。禁止从游戏安装目录反向打包。
-- 每个 Mod 使用独立的版本号和三位构建号。Hub、启动日志、指南、下载文件名、首页表格、[版本记录](versioning.md)和[校验表](release-audit.md)同时更新。保留已发布压缩包，避免同名文件指向不同内容。
-- 每个主包只含一个 Mod。按清单校验 DLL、Lua、图标、GUIDE.md 和空的 enabled.txt。排除存档、缓存、个人配置、诊断日志和旧 DLL。Hub、UE4SS 和第三方 Mod 均单独安装。
-- 启动器独立下载。只打包 DQM4Launcher.exe 和安装说明。主包无需启动器。Steam 启动选项由用户手动设置，安装或更新脚本不写 Steam 配置。
+## Adding a mod
 
-## 与 Hub 对接
+1. Choose a stable mod ID. Keep runtime files in `mods/<ID>/`, native sources in `native/<ID>/` and the player guide in `docs/<archive-stem>.md` using a lowercase filename. Give each mod its own settings and state.
+2. Document which game screens the mod owns, when it must release input and what changes it can make to the game. Record conflicts with existing shortcuts and resources.
+3. Register the mod, settings entry point and allowed native helpers in the [packager](../tools/package.py). Include the mod in [source inspection](../tools/review_source.py) and the [offline checks](../tools/check_all.py). Update any checks that list clients explicitly.
+4. Add an independent startup test, a coexistence test and a regression test for each operation that can spend items, modify a save or take control of input. Give each operation a cancellation or recovery test.
+5. Link the guide and current archive from the [README](../README.md). Add a row to the acceptance matrix below and update the [release audit](release-audit.md) and [version history](versioning.md).
 
-1. 注册稳定的 ID 和选项键。显示名称、页签、帮助、禁用原因和状态文字可翻译。改名时先读旧值，再提交新配置，保留显式关闭、手动语言、预设和快捷键。
-2. 在游戏线程先处理 Hub 回包，再检查输入和执行动作。已连接客户端收到首次有效启用状态前不执行操作。Party Swap 在完全没有 Hub 时可用基础换队，无法解析已有 Hub 时停止相关功能。
-3. 切语言需重新注册时先消费旧回包，避免同帧的暂停丢失。组合条件同时验证界面和执行逻辑。禁用项说明原因，恢复时沿用原值。不能只凭界面变灰判断功能已停。
-4. 联机暂停和用户手动关闭分开处理。暂停不覆盖用户选择。恢复时仍关闭的 Mod 不得重启。只有纯显示的 Minimap Explorer 可以声明 `onlineSafe`。Hub 菜单、联机页面、失焦、地图切换和读档都要覆盖。
-5. 诊断信息包含版本、构建号、触发条件和恢复办法。用户可在 F4 悬停控件后按 Ctrl+F9 取证。持续故障限制日志频率，不打印玩家标识或完整存档。
+## Documentation
 
-## 输入、界面与语言
+Write the README, player guides, launcher instructions, engineering standards, acceptance records and change history in English. Maintain one source for each document. Keep language choices, localized names, translations and catalog keys in their runtime or data files. Use the English UI labels in player instructions.
 
-| 场景 | 验收要求 |
+Each player guide should explain the following in order of use.
+
+- State the version, three-digit build number, purpose, requirements and important risks.
+- Include an **Installation** section, the expected path to `Scripts/main.lua`, the public Hub link and any optional components.
+- Explain first use, default inputs, settings, language behavior, pause conditions and known conflicts.
+- Describe how to check results, recover from interruptions, update, roll back and remove the mod. Identify any changes that survive removal.
+
+Use relative links for repository files. Check the rendered headings and links after renaming a section. Keep examples and filenames in sync with the actual download. Record the tested version and distinguish automated checks from in-game observations.
+
+## Packaging and identity
+
+- Build from repository sources. The packager copies the English player guide to `GUIDE.md` inside the ZIP. Keep the game installation out of the build process.
+- Give each mod its own version and three-digit build number. Update Hub metadata, the startup log, the guide, the download name, the README table, the version history and the checksum table together.
+- Preserve released archives. A documentation-only revision can use a distinct `-docs.N` suffix while retaining the runtime version and build. Compare all non-document entries with the original ZIP before accepting it.
+- Package one mod per main archive. Verify the manifest, DLLs, Lua files, icons, guide and empty `enabled.txt`. Exclude saves, caches, player settings, logs and obsolete DLLs. Install Hub, UE4SS and third-party mods separately.
+- Distribute the optional launcher in a separate archive containing only `DQM4Launcher.exe` and its instructions. The user controls Steam launch options. Installers and updates must leave Steam settings alone.
+
+## Mod Hub integration
+
+1. Keep IDs and setting keys stable across translations. Localize names, tabs, help, status messages and explanations for disabled options. When migrating keys, read previous values before saving the new configuration. Preserve explicit off states, language overrides, presets and shortcuts.
+2. On the game thread, process Hub responses before reading input or performing actions. A connected client must wait for a valid initial enable state. Party Swap can offer basic swapping when Hub is absent. If an existing installation cannot be read, suspend the affected features.
+3. Drain pending responses before re-registering a translated schema so that a pause in the same frame is honored. Test combined settings in the UI and at execution time. Explain why an option is disabled and retain its value when its prerequisites return.
+4. Keep an online pause separate from a manual disable. Resuming must respect the saved enable state. Among the current clients, only the display-only Minimap Explorer may declare `onlineSafe`. Test Hub overlays, online screens, lost focus, map transitions and save loading.
+5. Include the version, build, trigger and recovery steps in diagnostics. To collect evidence, open F4, hover over a control and press Ctrl+F9. Rate-limit recurring errors and omit player identifiers and complete saves.
+
+## Input and localization
+
+| Area | Acceptance criteria |
 | --- | --- |
-| 键盘 | 默认 F4 为 Hub，F2 切任务，F5 历史，F6 方案，F7 地图筛选，F8 帮助或急停，F9 核对，F10 长按换队。测试 Hub 改绑覆盖和改回。扫描或执行时 F8 急停不因无关改绑失效。 |
-| 手柄 | RB + L3 打开 Hub。单独 L3 长按一秒按场景处理，A / × 长按一秒换队。测试短按、临界、持续按住、组合键、断开和重新连接。恢复前先松键。 |
-| 鼠标 | 单击只触发一次。松开、失焦、离开面板、按钮重建和暂停都不能留下旧拖动或购买确认。选中底色、边线、焦点与右侧详情使用相同对象。 |
-| 九语言 | 自动模式等游戏应用文字语言再同步。手动模式固定到用户选回自动。每个 Mod 独立保存。验收简繁中、英、法、意、德、西、日、韩，检查参数占位符、按钮宽度、长文本、缺字、切语言后重启。 |
-| 兼容性 | 官方 Hub 按页签文字恢复，翻译后可能回到首个页签。此时仍核对所有选项。支持别名的本机版还需恢复同一语义页签。 |
+| Keyboard | Test the defaults. F4 opens Hub, F2 toggles tasks, F5 opens history, F6 opens planning, F7 filters the map, F8 opens help or stops work, F9 reviews pairs and holding F10 swaps parties. Rebind a conflicting key and restore it. Unrelated changes must leave the F8 emergency stop available during scans and batches. |
+| Controller | RB + L3 opens Hub. Holding L3 alone for one second acts according to the current screen. Holding A / × for one second swaps parties. Test short presses, the threshold, continued holds, chords, disconnects and reconnects. Require a release before accepting a new gesture. |
+| Mouse | A single click acts once. Release, lost focus, leaving a panel, rebuilding a control and pausing must clear stale drag and purchase states. Highlight, border, focus and detail view must refer to the same object. |
+| Language | Auto waits for the game's text language. A manual choice persists until the user selects Auto. Save the preference independently for each mod. Verify English, French, Italian, German, Spanish, Simplified Chinese, Traditional Chinese, Japanese and Korean. Check placeholders, button widths, wrapping, glyphs and restarts. |
+| Tab restoration | Stock Hub remembers the visible tab label and may return to the first tab after translation. Check all option values. On a local Hub with tab aliases, also check that the same logical tab reopens. |
 
-## 各项目的必测场景
+## Acceptance matrix
 
-| Mod | 回归重点 |
+| Mod | Required checks |
 | --- | --- |
-| [合成助手](synthesis-assist.md) | 先备份。验证图鉴、毕业、技能预留的冲突，已完成个体和重做目标，当前值与预计值分列，练级与种子预算，实有道具和 SP。F9 核对前后重查亲本与技能。停止只影响未提交步骤，暂停后核查记录，不自动续做。另见[界面规范](synthesis-ui-ux.md)。 |
-| [地图](minimap-explorer.md) | 双地图分类、奖牌、拟态箱、空罐和未知掉落分别验证。覆盖同名房间、同图层不同楼层、原生 UI 重建、采集后刷新与切图。暂停不遗留标记或 F7 操作。 |
-| [加速](game-pace.md) | 分别测试普通和快速、切门、传送、投肉和结算。断开 Hub、战斗时钟失效或场景更换后恢复本 Mod 修改过的速度。禁止叠加独立旧版加速组件。 |
-| [换队工具组](party-swap.md) | 验证双方阵容、空位、大体型、不能战斗和编辑界面。报价二次确认前重查库存、余额、容量和时限。价格改变、过期、按钮重建、暂停或退出后旧报价失效。DLC 开关需要对应内容。启动器的两种模式单独验收。 |
+| [Synthesis Assist](synthesis-assist.md) | Back up first. Exercise Monsterpedia, build and talent reserve conflicts, completed individuals and rebuilds, current and projected stats, training and seed budgets, actual items and SP. Recheck parents and talents around F9. Stopping affects only unsubmitted steps. Inspect history after a pause and require explicit resumption. Follow the [UI specification](synthesis-ui-ux.md). |
+| [Minimap Explorer](minimap-explorer.md) | Test categories on both maps, medals, mimics, empty pots and unknown loot separately. Include rooms with matching names, floors sharing a map layer, rebuilt game widgets, collection and travel. A pause must clear markers and pending F7 actions. |
+| [Game Pace](game-pace.md) | Test Normal and Fast, doors, travel, throwing bait and results. If Hub disconnects, a battle clock becomes invalid or the scene changes, restore the speeds this mod changed. Keep older standalone speed components disabled. |
+| [Party Swap](party-swap.md) | Test both lineups, empty positions, large monsters, incapacitated members and party editing. Recheck stock, balance, capacity and time limits before confirming a quote. Invalidate a quote on a price change, expiry, widget rebuild, pause or exit. Test DLC options with and without the required content. Verify both launcher modes separately. |
 
-## 每次提交前
+## Review and release
 
-1. 从一个可复现的失败开始，保留修复前后操作和回归用例。用 [构建说明](building.md) 的完整命令运行静态检查、主测试、独立换队与启动器检查。缺失依赖、测试跳过和未执行项目必须单列。
-2. 在干净目录检查官方 Hub 与打包后的四个客户端，再用本机版及设置副本重复。逐一核对解包内容、SHA-256、独立开关、复合条件和同帧事件，保留手动关闭状态。若有安装步骤，先备份并模拟失败回滚，逐文件验证。
-3. 用手柄和鼠标在游戏内按[验收清单](release-audit.md#in-game-checks)复测。自动化结果仅证明覆盖的模拟场景。没有在游戏里验证的行为标为待测。禁止为验证自动花费道具、执行实际购买或消耗玩家亲本。
-4. 比较提交与远端基线，确认只有目标项目和批准的附件。推送后回读远端提交、下载链接及哈希。GitHub 同步和 Nexus 发布单独处理。
+1. For a fix, preserve the reproduction, observed behavior, expected result and regression test. Follow [Building and testing](building.md) for source inspection, the main suite, standalone Party Swap and launcher checks. Report missing prerequisites, skipped tests and untested scenarios separately.
+2. Test extracted clients with stock Hub in a clean directory. Repeat with the local Hub and copied settings. Check archive contents, SHA-256, independent switches, combined conditions, simultaneous events and manual disable states. For installation changes, back up first, simulate a failed update and rollback, then verify each file.
+3. Use the [in-game checklist](release-audit.md#in-game-checks) with mouse and controller. Mark unobserved behavior **Pending**. Automated checks establish only the simulated behavior they exercise. Never spend items, buy goods or consume a player's parents automatically for testing.
+4. Compare the change with the remote baseline. Include only the intended projects and approved attachments. After a GitHub push, read back the commit, links and hashes. Handle publication on Nexus separately.
+
+## Acceptance record template
+
+| Field | Evidence to record |
+| --- | --- |
+| Scope | Mod ID, version, build, change and affected interactions |
+| Environment | Game, UE4SS, Hub variant, input device, language and display size |
+| Behavior | Starting state, steps, expected result, actual result and recovery |
+| Verification | Commands, passed, failed and skipped counts, plus any outstanding in-game checks |
+| Delivery | Archive name, SHA-256, rollback result and separately verified publication status |

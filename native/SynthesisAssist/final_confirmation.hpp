@@ -5,10 +5,25 @@ struct FinalChoice {
     U64 first, second;
     std::string speciesHex;
     std::vector<std::string> skillHex;
-    unsigned maxPlus=0;
+    ParentEnhancement enhancement{};
     bool protectTeam=true,protectFavorite=true,onlyTwoSkills=true;
     // Snapshot in requested UID order. No per-parent bits means no consent.
     unsigned favoriteMask=0;
+
+    // Slot authorization belongs to the Lua build policy. The native gate
+    // binds its exception to one reviewed UID, value and offspring species.
+    bool readBuild(std::string_view spec) {
+        if (spec.size()<5 || spec[0]<'1' || spec[0]>'4' || spec[1]!=':') return false;
+        const auto sep=spec.find(':',2);
+        U64 uid{};
+        int plus{};
+        if (sep==spec.npos || !parseId(spec.substr(2,sep-2),uid) || (uid!=first && uid!=second) ||
+            !spendInteger(spec.substr(sep+1),plus) || plus>100 || unsigned(plus)<=enhancement.maxPlus)
+            return false;
+        enhancement.body=uid;
+        enhancement.bodyPlus=unsigned(plus);
+        return true;
+    }
 
     bool readPolicy(std::string_view flags) {
         if ((flags.size()!=2 && flags.size()!=3 && flags.size()!=5) ||
@@ -31,14 +46,19 @@ template<class T> bool finalField(Ptr address,T expected) {
     return read(address,actual) && actual==expected;
 }
 
-bool permittedPlus(Ptr object,const FinalChoice& choice) {
+bool permittedPlus(Ptr object,U64 id,const FinalChoice& choice,TextFor kind) {
     uint32_t encoded[2]{};
-    return read(object+0xc0,encoded) && (encoded[0]^encoded[1])<=choice.maxPlus;
+    if (!read(object+0xc0,encoded) || !choice.enhancement.permits(id,encoded[0]^encoded[1])) return false;
+    if (id!=choice.enhancement.body) return true;
+    int species[2]{};
+    std::string key;
+    return kind && finalField(object+0x70,id) && read(object+0x50,species) &&
+        appendName(key,kind,species[0]^species[1]) && key==choice.speciesHex;
 }
 
 // Revalidate the same two individuals before allocating SP, selecting either
 // parent, choosing inherited skills, and submitting the final confirmation.
-const char* checkPlannedParents(Ptr base,Ptr save,const FinalChoice& choice,Ptr (&parents)[2]) {
+const char* checkPlannedParents(Ptr base,Ptr save,const FinalChoice& choice,Ptr (&parents)[2],TextFor kind) {
     const U64 requested[2]{choice.first,choice.second};
     Team active{};
     if (!requested[0] || !requested[1] || requested[0]==requested[1] ||
@@ -50,7 +70,7 @@ const char* checkPlannedParents(Ptr base,Ptr save,const FinalChoice& choice,Ptr 
         uint8_t favorite=0;
         if (!finalField(parent,base+0x98b9de8) || !read(parent+0xc8,favorite) ||
             favorite!=((choice.favoriteMask>>index)&1u)) return "parent no longer eligible";
-        if (!permittedPlus(parent,choice)) return "roster parent exceeds the approved enhancement limit";
+        if (!permittedPlus(parent,id,choice,kind)) return "roster parent exceeds the approved enhancement limit";
         for (auto& team:active.slots) for (auto member:team) if (choice.protectTeam && member==id) return "parent is on a team";
         int occupied=0, keys[3]{};
         for (int i=0;i<3;++i) {
@@ -67,9 +87,9 @@ const char* checkPlannedParents(Ptr base,Ptr save,const FinalChoice& choice,Ptr 
     return nullptr;
 }
 
-const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice& choice) {
+const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice& choice,TextFor kind=nullptr) {
     Ptr parents[2]{};
-    if (auto error=checkPlannedParents(base,save,choice,parents)) return error;
+    if (auto error=checkPlannedParents(base,save,choice,parents,kind)) return error;
     Ptr vector[3]{};
     if (!read(selection,vector) || !vector[0] || vector[1]-vector[0]!=0x20 ||
         vector[2]<vector[1]) return "invalid parent selection";
@@ -78,7 +98,7 @@ const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice&
         Ptr display=0;
         if (!read(vector[0]+i*0x10,display) || !finalField(display,base+0x98b9de8) ||
             !read(display+0x70,selected[i]) || !selected[i]) return "unrecognized selected parent";
-        if (!permittedPlus(display,choice)) return "displayed parent exceeds the approved enhancement limit";
+        if (!permittedPlus(display,selected[i],choice,kind)) return "displayed parent exceeds the approved enhancement limit";
     }
     if (!((selected[0]==choice.first && selected[1]==choice.second) ||
           (selected[0]==choice.second && selected[1]==choice.first))) return "selected parent IDs differ";
@@ -160,7 +180,7 @@ const char* inspectFinal(Ptr base,Ptr save,Ptr root,const FinalChoice& choice,Te
     int references=0;
     if (!read(selection+0x20,receipt.childOwner) || !receipt.childOwner ||
         !read(receipt.childOwner+8,references) || references<1) return "unavailable provisional child owner";
-    error=checkFinalParents(base,save,selection,choice);
+    error=checkFinalParents(base,save,selection,choice,kind);
     if (error) return error;
     for (auto id:{choice.first,choice.second}) {
         ParentValues values{};

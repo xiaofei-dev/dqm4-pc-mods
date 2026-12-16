@@ -1080,7 +1080,7 @@ function M.materials(raw,db,locks,wantedSpecies)
             detailActions={releaseAction("unlock",tr("解除材料预留","Release materials"),title.."  ("..#names..")")}}
     end
     local model={screen="locks",title=tr("已锁亲本","Locked parents"),rows=rows,
-        description=tr("这里只列出为技能目标锁定的个体。图鉴和毕业制作的预留请到「怪物」查看。","Only parents locked for talent goals appear here. See Monsters for build and dex reserves."),
+        description=tr("这里只列出为技能目标锁定的个体。","Only parents locked for talent goals appear here."),
         emptyText=tr("还没有锁定亲本。选择技能目标并预览后，在「培养步骤」中锁定亲本。","Choose a talent goal, then reserve parents in Breeding steps."),
         actions={action("goals",tr("选择技能目标","Choose talent goal")),action("back",tr("返回预览","Back to preview"))}}
     if not rows[1] then
@@ -1088,7 +1088,7 @@ function M.materials(raw,db,locks,wantedSpecies)
         model.sections={
             {label=tr("技能目标","Talent goal"),text=model.emptyText,role="gold"},
             {label=tr("技能预留","Talent reserves"),text=reserveSummary,role="ok"},
-            {label=tr("毕业和图鉴预留","Build & dex reserves"),text=model.description,role="sky"},
+            {label=tr("毕业和图鉴预留","Build & dex reserves"),text=require("reserve_controls").words()[1].." → "..tr("毕业和图鉴预留","Build & dex reserves"),role="sky"},
         }
     end
     table.insert(model.actions,2,action("routeReserves",tr("毕业和图鉴预留","Build & dex reserves")))

@@ -20,7 +20,10 @@ hub_overlay = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 # to translate an old tab label to another language. Test both SDK contracts.
 model_source = (hub_overlay or hub_scripts) / "mh/model.lua"
 has_aliases = "self.schema.tabAliases" in model_source.read_text(encoding="utf-8")
-package = root / "packages/Party-Swap-1.1.12.zip"
+sys.path.insert(0, str(root / "tools"))
+from package import archive_name
+package = root / "packages" / archive_name("Party-Swap", "1.1.12")
+picker_package = root / "packages" / archive_name("DQM4Launcher-Optional", "1.1.12")
 candidate = os.getenv("PARTY_SWAP_TEST_SCRIPTS")
 prefix = "DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/PartySwap/"
 for layout, with_hub, dll, launcher in [
@@ -38,7 +41,7 @@ for layout, with_hub, dll, launcher in [
         base = game_root / "DragonQuestMonsters4/Binaries/Win64"
         target = base / layout / "PartySwap/Scripts"
         target.mkdir(parents=True)
-        with zipfile.ZipFile(package) as release, zipfile.ZipFile(root/"packages/DQM4Launcher-Optional-1.1.12.zip") as picker_zip:
+        with zipfile.ZipFile(package) as release, zipfile.ZipFile(picker_package) as picker_zip:
             if launcher in ("unconfigured","prior-on"):
                 (game_root/"DQM4Launcher.exe").write_bytes(picker_zip.read("DQM4Launcher.exe"))
             if launcher=="legacy":

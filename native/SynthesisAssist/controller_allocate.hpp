@@ -30,13 +30,13 @@ extern "C" __declspec(dllexport) int mating_allocate(lua_State* s) {
     SpendingMethods methods{};
     if (!save || !spendingMethods(base,methods,table)) return finish(lua,"local skill allocation unavailable",{});
     Ptr parents[2]{};
-    if ((error=checkPlannedParents(base,save,row.choice,parents))) return finish(lua,error,{});
+    if ((error=checkPlannedParents(base,save,row.choice,parents,kind))) return finish(lua,error,{});
     // Re-run the exact native preview on isolated parent copies before spending.
     int slots=0;
     ProjectedParent projected[2];
     std::string available;
     if (!readSkills(base,save,row.choice.first,row.choice.second,row.choice.speciesHex,
-                    kind,skill,slots,available,error,&plan,&projected,row.choice.maxPlus)) return finish(lua,error,{});
+                    kind,skill,slots,available,error,&plan,&projected,row.choice.enhancement)) return finish(lua,error,{});
     available.insert(0,1,'\n');
     for (size_t i=0;i<row.points.size();++i) {
         const std::string wanted="\n"+row.choice.skillHex[i]+":"+std::to_string(row.points[i])+"\n";

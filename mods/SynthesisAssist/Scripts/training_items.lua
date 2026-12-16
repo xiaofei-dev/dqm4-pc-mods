@@ -78,7 +78,7 @@ function M.model(m,db,bag,ctx,focus,notice,used)
     for i=1,6 do add("seed"..i); add("super"..i) end
     add("skill"); add("superSkill")
     return {screen="trainingItems",key="trainingItems:"..m.id,title=l.open.." · "..title,selectedId=focus,
-        itemOrigin=ctx.slot and "builds" or "completed",
+        itemOrigin=ctx.slot and "builds" or "completed",itemTarget=ctx.slot or m.id,
         queryable=true,searchHint=l.open,emptyText=notice or ctx.blocked or (title.."\n"..l.empty.."\n"..l.buy),
         rows=rows,facets={{id="all",label=l.all},{id="size",label=words[21]},
             {id="nature",label=words[8]},{id="seeds",label=text.seeds()}},
@@ -89,16 +89,19 @@ function M.member(raw,id)
     for _,m in ipairs(raw and raw.monsters or {}) do if m.id==id then return m end end
 end
 
-function M.same(before,raw,id)
-    if not (before and raw and before.pairSession and before.pairSession==raw.pairSession and before.saveKey==raw.saveKey) then return end
-    local a,m=M.member(before,id),M.member(raw,id)
+local function sameMember(a,m)
     local fingerprint=require("batch").fingerprint
     if not (a and m and a.pairIdentity and a.pairIdentity==m.pairIdentity and a.completed==m.completed
-        and fingerprint(a)==fingerprint(m)) then return end
+        and a.completionToken==m.completionToken and fingerprint(a)==fingerprint(m)) then return end
     for i=1,6 do
         if (a.baseStats or {})[i]~=(m.baseStats or {})[i] then return end
     end
     return m
+end
+
+function M.same(before,raw,id)
+    if not (before and raw and before.pairSession and before.pairSession==raw.pairSession and before.saveKey==raw.saveKey) then return end
+    return sameMember(M.member(before,id),M.member(raw,id))
 end
 
 function M.use(ctx,raw,key)
@@ -111,6 +114,7 @@ function M.use(ctx,raw,key)
     if not bag then return nil,reason or "unavailable" end
     if count(bag,key)~=ctx.bag[key] then return nil,"stockChanged" end
     local before={id=m.id,kind=m.kind,size=m.size,personality=m.personality,unspent=m.unspent,
+        generation=m.pairIdentity,completionToken=m.completionToken,
         baseStats=m.baseStats and {table.unpack(m.baseStats)}}
     local ok,code=roster.useItem(raw,m,key)
     return ok,code,before
@@ -121,6 +125,10 @@ end
 function M.receipt(before,after,key,stock,remaining)
     if before.id~=after.id or before.kind~=after.kind or not stock or stock<1 or remaining~=stock-1 then return end
     local _,group,stat=label(key)
+    -- A size seed or a book changes the native trait proof. Stat and SP
+    -- items leave it intact. The archive token survives all three changes.
+    if before.generation and (before.completionToken~=after.completionToken
+        or group=="seeds" and before.generation~=after.pairIdentity) then return end
     local l,words=text.words(),require("build_peak_text")()
     local name,old,new
     if group=="size" then
@@ -174,6 +182,9 @@ end
 
 function M.train(raw,store,db,settings,log,only,read)
     if not (raw and raw.pairSession and settings and settings.monsterConsent and store and store.records) then return raw end
+    -- The ledger is rebound on every snapshot. Never combine a previous
+    -- training queue with a different roster, even if the IDs are the same.
+    if store.raw~=raw then return nil,"stale" end
     local changed=false
     if settings.buildAutoPoints~=false then
         local ok,n=require("completed_points").apply(raw,store,db,log,only,settings.builds)
@@ -189,6 +200,9 @@ function M.train(raw,store,db,settings,log,only,read)
             local b=m and verified(store,m,db)
             local note={}
             if b then
+                -- Another member's use may have refreshed the whole roster.
+                -- Do not carry the old queue across a replacement of this UID.
+                if before~=m and not sameMember(before,m) then return nil,"stale" end
                 local list={}
                 if m.size~=b.size and settings.buildAutoSize~=false then list[#list+1]=b.size end
                 local name=peak.targetNature(b.focus)
@@ -209,7 +223,8 @@ function M.train(raw,store,db,settings,log,only,read)
                             -- Size and nature are part of the live pair identity.
                             -- Never reuse the old proof for the second item.
                             local after=read()
-                            if not after or after.pairSession~=raw.pairSession or not store:bind(after) then return nil,"stale" end
+                            if not after or after.pairSession~=raw.pairSession or after.saveKey~=raw.saveKey
+                                or not store:bind(after) then return nil,"stale" end
                             raw,m=after,store.live[m.id]
                             if not m or verified(store,m,db)~=b or (key~=m.size and key~=m.personality) then
                                 return nil,"uncertain"

@@ -99,21 +99,34 @@ function Index:routeValue(id,points)
     return 9000//(1+distance)+filled
 end
 
--- A snapshot does not change during search. Cache point profiles independently
--- of individual IDs. The executable allocation is rebound to the selected IDs.
+-- A rescan can reuse a member table after training or replacing a tree.
+-- Validate its three slots by value without rebuilding a string for every pair.
+local function unchanged(profile,member)
+    local skills=member.skills
+    if profile.unspent~=member.unspent or type(skills)~="table" or profile.count~=#skills then return false end
+    for i=1,profile.count do
+        local sk=skills[i]
+        if type(sk)~="table" or sk.id~=profile[2*i-1] or sk.points~=profile[2*i] then return false end
+    end
+    return true
+end
 function Index:profile(mon)
-    if self.profiles[mon] then return self.profiles[mon] end
+    local cached=self.profiles[mon]
+    if cached and unchanged(cached,mon) then return cached.key end
     if not number(mon.unspent) or not safety.validTrees(mon.skills,false) then return nil,tr("亲本技能树或余额无效", "Invalid parent talent tree or unspent points.") end
     local keys = {tostring(mon.unspent)}
-    for _,s in ipairs(mon.skills) do
+    local profile={unspent=mon.unspent,count=#mon.skills}
+    for i,s in ipairs(mon.skills) do
         local cap = self.caps[s.id]
         if not number(s.points) or not number(cap) or cap==0 or s.points>cap then
             return nil,tr("无法核实亲本技能的上限：", "Could not verify the parent talent cap: ") .. tostring(s.id)
         end
         keys[#keys+1] = s.id .. ":" .. s.points
+        profile[2*i-1],profile[2*i]=s.id,s.points
     end
     local key = table.concat(keys,"\0")
-    self.profiles[mon] = key
+    profile.key=key
+    self.profiles[mon]=profile
     return key
 end
 

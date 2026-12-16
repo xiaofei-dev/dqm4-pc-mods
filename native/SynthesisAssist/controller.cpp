@@ -72,6 +72,7 @@ bool wireKey(std::string_view hex) {
 }
 bool parseAction(std::string_view raw,ActionRow& row) {
     if (raw.empty() || raw.size()>2304) return false;
+    std::string_view build;
     if (raw.front()=='@') {
         const auto slash=raw.find('/');
         const auto colon=raw.find(':');
@@ -82,8 +83,15 @@ bool parseAction(std::string_view raw,ActionRow& row) {
         unsigned cap=0;
         const auto parsed=std::from_chars(number.data(),number.data()+number.size(),cap);
         if (parsed.ec!=std::errc{} || parsed.ptr!=number.data()+number.size() || cap>100) return false;
-        row.choice.maxPlus=cap;
+        row.choice.enhancement.maxPlus=cap;
         raw.remove_prefix(slash+1);
+        // An older controller expects a hex UID here, and rejects '!'.
+        if (raw.starts_with('!')) {
+            const auto end=raw.find('/');
+            if (end==raw.npos || end<=1) return false;
+            build=raw.substr(1,end-1);
+            raw.remove_prefix(end+1);
+        }
     }
     std::vector<std::string_view> tokens;
     for (;;) {
@@ -95,6 +103,7 @@ bool parseAction(std::string_view raw,ActionRow& row) {
     }
     if (tokens.size()<4 || !parseId(tokens[0],row.choice.first) || !parseId(tokens[1],row.choice.second) ||
         row.choice.first==row.choice.second || !wireKey(tokens[2])) return false;
+    if (!build.empty() && !row.choice.readBuild(build)) return false;
     row.choice.speciesHex=tokens[2];
     for (size_t i=0;i<tokens[2].size();i+=2) {
         unsigned int byte=0;

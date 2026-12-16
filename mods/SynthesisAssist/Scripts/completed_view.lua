@@ -18,6 +18,21 @@ function M.words() return copy[locale.current()] or copy.en end
 local compare=require("completed_compare")
 local rework=require("build_rework")
 
+-- Switching the comparison rebuilds the model using the same snapshot.
+-- Keep the supply message local to that snapshot and archived target. A
+-- read-only visit must never add a shopping task to the shared roster.
+local supplies=setmetatable({},{__mode="k"})
+local function supplyNotice(raw,m,saved,check)
+    if m.trainingNotice then return m.trainingNotice end
+    local lang=locale.current()
+    if check then
+        local text=require("training_items").hint(raw,m,saved)
+        supplies[m]=text and {target=saved,language=lang,text=text} or nil
+    end
+    local notice=supplies[m]
+    if notice and notice.target==saved and notice.language==lang then return notice.text end
+end
+
 function M.model(raw,records,db,builds,focus)
     local l=M.words()
     local rows,n={},0
@@ -74,16 +89,14 @@ function M.model(raw,records,db,builds,focus)
         local m,option=row.member,row.reference
         row.sections=compare.detail(m,option,db,row.teamStatus)
         local saved=m.completed and records[m.id] and records[m.id].build
-        if saved and saved.focus then
-            if model.checkSupplies then
-                m.trainingNotice=require("training_items").hint(raw,m,saved)
-            end
+        if saved and saved.focus and not row.reworkSlot and not m.completionUnverified then
+            local notice=supplyNotice(raw,m,saved,model.checkSupplies)
             -- Inventory hints describe the archived training target. A comparison
             -- can ask for a different book or size without changing that target.
-            if m.trainingNotice then
+            if notice then
                 local other=not option.build or option.build.focus~=saved.focus or option.build.size~=saved.size
                 local label=other and compare.archiveTitle(saved) or require("training_text").words().open
-                table.insert(row.sections,other and #row.sections+1 or 1,{label=label,text=m.trainingNotice})
+                table.insert(row.sections,other and #row.sections+1 or 1,{label=label,text=notice})
             end
         end
     end

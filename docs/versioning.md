@@ -2,11 +2,16 @@
 
 Game Pace, Minimap Explorer, Synthesis Assist and Party Swap ship independently. Each mod uses its public version in Mod Hub and its ZIP filename. The startup line in the UE4SS log also includes a three-digit build number. Use the mod name, version and build together when reporting an issue.
 
+The `-docs.1` downloads for Party Swap 1.1.12 and its optional launcher update only the bundled English instructions. All runtime files match the original 1.1.12 downloads. The startup log still reports build 122.
+
 | Build | Mod Hub version | Identification |
 | --- | --- | --- |
 | 122 | 1.1.12 | Party Swap. Keep the Hub menu key separate from the hold shortcut. Cancel stale orders when the game recreates a shop button. |
 | 013 | 1.0.5 | Game Pace. Recover from temporarily unavailable battle settings and restore playback when leaving a scene. |
 | 024 | 1.0.11 | Minimap Explorer. Refresh map state across world and floor changes. Release pending filter input when paused. |
+| 118 | 3.2.14 | Synthesis Assist. Refresh training tasks when a suitable adult becomes available. Recheck queued trainees and verify stat and SP items. Continue a batch after verified size or personality training of a newborn. |
+| 117 | 3.2.13 | Synthesis Assist. Verify individual identity through point spending, submission and placement. Prefer ready pedigree carriers and refresh talent projections after roster changes. |
+| 116 | 3.2.12 | Synthesis Assist. Recheck training candidates, route materials, reviewed pairs and resume targets. Preserve item navigation and update field shortcuts. |
 | 115 | 3.2.11 | Synthesis Assist. Give the Hub menu priority over shared keys. Discard stale callbacks, retry input restoration and preserve a task toggle across a pause. |
 | 000 | 1.0.0 | First release baseline. Use the original archive hashes below. |
 | 001 | 1.0.1 | Previous test installation. Use the original archive hashes below. |

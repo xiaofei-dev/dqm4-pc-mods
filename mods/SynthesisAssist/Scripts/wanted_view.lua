@@ -519,6 +519,11 @@ local function futureSteps(context,plan)
     return table.concat(lines,"\n")
 end
 
+local function scanHint(selected)
+    return selected and tr("按 F6 扫描牧场，查看缺料和捕获建议。","Press F6 to scan your paddock for missing ingredients and scouting tips.") or
+        tr("先加入目标，再按 F6 扫描牧场。","Add the goal, then press F6 to scan your paddock.")
+end
+
 local function sections(context,id,selected,plan,byUid,settings,tree,automatic,estimate)
     local db,graph,stock,rows=context.db,context.graph,context.stock,context.rows
     local parts={}
@@ -538,14 +543,15 @@ local function sections(context,id,selected,plan,byUid,settings,tree,automatic,e
         parts[#parts+1]={label=title,text=estimate,countSummary=true}
     end
     if not plan then
-        section(tr("下一步","Next step"),selected and tr("按 F6 扫描牧场，查看缺料和捕获建议。","Press F6 to scan your paddock for missing ingredients and scouting tips.") or
-            tr("先加入目标，再按 F6 扫描牧场。","Add the goal, then press F6 to scan your paddock."))
+        section(tr("下一步","Next step"),scanHint(selected))
+        parts[1].scanLead=""
         parts[1].nextStep=true
         parts[1].brief=selected and tr("待扫描","Scan needed") or tr("加入目标","Add goal")
         local preview=require("scout_limit").preview(require("route_advice").preview(context,id))
         if preview then
             parts[1].label=tr("抓怪参考 · 扫描后核对缺料","Scouting preview · Scan to check shortages")
-            parts[1].text=preview.text.."\n"..parts[1].text
+            parts[1].scanLead=preview.text.."\n"
+            parts[1].text=parts[1].scanLead..parts[1].text
             parts[1].portraitKind=preview.kind
         end
     else
@@ -814,17 +820,23 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
             monsterCatalog=db,routeEstimate=row.estimate,
             rows=tree.rows,pageSize=8,columns={{label=tr("怪物","Monster")},{label=tr("评级","Rank"),width=50}},
             actions={{id="back",label=tr("返回","Back")}}}
+        local prefix=tree.truncated and tr("路线未查完","Search incomplete").." · " or ""
         if not selected[id] then
-            model.description=tr("参考配方。加入目标并扫描牧场后可锁定材料。","Reference recipe. Add this goal and scan to reserve ingredients.")
+            model.description=prefix..tr("参考配方。加入目标并扫描牧场后可锁定材料。","Reference recipe. Add this goal and scan to reserve ingredients.")
         else
-            model.description=(not scanned and tr("参考配方。按 F6 扫描后更新。","Reference recipe. Scan with F6 to update.").."  " or "")..
-                (locked and treeStatus(automatic[id])
-                or tr("锁定后，普通配对和其他目标都不能使用这条路线的材料。","Lock to keep this route’s ingredients out of cleanup and other goals."))
+            local status=locked and treeStatus(automatic[id])
+                or tr("锁定后，普通配对和其他目标都不能使用这条路线的材料。","Lock to keep this route’s ingredients out of cleanup and other goals.")
+            if scanned then model.description=prefix..status
+            else
+                function model.descriptionForKeys()
+                    return prefix..tr("参考配方。按 F6 扫描后更新。","Reference recipe. Scan with F6 to update.").."  "..status
+                end
+                model.description=model.descriptionForKeys()
+            end
             if not automatic[id] then
                 model.actions[2]={id="treeLock",label=locked and tr("解除整树锁定","Unlock tree") or tr("锁定整棵树","Lock tree")}
             end
         end
-        if tree.truncated then model.description=tr("路线未查完","Search incomplete").." · "..model.description end
         local root=model.rows[1]
         root.estimate,root.remaining,root.lowerBound,root.scanned=row.estimate,row.remaining,row.lowerBound,row.scanned
         if row.remaining then
@@ -835,7 +847,14 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
     -- A full catalog can contain hundreds of reference trees. The list needs
     -- only rank, name and status. Compute guidance when the detail pane opens.
     function model.ensureDetails(row)
-        if not row or row.sections or row.detail then return end
+        if not row then return end
+        if row.sections or row.detail then
+            -- Cached guidance may contain player names. Only localize the
+            -- instruction again after a shortcut edit, keeping the recipe.
+            local first=row.sections and row.sections[1]
+            if first and first.scanLead then first.text=first.scanLead..scanHint(selected[row.id]) end
+            return
+        end
         local id=row.id
         local plan=selected[id] and lastRoute and lastRoute.goals[id]
         estimate(row,plan)

@@ -188,7 +188,7 @@ end
 -- Outstanding demand is relative to stock already accounted for by F6.
 -- Sum shared species BEFORE subtracting additions. A sighting, party reorder
 -- or reading the same ID twice must never pay for another parent.
-function M.remaining(live,moleDlc,unlimited)
+function M.remaining(live,moleDlc,unlimited,fieldTick)
     local s=plan
     if not (s and live and live.pairSession and live.monsters and live.registered) then return end
     if s.session~=live.pairSession then M.invalidate(); return end
@@ -211,6 +211,17 @@ function M.remaining(live,moleDlc,unlimited)
     end
     delta=settleExpanded(s,live,delta)
     if not delta then return end
+    -- A newly available intermediate has no shopping row of its own.
+    -- Price the alternative once per increase, even if we keep this plan.
+    -- Unrelated catches and ordinary leaf tasks stay on the cheap path.
+    local reprice=false
+    if (fieldTick or unlimited) and s.intermediates then
+        for id,previous in pairs(s.intermediates) do
+            local count=(delta.gained[id] or 0)+#(delta.low[id] or {})
+            if count>previous then reprice=true end
+            s.intermediates[id]=count
+        end
+    end
     local gained,seen,levels=delta.gained,delta.seen,delta.levels
     -- Keep the original group order even if this scan's first item in a
     -- location disappears or an entire target has just been completed.
@@ -314,6 +325,22 @@ function M.remaining(live,moleDlc,unlimited)
             end
         end
     end
+    -- A field forecast may replace a trainee after paying the other goals.
+    -- A simultaneous party swap can change ancestry without changing counts.
+    -- The fresh walk still checks lineage, explicit holds and route locks.
+    if fieldTick and s.trainingSpare then
+        local arrivals={}
+        for uid,id in pairs(delta.adults) do
+            if s.trainingAdults[uid]~=id then arrivals[id]=true end
+        end
+        s.trainingAdults=delta.adults
+        for id,previous in pairs(s.trainingSpare) do
+            for _,uid in ipairs(delta.fresh[id] or {}) do s.watch[uid]=true end
+            local n=(gained[id] or 0)+(delta.free[id] or 0)
+            if n>previous or (n>0 and arrivals[id]) then reprice=true end
+            s.trainingSpare[id]=n
+        end
+    end
     local items={}
     for _,row in ipairs(order) do
         if row.count>0 then
@@ -332,6 +359,7 @@ function M.remaining(live,moleDlc,unlimited)
         end
     end
     if items[1] then
+        if fieldTick and reprice then s.reprice=true end
         local hud=unlimited and {items=items} or limits.hud(s,items)
         if #hud.items==1 and hud.items[1].mode=="talent" then hud.title=locale.t("技能目标","Talent goal") end
         return hud
@@ -424,7 +452,7 @@ end
 
 -- Compare costs only between field forecasts. A fresh workshop preview
 -- always supersedes both, including its paid ingredients and locked slots.
-local function retained(search,model,moleDlc)
+local function retained(search,model,moleDlc,automatic)
     local s=plan
     if not s or not s.route.field or not model.routeNotice.sections[1]
         or not compatible(search,search.wantedRoute.blocked,moleDlc) then return end
@@ -439,7 +467,7 @@ local function retained(search,model,moleDlc)
     if a<c or a==c and b<=d then
         -- Repricing uses the full ledger. Only an explicit refresh after
         -- finishing the current catches starts a new hundred on a tie.
-        if due then limits.hud(s,due.items,true) end
+        if due and not automatic then limits.hud(s,due.items,true) end
         return a+b
     end
 end
@@ -526,13 +554,17 @@ local function sample(moleDlc,hubVisible,position,prefs,reserve,journal)
                 end
             end
         end
-        if not plan.recheck then model=M.remaining(live,moleDlc) end
+        if not plan.recheck then model=M.remaining(live,moleDlc,false,true) end
         -- A missing assigned UID can indicate a manual birth even without
         -- the batch completion callback. Reprice once in the same field tick.
-        if plan and plan.recheck and live and live.pairSession==plan.session then
+        if plan and (plan.recheck or plan.reprice) and live and live.pairSession==plan.session then
             local p,fresh=require("scout_tasks").read(prefs,reserve,journal,plan.db,moleDlc,nil,chosen)
             if not p or p.search.raw.pairSession~=plan.session then M.reset();return end
-            M.remember(p,fresh,moleDlc)
+            if plan.reprice and not plan.recheck and retained(p.search,fresh,moleDlc,true) then
+                plan.reprice=nil
+            else
+                M.remember(p,fresh,moleDlc)
+            end
             if not plan then return end
             model=M.remaining(p.search.raw,moleDlc)
         elseif plan and plan.recheck and live then

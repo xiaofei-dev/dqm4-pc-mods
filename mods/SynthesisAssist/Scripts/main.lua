@@ -27,7 +27,7 @@ local searchCache={}
 local pages = require("preview_pages")
 local room = require("room_view")
 local view = require("search_view")
-local version="3.2.11"
+local version="3.2.14"
 view.version=version
 local batch = require("batch")
 local driver = require("batch_driver")
@@ -408,6 +408,9 @@ local function display(model)
     if fieldPlan then require("field_planner").decorate(workspace) end
     local ok,shown,err=pcall(view.panel,pc,workspace,dispatch)
     if ok and shown then
+        -- A guide is an overlay. Switching workspaces, in contrast, retires
+        -- the editor so its draft cannot hide a later field task refresh.
+        if model.screen~="builds" then buildState=nil end
         if fieldPlan then fieldPlan.taskModel,fieldPlan.taskRefresh=nil,nil end
         if pageName~=model.screen then log("panel "..model.screen) end
         pageName=model.screen
@@ -1276,15 +1279,9 @@ local function execution()
                 releaseClock("stopped")
                 return stoppedNotice(completed.failure(issue))
             end
-            local uid=run.job.lastBornId
-            local newborn=run.verifiedRoster and completed.store and completed.store.live and completed.store.live[uid]
-            if newborn and newborn.completed and run.job.expected[uid]==batch.fingerprint(newborn) then
-                local live,why=completed.train(run.verifiedRoster,uid)
-                if not live then releaseClock("stopped"); return stoppedNotice(why) end
-                run.verifiedRoster=live
-                -- Never absorb unrelated roster changes into the next pair's proof.
-                run.job.expected[uid]=batch.fingerprint(completed.store.live[uid])
-            end
+            local live,why=batch.trainNewborn(run.job,run.verifiedRoster,completed.store,completed.train)
+            if not live then releaseClock("stopped"); return stoppedNotice(why) end
+            run.verifiedRoster=live
             tracker.born()
             if run.trackPedigree then
                 local ok,saved,why=pcall(require("species_routes").remember,run.startSnapshot,run.job.lastBornId,row.species,row.a,row.b,nil,run.verifiedRoster)
@@ -1474,11 +1471,28 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
                 return
             end
             if backFromModal then return dismiss() end
-            if choice==shortcuts.search and not (view.typing and view.typing()) then
-                if pageName=="settings" and view.flushRules and not view.flushRules(false) then return end
-                local ok,err=pcall(shortcuts.replan,not (buildState and buildState.draft))
-                if not ok then pcall(problem,feedback.report(err,"native")) end
-            end
+            if view.typing and view.typing() then return end
+            -- Route only controls owned by this page. The normal keyboard
+            -- handlers can enter a workshop, edit a journal or start a scan.
+            local ok,err=pcall(function()
+                if choice==shortcuts.search then
+                    if pageName=="settings" and view.flushRules and not view.flushRules(false) then return end
+                    if pageName=="goals" and view.acceptTarget and view.acceptTarget() then return end
+                    return shortcuts.replan(not (buildState and buildState.draft))
+                end
+                if choice then return end
+                local ins=key==(Key.INS or Key.INSERT)
+                if pageName=="settings" then
+                    local step=fieldPage and (fieldPage<0 and "up" or "down") or ins and "raise"
+                        or key==Key.END and "lower" or key==Key.HOME and "reset"
+                    if step and view.editPriorities then view.editPriorities(step) end
+                elseif (fieldPage or key==Key.F7) and view.navigate then
+                    view.navigate(fieldPage and (fieldPage<0 and "up" or "down") or "page")
+                elseif pageName=="goals" and (ins or key==Key.END) and view.adjustGoalCopies then
+                    view.adjustGoalCopies(ins and 1 or -1)
+                end
+            end)
+            if not ok then pcall(problem,feedback.report(err,"native")) end
             return
         end
         -- Cancellation must work between native pages, including the birth
@@ -2604,4 +2618,4 @@ LoopInGameThreadWithDelay(16,function()
     end
     return false
 end)
-log("3.2.11 build 115 synthesis search loaded")
+log("3.2.14 build 118 synthesis search loaded")
