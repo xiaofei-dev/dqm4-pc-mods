@@ -1,6 +1,6 @@
 # Third-party credits
 
-- [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) supplies the runtime and LuaMadeSimple API. [DQM4 Mod Hub](https://github.com/OneCritNick/DQM4-ModHub) supplies in-game configuration and UI helpers. Install these dependencies separately.
+- [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) supplies the runtime and LuaMadeSimple API. [DQM4 Mod Hub](https://github.com/OneCritNick/DQM4-ModHub) supplies in-game configuration and UI helpers. Install these dependencies separately. Party Swap also uses UE4SS's UEHelpers. The optional Windows launcher uses .NET Framework and the system XInput API. These runtimes are not bundled with the launcher.
 - The Game Pace native scouting helper uses [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4). Its license and the bundled disassembler notices are embedded in the DLL and included with the native sources.
 - Synthesis Assist adapts the weighted blossom implementation from [Shahjalal Shohag's code library](https://github.com/ShahjalalShohag/code-library/tree/0884be6ab81fce26b8bba76d6013b3fcaadd92fd). The MIT notice is retained in `mods/SynthesisAssist/Scripts/weighted_pairs.lua`.
 - Offline talent and monster names are joined across the nine language versions of the [GameWith talent catalog](https://gamewith.ai/dragon-quest-monsters-the-withered-world/en/talents). The generator matches talent unlock sequences and monster slugs by ID.

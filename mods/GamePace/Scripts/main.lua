@@ -36,7 +36,7 @@ local battleControl = control("battle", battle.tick, nil)
 local movementControl = control("scout movement", movement.tick, false)
 local scoutControl = control("scout speed", scout.tick, 1)
 
-local values, active = {}, false
+local values, active, refreshSchema, settingsChanged = {}, false, false, false
 local rulaRate
 local function set(c, value)
     if c.value ~= value then
@@ -55,18 +55,21 @@ local function configure(on)
     set(scoutControl, on and values.scoutEnabled and values.speed or 1)
 end
 hub.onApply(function(newValues, enabled, changedKeys, first)
-    values, active = newValues, enabled
-    configure(active)
+    -- Stage the response until both Hub calls have completed. Publishing a
+    -- language change can fail after onApply has already received settings.
+    values, active, settingsChanged = newValues, enabled, true
     local changed = locale.apply(newValues.language, changedKeys, first)
     if changed then config.schema = config.makeSchema() end
     if changed or inherited then
         inherited = nil
         hub.register(config.schema)
+        refreshSchema = true
     end
 end)
 
-local frame, online = 0, false
+local frame, connected = 0, false
 local nextReport = {}
+local warning = false
 local function report(name, err)
     if frame >= (nextReport[name] or 0) then
         print(("[GamePace] %s: %s\n"):format(name, tostring(err)))
@@ -78,9 +81,9 @@ local function update(c, argument)
     if c.retry and frame < c.retry then return c.result end
     local ok, result = pcall(c.tick, c.value, argument)
     if ok then
-        c.pending, c.retry, c.result = false, nil, result
+        c.pending, c.retry, c.result, c.failed = false, nil, result, nil
     else
-        c.retry = frame + 60
+        c.retry, c.failed, c.pending = frame + 60, true, true
         -- Drop temporary gait and speed overrides before the retry delay.
         if c == movementControl then pcall(movement.reset) end
         c.result = c == movementControl and c.value == true
@@ -106,21 +109,33 @@ RegisterLoadMapPreHook(function()
     movementControl.result = nil
 end)
 
+local function syncHub()
+    hub.tick()
+    if hub.connected() and not inherited and frame % 4 == 0 and locale.poll() then
+        config.schema = config.makeSchema()
+        hub.register(config.schema)
+        refreshSchema = true
+    end
+    -- Publish the new revision before the Hub's next online check. Otherwise
+    -- its pause response still refers to the previous schema and gets dropped.
+    if refreshSchema then
+        refreshSchema = false
+        hub.tick()
+    end
+    return hub.connected()
+end
+
 local function tick()
     frame = frame + 1
-    if frame == 1 or frame % 4 == 0 then
-        local ok, err = pcall(hub.tick)
-        local connected = ok and hub.connected()
-        if not ok then report("Mod Hub", err) end
-        -- Wait for inherited values to be accepted before replacing the schema.
-        if connected and not inherited and locale.poll() then
-            config.schema = config.makeSchema()
-            hub.register(config.schema)
-        end
-        if connected ~= online then
-            online = connected
-            configure(online and active)
-        end
+    -- Receive a guard transition before applying any game-side effect this frame.
+    local ok, ready = pcall(syncHub)
+    if not ok then
+        report("Mod Hub", ready)
+        ready = false
+    end
+    if ready ~= connected or settingsChanged then
+        connected, settingsChanged = ready, false
+        configure(connected and active)
     end
     update(runControl)
     update(encounterControl)
@@ -128,6 +143,16 @@ local function tick()
     update(battleControl)
     local moving = update(movementControl, values)
     update(scoutControl, moving == true)
+    if connected and hub.status then
+        local failed = runControl.failed or encounterControl.failed or doorsControl.failed
+            or battleControl.failed or movementControl.failed or scoutControl.failed
+        local message = failed and locale.t("调速异常，正在重试。请查看 UE4SS.log。",
+            "Speed adjustment failed. Retrying. See UE4SS.log.") or false
+        if message ~= warning then
+            hub.status(message or "", message and "warn" or "info")
+            warning = message
+        end
+    end
     return false
 end
 
@@ -136,4 +161,4 @@ if EngineTickAvailable then
 else
     LoopInGameThreadWithDelay(10, tick)
 end
-print("[GamePace] 1.0.3 build 011 loaded.\n")
+print("[GamePace] 1.0.5 build 013 loaded.\n")

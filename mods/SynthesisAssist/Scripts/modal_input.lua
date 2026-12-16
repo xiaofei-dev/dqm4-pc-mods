@@ -27,9 +27,11 @@ local function finished(lease)
     print("[SynthesisAssist] modal input released "..lease.path.."\n")
 end
 
-function M.retry()
+function M.retry(cleanupOnly)
     if not restoring then return true end
-    flush(restoring.pc)
+    -- While inactive, only undo the outstanding setters. Repeatedly
+    -- flushing here would also consume input belonging to the Hub.
+    if not cleanupOnly then flush(restoring.pc) end
     if not restore(restoring) then return false end
     finished(restoring)
     restoring=nil

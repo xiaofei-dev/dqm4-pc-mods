@@ -1,6 +1,6 @@
 # Ultimate Synthesis Assist - Endgame Monster Builds
 
-**3.2.9 build 113.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
+**3.2.11 build 115.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
 
 To plan up to four individuals, including several of the same species, open **Monsters → [Monster builds](#monster-builds)**. Start with one of 22 co-op, PvE and PvP teams or choose each monster's talents, primary stat and size. Check the [build requirements](#build-requirements) for the matching personality, lineage and enhancement. **Before confirming, check F9 for any reserved co-op talents the batch would use up.**
 
@@ -22,10 +22,18 @@ The glass preview shows the two parents under each offspring. Click the check ma
 
 In the route diagram, solid lines show this batch and dashed lines show later steps. A lock identifies a parent reserved for a goal. Scroll down for the full recipe. If a portrait or blur effect is unavailable, the labels and controls still work.
 
+Mod Hub 1.3.2 pauses the assistant on online screens by default. A pause cancels queued input and stops an active batch. Check the last batch with your history key (F5 by default) before starting another. The assistant never automatically continues an interrupted batch. The 5× option requires faster batch synthesis, and guide position requires a visible guide.
+
+## Mod Hub and shortcuts
+
+Use a different key for the Hub menu and each assistant shortcut. Hub menu bindings take priority. **F8 remains an emergency stop during a search or an active batch**, even if another shortcut changes. After changing the language or a shortcut, release any held buttons and press again. A pause stops the remaining batch. Check F5 for recorded results. Check your paddock before choosing another pair.
+
+In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to send diagnostics to UE4SS.log. Include the version, build, language and input device when reporting a problem.
+
 ## Installation
 
-1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-3.2.9.zip` here, alongside the existing `DragonQuestMonsters4` folder.
+1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once. Use 1.3.2 for the controls below. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-3.2.11.zip` here, alongside the existing `DragonQuestMonsters4` folder.
 3. Check that `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/SynthesisAssist/Scripts/main.lua` exists. Start the game and press **F4** outside battle to check that **Synthesis Assist** appears in Mod Hub.
 
 ### Update or remove

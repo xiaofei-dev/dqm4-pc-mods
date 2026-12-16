@@ -17,7 +17,7 @@ class MinimapMedals(unittest.TestCase):
             local world={IsValid=function() return true end,GetAddress=function() return 101 end}
             package.loaded.minimap_view={refresh=function() return {world=world,sheetKey='wm001_field_00'} end}
             package.loaded.fullmap_view={}
-            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop}
+            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop,reset=noop}
             areaPins={reset=noop,draw=function(_,rows) areaResult=rows;return 0,0,0 end}
             package.loaded.map_pins={new=function() return areaPins end,reset=noop,
                 draw=function(_,rows) result=rows; return 0,0,0 end}

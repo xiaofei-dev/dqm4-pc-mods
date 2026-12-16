@@ -115,6 +115,9 @@ end
 local c=full.refresh()
 assert(c and c.world==world and c.mapId==12 and c.sheetKey=="Forest_B1")
 assert(c.pinCanvas==canvas and c.tree==tree and c.pinZOrder>2)
+-- A queued wrapper may expire between construction and the first poll.
+callback({IsValid=function() error("expired map menu") end})
+assert(full.refresh().mapId==12)
 check(c,1000,1000,200,200);check(c,0,0,nil,nil)
 check(c,nil,nil,200,200,{u=.5,v=.5})
 check(c,nil,nil,nil,nil,{u=-.01,v=.5})
@@ -245,9 +248,30 @@ menu.visible=false;assert(not full.refresh() and not full.reason);menu.visible=t
 -- The same UMG widget can remain after streaming, with no second Notify event.
 full.clear();detail=nil;nestedHits={};menu.viewport=true
 for _=1,5 do assert(not full.refresh()) end
-nestedHits={menu}
+-- The first UObject call can invalidate ALL borrowed UFunction out params.
+local foreign=object("Menu")
+local otherWorld=object("OtherWorld")
+local expired=false
+function foreign:GetWorld() expired=true;return otherWorld end
+function foreign:GetOwningPlayer() return nil end
+local query=widgetLibrary.GetAllWidgetsOfClass
+function widgetLibrary:GetAllWidgetsOfClass(w,out,c,topLevel)
+    expired=false
+    query(self,w,out,c,topLevel)
+    for _,ref in ipairs(out) do
+        local unwrap=ref.get
+        ref.get=function() assert(not expired,"borrowed menu reference expired");return unwrap() end
+    end
+end
+nestedHits={foreign,menu}
 for _=1,200 do c=full.refresh() end
 assert(c and c.mapId==13)
+-- A stale query result from a different world must not mask the fallback.
+full.clear()
+foundMenus,nestedHits={menu},{foreign}
+assert(full.refresh().mapId==13)
+widgetLibrary.GetAllWidgetsOfClass=query
+foundMenus,nestedHits={},{menu}
 -- Hidden inactive WidgetSwitcher children can retain locally Visible visibility.
 local wrapper=object("WidgetSwitcher")
 wrapper.Slot=slot(1000,1000);canvas.children={wrapper}

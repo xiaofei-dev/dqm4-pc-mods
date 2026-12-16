@@ -169,6 +169,10 @@ do
 end
 map=sheet();hud=makeHUD(map);callback(hud);c=mod.refresh(2)
 assert(c.pinCanvas==canvas and map.RenderTransform.Scale.X==0.5)
+-- Stale notifications should not block an already attached live minimap.
+callback({IsValid=function() error("expired map widget") end})
+rootCallback({IsValid=function() error("expired HUD") end})
+assert(mod.refresh(2).widget==hud)
 local previous=map;map=sheet();hud._map_image=map
 c=mod.refresh(2);assert(previous.RenderTransform.Scale.X==1 and map.RenderTransform.Scale.X==.5)
 visible=false

@@ -1,17 +1,31 @@
 # Building and testing
 
+## Full offline review on Windows
+
+Start an x64 MSVC developer shell with the Windows SDK and .NET Framework installed. Use Python 3.10 or newer. Run from the repository root. The checks compile local fixtures and the optional launcher, read your game binaries for compatibility checks and leave the installation and settings alone.
+
+~~~bat
+python -m pip install lupa==2.8 pefile
+python tools/fetch_native_deps.py
+python -B tools/check_all.py --win64 "C:\path\to\DragonQuestMonsters4\Binaries\Win64"
+~~~
+
+To test another copy of Mod Hub, append `--hub-scripts "C:\path\to\ModHub\Scripts"`. Run the stock Hub first. Repeat with any local extension and the four extracted downloads in a clean copy of the source tree. The command fails on missing prerequisites, test failures or skipped main-suite tests. Keep [in-game checks](release-audit.md#in-game-checks) separate. See the [shared standard](mod-standard.md).
+
+Run `python tools/review_source.py --report build/source-audit.json` to record file hashes, line counts, Lua imports and the line numbers of selected input, file and Hub calls. Create the build folder first. Use the report to locate code for manual review.
+
 ## Packages
 
 Run from the repository root with Python 3.10 or newer:
 
 ```sh
 python tools/check_release.py
-python tools/package.py
+python tools/package.py --verify
 ```
 
-The first command verifies archive paths and bytes, guide versions, README links, build history and SHA-256 values. To also compare the installed files, run `python tools/check_release.py --ue4ss "<path to ue4ss>"`. This read-only check allows a missing `enabled.txt` for a disabled mod. The second rebuilds the ZIPs in `packages/`. Each archive contains a single mod in the game's directory structure. The packager copies the corresponding English guide from `docs/` into each mod as `GUIDE.md`. Edit that source before rebuilding. Update the audit hashes after packaging, then rerun the check. The included DLLs allow installation without a compiler.
+The first command verifies archive paths and bytes, guide versions, README links, build history and SHA-256 values. To also compare the installed files, run `python tools/check_release.py --ue4ss "<path to ue4ss>"`. This read-only check allows a missing `enabled.txt` for a disabled mod. The second checks only the packaged files. To rebuild mod ZIPs, run `python tools/package.py`. Each archive contains a single mod in the game's directory structure. The packager copies the corresponding English guide from `docs/` into each mod as `GUIDE.md`. Edit that source before rebuilding. Update the audit hashes after packaging, then rerun the check. The included DLLs allow installation without a compiler.
 
-For a single mod, add `--mod GamePace`, `--mod MinimapExplorer` or `--mod SynthesisAssist`. The packager rejects missing or unexpected native helpers, invalid UTF-8 and common encoding artifacts. It verifies a staged ZIP against the source tree before replacing the previous download.
+For a single mod, add `--mod GamePace`, `--mod MinimapExplorer`, `--mod SynthesisAssist` or `--mod PartySwap`. The packager rejects missing or unexpected native helpers, invalid UTF-8 and common encoding artifacts. It verifies a staged ZIP against the source tree before replacing the previous download.
 
 ## Regression tests
 
@@ -26,12 +40,12 @@ For controller, travel or widget changes, see the [cross-project UE4SS regressio
 The offline tests use Lua 5.4 through Lupa:
 
 ```sh
-python -m pip install lupa==2.8
+python -m pip install lupa==2.8 pefile
 python -m unittest discover -s tests -p "test_*.py"
 python tools/check_hub_languages.py mods/GamePace mods/MinimapExplorer
 ```
 
-These tests exercise the planning and interface logic with simulated game state. Language checks cover all nine manual choices, Auto after the game has loaded, independent settings and restarts. The synthesis suite also checks priority permutations, localized catalog IDs and confirmation invalidation. In-game acceptance requires the Steam game, UE4SS, and Mod Hub.
+Run the Party Swap and native checks below separately. These tests exercise the planning and interface logic with simulated game state. Language checks cover all nine manual choices, Auto after the game has loaded, independent settings and restarts. The synthesis suite also checks priority permutations, localized catalog IDs and confirmation invalidation. In-game acceptance requires the Steam game, UE4SS, and Mod Hub.
 
 To include the widget and settings integration checks on Windows, point PowerShell to your installed Mod Hub scripts and run:
 
@@ -55,4 +69,12 @@ python tools/build_native.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers buil
 python tools/build_pad.py --ue4ss "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include
 ```
 
-The first build script writes six DLLs under `build/native/<mod>/`. The second builds the separate XInput helper in `build/native/SynthesisAssist/`. To package a rebuilt helper, copy it into the matching `mods/<mod>/Scripts/` and rerun the package command. Runtime helpers depend on game structures specific to the supported PC build. Changes to game offsets require separate validation.
+Party Swap and the standalone mode picker have separate builds. The final command below refreshes both their ZIPs. The .NET Framework compiler creates a fresh module ID and timestamp on each build. Review the executable and record its hash and the archive hash in the [release audit](release-audit.md#downloads) when publishing a new build.
+
+~~~powershell
+python tools/build_party.py --host "C:\path\to\ue4ss\UE4SS.dll" --headers build/deps/include
+./native/DQM4Launcher/build.ps1 -Test
+python tools/package.py --mod PartySwap --launcher native/DQM4Launcher/out/DQM4Launcher.exe
+~~~
+
+The shared native build script writes six DLLs under `build/native/<mod>/`. The pad script builds the separate XInput helper in `build/native/SynthesisAssist/`. To package a rebuilt helper, copy it into the matching `mods/<mod>/Scripts/` and rerun the package command. Runtime helpers depend on game structures specific to the supported PC build. Changes to game offsets require separate validation.

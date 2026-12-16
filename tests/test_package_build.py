@@ -57,6 +57,30 @@ class PackageBuildTests(unittest.TestCase):
                 packager.package(mod, True)
                 self.assertFalse(manifest.exists())
 
+    def test_launcher_requires_explicit_input_and_stays_separate(self):
+        folder = self.root / "mods/PartySwap"
+        copytree(ROOT / "mods/PartySwap", folder)
+        with redirect_stdout(StringIO()):
+            main, version, _ = packager.package("PartySwap", False)
+            with ZipFile(main) as z:
+                self.assertTrue(all(n.startswith(packager.INSTALL + "/PartySwap/") for n in z.namelist()))
+                self.assertFalse(any(n.lower().endswith(".exe") for n in z.namelist()))
+            before = main.read_bytes()
+            binary = self.root / "fake.exe"
+            binary.write_bytes(b"MZ" + "DQM4_LAUNCHER_ACTIVE".encode("utf-16-le"))
+            optional = packager.picker(version, binary)
+            with ZipFile(optional, "a") as z:
+                z.writestr("settings.lua", "return {}")
+            with self.assertRaises(ValueError):
+                packager.picker(version)
+            binary.write_bytes(b"wrong build")
+            with self.assertRaises(ValueError):
+                packager.picker(version, binary)
+            (folder / "DQM4Launcher.exe").write_bytes(binary.read_bytes())
+            with self.assertRaises(ValueError):
+                packager.package("PartySwap", False)
+            self.assertEqual(before, main.read_bytes())
+
     def test_stale_guide_and_unexpected_player_files_block_publication(self):
         with redirect_stdout(StringIO()):
             folder = self.root / "mods/GamePace"

@@ -3,7 +3,7 @@ local rewards = require("battle_rewards")
 
 local hudClass = "/Game/2D/UI/Battle/Command/W_BattleTop.W_BattleTop_C"
 local speedTable = "/Game/DataTable/Parameter/Config/DT_ConfigBattleSpeed.DT_ConfigBattleSpeed"
-local rates, checkedRates
+local rates
 local listening, enabled, hud, newHud, recheckHud, encounter, field
 local session, owned, nextPoll, lastMessage
 local hudWasShown, nextVisibilityPoll = false, 0
@@ -16,8 +16,12 @@ local function report(text)
     end
 end
 
+-- Expired HUD wrappers may throw even when probing IsValid.
+local function check(obj) return obj:IsValid() end
 local function valid(obj)
-    return obj ~= nil and obj:IsValid()
+    if not obj then return false end
+    local ok, live = pcall(check, obj)
+    return ok and live
 end
 
 local function near(a, b)
@@ -34,8 +38,11 @@ end
 
 local function finish()
     session, nextPoll = nil, nil
-    restore()
+    -- The outgoing world can expire before the result panel. Neither clock
+    -- should prevent the other from being released on a pause or load.
+    local ok, err = pcall(restore)
     rewards.stop()
+    if not ok then report("battle clock restore failed: " .. tostring(err)) end
 end
 
 function M.reset()
@@ -47,8 +54,9 @@ function M.reset()
 end
 
 local function readRates()
-    if checkedRates then return end
-    checkedRates = true
+    -- Cache only a completed read. A transient failure ends this session,
+    -- but the next battle must be able to try the loaded table again.
+    if rates then return end
     -- The two rows were measured on Steam build 26482399. The native loader has
     -- copied them by battle entry. Never initiate disk I/O to retrieve them.
     local data = StaticFindObject(speedTable)

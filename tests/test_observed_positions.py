@@ -68,6 +68,18 @@ class ObservedPositions(unittest.TestCase):
             end
         """)
 
+    def test_shared_sheet_without_placements_does_not_inherit_a_neighbour(self):
+        self.lua.execute("""
+            local sheet='wm777_fixture'
+            fake(names[0],sheet)
+            fields[2]={id=names[14],asset_identifier=sheet}
+            local ctx=context(names[14],sheet)
+            ctx.world=object({name='PL_'..sheet})
+            reload()
+            assert(C.areaFor(ctx)==names[14])
+            assert(#C.nearby(ctx)==0)
+        """)
+
     def test_pot_rewards_use_quantity_and_verified_compacted_slots(self):
         self.lua.execute("""
             local area=names[14]

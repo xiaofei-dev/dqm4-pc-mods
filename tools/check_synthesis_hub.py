@@ -55,8 +55,10 @@ def runtime(shared, logs):
 
 
 class Session:
-    def __init__(self, legacy=False, game=None, old_language=None, ready=True):
-        shared, self.logs = {}, []
+    def __init__(self, legacy=False, game=None, old_language=None, ready=True, shared=None):
+        if shared is None:
+            shared = {}
+        self.logs = []
         self.hub = runtime(shared, self.logs)
         self.mod = runtime(shared, self.logs)
         self.hub.execute("""

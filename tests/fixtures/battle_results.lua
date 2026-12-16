@@ -224,3 +224,21 @@ assert(ws.DemoPlayTimeDilation==1 and ws.TimeDilation==1)
 local before=lookups
 for i=1,100 do step(1) end
 assert(before==lookups)
+-- A pause can coincide with WorldSettings expiring before the result UI.
+hud.shown=true
+ws.TimeDilation=2
+callbacks.W_BattleTop_C(hud)
+callbacks.W_BattleResult_C(results)
+step(2.4)
+hud.shown,results.shown=false,true
+ws.TimeDilation=1
+exp.time=0
+step(4)
+exp.time=0.12
+step(4)
+assert(exp.rate==4)
+ws.DemoPlayTimeDilation=nil
+setmetatable(ws,{__index=function() error("outgoing WorldSettings") end})
+ws.IsValid=function() return true end
+battle.tick(nil)
+assert(exp.rate==1)

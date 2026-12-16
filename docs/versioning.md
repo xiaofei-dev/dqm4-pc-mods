@@ -1,9 +1,13 @@
 # Release versions and build history
 
-Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod uses its public version in Mod Hub and its ZIP filename. The startup line in the UE4SS log also includes a three-digit build number. Use the mod name, version and build together when reporting an issue.
+Game Pace, Minimap Explorer, Synthesis Assist and Party Swap ship independently. Each mod uses its public version in Mod Hub and its ZIP filename. The startup line in the UE4SS log also includes a three-digit build number. Use the mod name, version and build together when reporting an issue.
 
 | Build | Mod Hub version | Identification |
 | --- | --- | --- |
+| 122 | 1.1.12 | Party Swap. Keep the Hub menu key separate from the hold shortcut. Cancel stale orders when the game recreates a shop button. |
+| 013 | 1.0.5 | Game Pace. Recover from temporarily unavailable battle settings and restore playback when leaving a scene. |
+| 024 | 1.0.11 | Minimap Explorer. Refresh map state across world and floor changes. Release pending filter input when paused. |
+| 115 | 3.2.11 | Synthesis Assist. Give the Hub menu priority over shared keys. Discard stale callbacks, retry input restoration and preserve a task toggle across a pause. |
 | 000 | 1.0.0 | First release baseline. Use the original archive hashes below. |
 | 001 | 1.0.1 | Previous test installation. Use the original archive hashes below. |
 | 002 | 1.0.0 | Previous test builds of all three mods. |
@@ -37,6 +41,7 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 007 | 1.0.0 | Game Pace. Place Language above the speed controls on a single page and group dependent options under their switches. |
 | 011 | 1.0.0 | Minimap Explorer. Align marker scaling with the scrolling minimap image. Place Language above both map groups and identify the map on every row. |
 | 020 | 1.0.0 | Synthesis Assist. Check the game's naming and paddock options at search, preview, confirmation and before each pair. Stop if either option cannot be verified. |
+| 012 | 1.0.4 | Game Pace. Restore field and battle speeds on a Hub pause. Link Zoom to the dash multiplier. |
 | 011 | 1.0.3 | Game Pace. Follow the game in Auto and keep a manual language until Auto is selected. |
 | 010 | 1.0.2 | Game Pace. Follow the game's text language by default. Keep a separate choice in General until the game language changes. |
 | 009 | 1.0.1 | Game Pace. Keep local Fast playback through battle results, the Online Master wheel and its prize popup. |
@@ -99,6 +104,7 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 098 | 3.0.5 | Synthesis Assist. Keep actions and detail panes in place across selections and filters. Add controller slot moves, improve compact stat tables and clear old input after focus loss. |
 | 099 | 3.0.6 | Synthesis Assist. Reuse verified plans after map travel. Pause individual builds for missing talent sources and keep independent talent synthesis available. |
 | 100 | 3.0.7 | Synthesis Assist. Plan outside the synthesis room, prepare a checked index, train parents for better starting stats, fix drops and improve progress cards. |
+| 114 | 3.2.10 | Synthesis Assist. Stop safely on a Hub pause and show interrupted batches in the status line. |
 | 113 | 3.2.9 | Synthesis Assist. Keep manual languages until Auto is selected and sync after the game loads. |
 | 112 | 3.2.8 | Synthesis Assist. Staged rebuilds, alternative parents, seed guidance and localized guide corrections. |
 | 111 | 3.2.7 | Synthesis Assist. Unified Reserves tab, fixed priority switches and focus recovery for the item list. |
@@ -140,6 +146,7 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 015 | 1.0.2 | Minimap Explorer. Distinguish refillable wooden chests with square cross-braced crates on both maps, including the fallback markers. |
 | 016 | 1.0.3 | Minimap Explorer. Check the displayed floor before merging duplicate chest markers when two floors are loaded. |
 | 017 | 1.0.4 | Minimap Explorer. Keep observed medal positions across streaming. Use the F7 medal filter to distinguish verified rewards, pending rolls and live disguised chests. |
+| 023 | 1.0.10 | Minimap Explorer. Link shared filters to both maps, respect visual pauses and release queued F7 input. |
 | 022 | 1.0.9 | Minimap Explorer. Preserve an independent manual language across game language changes. |
 | 021 | 1.0.8 | Minimap Explorer. Match the menu and status messages to the game's text language. Keep a separate choice in General until the game language changes. |
 | 020 | 1.0.7 | Minimap Explorer. Match postgame pots to their own room and filter empty or unknown pots on both maps by default. |

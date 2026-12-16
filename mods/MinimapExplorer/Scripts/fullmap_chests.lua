@@ -559,7 +559,9 @@ function M.nearby(ctx)
         if not area then return {} end
     end
     local active = nativePins(ctx, db.areas, area)
-    return render(ctx, area, sourceSheet, db.areas[area], active)
+    -- The selected native area may share a sheet with another area that
+    -- has placements even when this one has none.
+    return render(ctx, area, sourceSheet, db.areas[area] or {}, active)
 end
 
 function M.reset()

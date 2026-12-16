@@ -27,7 +27,7 @@ local searchCache={}
 local pages = require("preview_pages")
 local room = require("room_view")
 local view = require("search_view")
-local version="3.2.9"
+local version="3.2.11"
 view.version=version
 local batch = require("batch")
 local driver = require("batch_driver")
@@ -125,7 +125,7 @@ end
 
 -- UE4SS keeps key handlers for the life of the VM. Register each physical
 -- key once, then resolve its current action on the game thread.
-local shortcuts={search="F6",history="F5",keys={},order={}}
+local shortcuts={search="F6",history="F5",keys={},order={},generation=0,bindingRevision=0}
 for i,id in ipairs({"F1","F5","F6","PAUSE","NUM_ZERO","NUM_ONE","NUM_TWO","NUM_THREE",
         "NUM_FOUR","NUM_FIVE","NUM_SIX","NUM_SEVEN","NUM_EIGHT","NUM_NINE"}) do
     local key=Key[id]
@@ -163,6 +163,18 @@ end
 local autoBackup=true
 local fastBatch=true
 local batchFiveX=true
+-- Mod Hub owns the online notice. Publish only our local state, including
+-- what to check after a batch was interrupted instead of resuming it.
+function shortcuts.status()
+    if type(hub.status)~="function" then return end
+    if not enabled then return hub.status("") end
+    if shortcuts.interrupted then
+        return hub.status(tr("批次已中断，按 F5 核对记录。","Batch interrupted. Press F5 to check the record."),"warn")
+    end
+    local on,off=tr("开启","On"),tr("关闭","Off")
+    hub.status(ui.backupLabel().." "..(autoBackup and on or off).."  ·  "..
+        tr("抓怪指引","Scouting guide").." "..(scoutOverlay and on or off),autoBackup and "info" or "warn")
+end
 local function registerHub()
     local language = (follow.seed or "").."/"..locale.current()..(shortcuts.loaded and shortcuts.search.."/"..shortcuts.history or "")
     local request=shortcuts.overlayRequest
@@ -181,7 +193,7 @@ local function registerHub()
         -- restore the ordinary checkbox. The stored type never changes.
         guide.kind,guide.default,guide.values="list",request.show,{request.show}
     end
-    hub.register({protocol=1,id="SynthesisAssist",name="Synthesis Assist",version=version,noPresets=true,
+    local schema={protocol=1,id="SynthesisAssist",name="Synthesis Assist",version=version,noPresets=true,
         description=tr("F6 打开方案并刷新任务。在空白选亲页按 F6 搜索配对。F8 取消，F5 查看上次批次。","F6 opens plans and refreshes tasks. With both parent slots empty, F6 finds pairs. F8 cancels. F5 shows the last batch."),
         tabs={tab,batchTab,scoutTab},tabAliases=locale.tabAliases(),options={locale.hubOption(tab,follow.seed),
             keyOption(tab,"searchKey",tr("搜索配对 / 刷新任务","Find pairs / Refresh tasks"),
@@ -198,6 +210,7 @@ local function registerHub()
              help=tr("更快操作配种菜单，仍逐对核验。关闭后，下次确认批次时使用原速。","Respond faster to menus. Each pair is still verified. Turn off to use normal speed from the next batch."),
              onText=tr("开启","On"),offText=tr("关闭","Off")},
             {id="batchFiveX",label=tr("批量合成全程 5 倍速","5× game speed during batches"),tab=batchTab,kind="bool",default=true,
+             disabledBy="fastBatch",disabledIf=false,disabledText=tr("加速批量合成","Faster batch synthesis").." · "..tr("关闭","Off"),
              help=tr("需开启加速批量合成。确认后临时将单机游戏调至 5 倍速。结束或按 F8 即恢复。关闭此项只加快菜单和过场。","Requires faster batch synthesis. Runs the offline game at 5× during a confirmed batch. Restores speed at the end or on F8. Turn this off for menu and fade acceleration only."),
              onText=tr("开启","On"),offText=tr("关闭","Off")},
             {id="moleDlc",label=tr("有鼹鼠迷宫 DLC","I have the Mega Mole Hole DLC"),tab=scoutTab,kind="bool",default=true,
@@ -205,8 +218,25 @@ local function registerHub()
              onText=tr("开启","On"),offText=tr("关闭","Off")},
             guide,
             {id="scoutPosition",label=tr("抓怪指引位置","Scouting guide position"),tab=scoutTab,kind="list",default="right",
+             disabledBy="scoutOverlay",disabledIf=false,disabledText=scoutTab.." · "..tr("关闭","Off"),
              help=tr("选择屏幕左侧或右侧，避开底部道具栏。","Choose a side for the guide above the item bar."),
-             values={"right","left"},names={right=tr("右上","Upper right"),left=tr("左上","Upper left")}}}})
+             values={"right","left"},names={right=tr("右上","Upper right"),left=tr("左上","Upper left")}}}}
+    if type(hub.connected)=="function" and hub.connected() then
+        shortcuts.schema=schema
+    else
+        hub.register(schema)
+    end
+end
+function shortcuts.syncHub()
+    -- Consume the current revision first, including any pending pause.
+    -- Changing the schema before that read would discard the old revision's
+    -- pause. Register and send the new revision in one game-thread callback.
+    hub.tick()
+    if shortcuts.schema then
+        hub.register(shortcuts.schema)
+        shortcuts.schema=nil
+        hub.tick()
+    end
 end
 local function flushBeforeHandoff()
     if pageName=="settings" and view.flushRules then
@@ -218,11 +248,13 @@ local function applyLanguage()
     if not requestedLanguage or run then return end
     if requestedLanguage~=locale.current() then flushBeforeHandoff() end
     if locale.set(requestedLanguage) then
+        shortcuts.generation=shortcuts.generation+1
         if pc or scan or pending or readySearch or pageName then close(false,true) end
         db,skillIndex,searchCache=nil,nil,{}
         tracker.invalidate()
         if noticeUntil and follow.notice then follow.refreshNotice() end
         registerHub()
+        shortcuts.status()
     end
     requestedLanguage=nil
 end
@@ -246,13 +278,28 @@ function follow.poll()
 end
 registerHub()
 hub.onApply(function(values, active)
-    shortcuts.overlayRequest=nil
+    -- A guard pause and manual deactivation both invalidate all pending
+    -- confirmations, scans and key events, regardless of the saved switch.
+    if not active then
+        enabled=false
+        shortcuts.generation=shortcuts.generation+1
+        if run then shortcuts.interrupted=true end
+        searchCache={}
+        flushBeforeHandoff()
+        close(false,true)
+        tracker.reset()
+    end
+    -- A pause or language change can arrive while an accepted F2 / L3
+    -- toggle is still queued. Only its requested value acknowledges it.
+    if shortcuts.overlayRequest and values.scoutOverlay==shortcuts.overlayRequest.show then
+        shortcuts.overlayRequest=nil
+    end
     autoBackup=values.autoBackup~=false
     fastBatch=values.fastBatch~=false
     batchFiveX=values.batchFiveX~=false
-    if run and (not active or not fastBatch or not batchFiveX) then releaseClock("settings") end
-    if scoutOverlay~=(values.scoutOverlay==true) or not active or not enabled then
-        tracker.useDefault(active and values.scoutOverlay==true)
+    if run and (not fastBatch or not batchFiveX) then releaseClock("settings") end
+    if active and (scoutOverlay~=(values.scoutOverlay==true) or not enabled) then
+        tracker.useDefault(values.scoutOverlay==true)
     end
     moleDlc,scoutOverlay=values.moleDlc~=false,values.scoutOverlay==true
     scoutPosition=values.scoutPosition=="left" and "left" or "right"
@@ -267,6 +314,9 @@ hub.onApply(function(values, active)
     local history=shortcuts.keys[values.historyKey] and values.historyKey or "F5"
     if history==search then history=search=="F5" and "F6" or "F5" end
     if not shortcuts.loaded or shortcuts.search~=search or shortcuts.history~=history then
+        -- Only the configurable shortcuts change meaning here. A queued
+        -- F8 must still be able to stop a live batch after a remap.
+        shortcuts.bindingRevision=shortcuts.bindingRevision+1
         log("shortcuts search="..search.." lastBatch="..history)
     end
     shortcuts.loaded,shortcuts.search,shortcuts.history=true,search,history
@@ -284,7 +334,7 @@ hub.onApply(function(values, active)
     end
     registerHub()
     enabled = active==true
-    if not enabled then searchCache={}; tracker.reset(); flushBeforeHandoff(); close(false,true) end
+    shortcuts.status()
 end)
 
 local function showText(owner,content,firstPage,passThrough,requireModal)
@@ -1086,6 +1136,7 @@ local function beginBatch(reviewRows)
         target=config and config.target,copies=config and config.copies,
     })
     if not run then return problem(err) end
+    if shortcuts.interrupted then shortcuts.interrupted=nil; shortcuts.status() end
     require("scan_reuse").clear(searchCache)
     run.backup=backup
     run.fromPad=pending.search.fromPad
@@ -1395,15 +1446,26 @@ end
 
 local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
     if not key then return end
-    RegisterKeyBind(key,function() ExecuteInGameThread(function()
-        if not enabled then return end
+    local function dispatchKey(generation,bindingRevision)
+        -- The Hub can publish a pause between our frame and this callback.
+        -- Consume it on the game thread before even opening a preview.
+        if type(hub.online)=="function" then shortcuts.syncHub() end
+        if not enabled or generation~=shortcuts.generation then return end
         local handler=fn
         if choice then
+            if bindingRevision~=shortcuts.bindingRevision then return end
             if choice==shortcuts.search then handler=shortcuts.find
             elseif choice==shortcuts.history then handler=shortcuts.review
             else return end
         end
         if hubCovered then return end
+        -- The Hub and workshop have separate key callbacks. The menu can
+        -- still be opening, or have just closed, before we see its widget.
+        -- Read only on an actionable press. F8 remains an emergency stop.
+        if not run and not scan and (choice or pc or key==Key.F2 or fieldPage and scoutOverlay) then
+            local ok,reserved=pcall(locale.isHubKey,key)
+            if ok and reserved then return end
+        end
         if fieldPlan then
             if not require("field_planner").live(fieldPlan,pc,helpers) then return close(false,true) end
             if hubOwnsInput(true,pc) or shortcuts.guide(key,backFromModal,choice) then return end
@@ -1465,7 +1527,12 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
         if pending and pending.textReview and not allowTextReview then return end
         local ok,err=pcall(handler,owner,detected,page)
         if not ok then pcall(problem,feedback.report(err,"native")) end
-    end) end)
+    end
+    RegisterKeyBind(key,function()
+        if not enabled then return end
+        local generation,bindingRevision=shortcuts.generation,shortcuts.bindingRevision
+        ExecuteInGameThread(function() dispatchKey(generation,bindingRevision) end)
+    end)
 end
 local function scopeAction(action)
     if not pending or run or scan or recovery or choosing or routeOpen or lockMenu or
@@ -1610,6 +1677,7 @@ local function reviewRecovery()
     if not settings then return problem(err) end
     policy=prefModule.policy(settings,db,skillIndex,raw.registered)
     local report,why=journal:inspect(raw,policy)
+    if report and shortcuts.interrupted then shortcuts.interrupted=nil; shortcuts.status() end
     if not report then report={enabled=true,pairs={},text=why or tr("无法读取上次记录", "Could not read the last batch record.")} end
     local held={}
     if #(report.pairs or {})>0 then
@@ -2275,6 +2343,7 @@ bind(Key.INS or Key.INSERT,function() nav("toggle") end)
 bind(Key.PAGE_UP or Key.PRIOR,function() nav("up") end,nil,nil,nil,-1)
 bind(Key.PAGE_DOWN or Key.NEXT,function() nav("down") end,nil,nil,nil,1)
 RegisterLoadMapPreHook(function()
+    shortcuts.generation=shortcuts.generation+1
     releaseClock("load-map")
     tracker.hide()
     local hadPlan=searchCache.variants~=nil
@@ -2395,6 +2464,9 @@ local function checkHub()
     return true
 end
 local function updateFrame()
+    -- Read active before touching field tasks, acceleration or native input.
+    -- A released clock may still need a bounded retry after world teardown.
+    shortcuts.syncHub()
     if fieldPlan then
         local planner=require("field_planner")
         if not planner.live(fieldPlan,pc,helpers) then return close(false,true) end
@@ -2414,7 +2486,6 @@ local function updateFrame()
         log("batch clock=withdrawn (world or speed changed)")
     end
     if run and run.fastBatch then birthPace.tick(pc,run.world,os.clock()) end
-    hub.tick()
     follow.poll()
     local request=shortcuts.overlayRequest
     if request then
@@ -2427,7 +2498,13 @@ local function updateFrame()
         end
     end
     if requestedLanguage then applyLanguage() end
-    tracker.tick(enabled and scoutOverlay and not (pc or scene or run or scan or readySearch or noticeUntil),
+    if not enabled then
+        -- A native setter may have failed during close. Finish releasing
+        -- the old input lease without polling a disabled panel or gamepad.
+        if view.retryRelease then view.retryRelease() end
+        return false
+    end
+    tracker.tick(scoutOverlay and not (pc or scene or run or scan or readySearch or noticeUntil),
         moleDlc,hubOwnsInput,log,scoutPosition,prefs,reserve,journal)
     if noticeUntil and os.time()>=noticeUntil then
         noticeUntil,returnMenu,follow.notice=nil,nil,nil
@@ -2527,4 +2604,4 @@ LoopInGameThreadWithDelay(16,function()
     end
     return false
 end)
-log("3.2.9 build 113 synthesis search loaded")
+log("3.2.11 build 115 synthesis search loaded")

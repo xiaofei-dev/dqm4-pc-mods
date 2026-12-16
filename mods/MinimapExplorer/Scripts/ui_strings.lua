@@ -1,6 +1,9 @@
 -- User-visible strings indexed by their English source text.
 return {
     ["de"] = {
+        ["Enable mini medals on either map."] = "Aktiviere Minimedaillen auf einer der Karten.",
+        ["Enable searchable objects or mini medals on either map."] = "Aktiviere durchsuchbare Objekte oder Minimedaillen auf einer der Karten.",
+        ["Enable at least one area map marker type."] = "Aktiviere mindestens einen Markertyp auf der Gebietskarte.",
         ["Medal highlights"] = "Medaillen hervorheben",
         ["F7 only"] = "Nur F7",
         ["Always on"] = "Immer an",
@@ -65,6 +68,9 @@ return {
         ["Off"] = "Aus",
     },
     ["es"] = {
+        ["Enable mini medals on either map."] = "Activa las minimedallas en uno de los mapas.",
+        ["Enable searchable objects or mini medals on either map."] = "Activa los objetos que se pueden registrar o las minimedallas en uno de los mapas.",
+        ["Enable at least one area map marker type."] = "Activa al menos un tipo de marcador en el mapa de la zona.",
         ["Medal highlights"] = "Destacar medallas",
         ["F7 only"] = "Solo F7",
         ["Always on"] = "Siempre",
@@ -129,6 +135,9 @@ return {
         ["Off"] = "No",
     },
     ["fr"] = {
+        ["Enable mini medals on either map."] = "Activez les mini médailles sur une des deux cartes.",
+        ["Enable searchable objects or mini medals on either map."] = "Activez les objets à fouiller ou les mini médailles sur une des deux cartes.",
+        ["Enable at least one area map marker type."] = "Activez au moins un type de repère sur la carte de la zone.",
         ["Medal highlights"] = "Médailles en évidence",
         ["F7 only"] = "F7 seul",
         ["Always on"] = "Toujours",
@@ -193,6 +202,9 @@ return {
         ["Off"] = "Désactivé",
     },
     ["it"] = {
+        ["Enable mini medals on either map."] = "Attiva le minimedaglie su una delle mappe.",
+        ["Enable searchable objects or mini medals on either map."] = "Attiva gli oggetti ispezionabili o le minimedaglie su una delle mappe.",
+        ["Enable at least one area map marker type."] = "Attiva almeno un tipo di indicatore sulla mappa della zona.",
         ["Medal highlights"] = "Evidenzia medaglie",
         ["F7 only"] = "Solo F7",
         ["Always on"] = "Sempre",
@@ -257,6 +269,9 @@ return {
         ["Off"] = "No",
     },
     ["ja"] = {
+        ["Enable mini medals on either map."] = "どちらかのマップでちいさなメダルをオンにしてください。",
+        ["Enable searchable objects or mini medals on either map."] = "どちらかのマップで調べられる物かちいさなメダルをオンにしてください。",
+        ["Enable at least one area map marker type."] = "エリアマップのマーカーを1種類以上オンにしてください。",
         ["Medal highlights"] = "メダル強調表示",
         ["F7 only"] = "F7 のみ",
         ["Always on"] = "常に表示",
@@ -321,6 +336,9 @@ return {
         ["Off"] = "オフ",
     },
     ["ko"] = {
+        ["Enable mini medals on either map."] = "두 지도 중 하나에서 작은 메달을 켜세요.",
+        ["Enable searchable objects or mini medals on either map."] = "두 지도 중 하나에서 조사 가능한 물건이나 작은 메달을 켜세요.",
+        ["Enable at least one area map marker type."] = "지역 지도에서 표시할 종류를 하나 이상 켜세요.",
         ["Medal highlights"] = "메달 강조 표시",
         ["F7 only"] = "F7만",
         ["Always on"] = "항상 켜기",
@@ -385,6 +403,9 @@ return {
         ["Off"] = "끄기",
     },
     ["zh-Hant"] = {
+        ["Enable mini medals on either map."] = "請在任一地圖開啟小徽章。",
+        ["Enable searchable objects or mini medals on either map."] = "請在任一地圖開啟可搜查物品或小徽章。",
+        ["Enable at least one area map marker type."] = "請先開啟至少一類大地圖標記。",
         ["Medal highlights"] = "徽章特殊顯示",
         ["F7 only"] = "僅 F7",
         ["Always on"] = "常開",

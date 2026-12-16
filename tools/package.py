@@ -1,4 +1,4 @@
-"""Build or verify the three installable ZIPs using only the Python standard library."""
+"""Build or verify each installable ZIP independently with the standard library."""
 import argparse
 from hashlib import sha256
 import json
@@ -15,9 +15,11 @@ MODS = {
     "GamePace": ("Game-Pace", "Scripts/pace_settings.lua"),
     "MinimapExplorer": ("Minimap-Explorer", "Scripts/main.lua"),
     "SynthesisAssist": ("Synthesis-Assist", "Scripts/main.lua"),
+    "PartySwap": ("Party-Swap", "Scripts/main.lua"),
 }
 HELPERS = {
     "GamePace": {"scout_throw_guard_104.dll"},
+    "PartySwap": {"party_swap_117.dll"},
     "MinimapExplorer": {"minimap_chest_rewards_v2.dll"},
     "SynthesisAssist": {"synthesis_backup.dll", "synthesis_controller.dll",
                         "synthesis_roster.dll", "synthesis_selection.dll", "synthesis_pad.dll"},
@@ -111,6 +113,12 @@ def package(mod, verify):
         raise ValueError(f"Check public Mod Hub link and standalone install path in the guide for {mod}")
     files[f"{INSTALL}/{mod}/GUIDE.md"] = data
     output = ROOT / "packages" / f"{MODS[mod][0]}-{version}.zip"
+    write_or_verify(output, files, verify)
+    record_archive(mod, version, build, output, len(files), verify)
+    return output, version, build
+
+
+def write_or_verify(output, files, verify):
     if not verify:
         output.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=output.parent, delete=False) as tmp:
@@ -128,8 +136,25 @@ def package(mod, verify):
             staged.unlink(missing_ok=True)
     else:
         verify_archive(output, files)
-    record_archive(mod, version, build, output, len(files), verify)
-    return output, version, build
+
+
+def picker(version, executable=None):
+    """Keep the opt-in Windows launcher separate. Never run code from an archive."""
+    name = "DQM4Launcher.exe"
+    path = ROOT / "packages" / f"DQM4Launcher-Optional-{version}.zip"
+    if executable is None:
+        with ZipFile(path) as z:
+            binary = z.read(name)
+    else:
+        binary = executable.read_bytes()
+    if not binary.startswith(b"MZ") or "DQM4_LAUNCHER_ACTIVE".encode("utf-16-le") not in binary:
+        raise ValueError("Check optional launcher binary")
+    manual = (ROOT / "docs/launcher.md").read_bytes()
+    if b"--steam %command%" not in manual or BAD_TEXT.search(manual.decode("utf-8")):
+        raise ValueError("Check optional launcher instructions")
+    write_or_verify(path, {"DQM4Launcher-README.txt": manual, name: binary}, executable is None)
+    print(f"{path.name}: optional launcher | SHA-256 {sha256(path.read_bytes()).hexdigest()}")
+    return path
 
 
 def verify_archive(output, files):
@@ -147,6 +172,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mod", choices=MODS, help="build or verify one independent download")
     parser.add_argument("--verify", action="store_true", help="check existing ZIPs without rebuilding")
+    parser.add_argument("--launcher", type=Path, help="also package a locally built optional launcher")
     args = parser.parse_args()
+    if args.launcher and (args.verify or args.mod not in (None, "PartySwap")):
+        parser.error("--launcher requires a Party Swap build")
     for name in ([args.mod] if args.mod else MODS):
-        package(name, args.verify)
+        _, version, _ = package(name, args.verify)
+        if name == "PartySwap" and (args.launcher or args.verify):
+            picker(version, args.launcher)

@@ -24,7 +24,7 @@ class MinimapMedalPositions(unittest.TestCase):
             package.loaded['modhub.client']={register=noop,onApply=function(f) apply=f end,status=noop,tick=noop}
             package.loaded.minimap_view={refresh=view}
             package.loaded.fullmap_view={refresh=function() if areaOpen then return ctx end end,clear=noop}
-            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop,visible=function() return disguised end}
+            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop,reset=noop,visible=function() return disguised end}
             package.loaded.map_pins={reset=noop,draw=function(_,rows) hud=rows;return 0,0,0 end,
                 new=function() return {reset=noop,draw=function(_,rows) map=rows;return 0,0,0 end} end}
             package.loaded.map_filter_view={bind=function(f) cycle=f end,reset=noop,

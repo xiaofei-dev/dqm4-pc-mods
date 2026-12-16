@@ -1,6 +1,6 @@
 # Minimap Explorer
 
-**Beta · 1.0.9 · Build 022.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
+**Beta · 1.0.11 build 024.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
 
 Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language and settings shared by both maps. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
 
@@ -58,10 +58,18 @@ Hold **RB (R1)** and click **L3** outside battle. Select **Minimap Explorer** wi
 
 Use the game's normal controls to pan, zoom and switch floors. The temporary F7 filter is a keyboard shortcut. On a controller, choose **General → Medal highlights** with D-pad left or right. Use the **Area map** tab to choose categories.
 
+Mod Hub 1.3.2 dims marker size when every area marker is off. Medal highlights and the pot filter remain available as long as either map can use them. The default online pause applies here too. If you turn off **Pause visual mods too**, these local markers can remain visible. After entering another area, wait for the new map layer before relying on chest markers.
+
+## Mod Hub and shortcuts
+
+F7 changes only the open area map. If F7 also opens Mod Hub, choose another Hub key to use the filter. After travel, wait for the current map and player marker before comparing floors. If a marker seems missing, check both map filters, the current floor and the loot-only pot option.
+
+In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to send diagnostics to UE4SS.log. Include the version, build, language and input device when reporting a problem.
+
 ## Installation
 
-1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.9.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
+1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once. Use 1.3.2 for the controls below. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.11.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
 3. Start the game and open **Minimap Explorer** in Mod Hub. Check the **Minimap** and **Area map** controls on the same page.
 
 Minimap Explorer uses the game's text language for its menu and status messages by default. Open **General → Language** and use the arrows or press left or right on the D-pad to change just this mod. Choose **Auto (game)** to follow the game's text language once it has loaded. A manual choice stays in effect across restarts and changes to the game language until you select Auto again.

@@ -54,8 +54,7 @@ function M.decodeChoice(value)
     end
 end
 
-function M.savedChoice()
-    -- Read the old token before Hub validation. The Hub remains the only writer.
+local function hubValues(id)
     -- Match the Hub's own settings-root precedence. A second installation can
     -- shadow mh.store on package.path without owning the active settings.
     local base
@@ -64,13 +63,25 @@ function M.savedChoice()
         if file then file:close(); base=root; break end
     end
     if not base then
-        local file=package.searchpath("mh.store",package.path)
+        local file=package.searchpath and package.searchpath("mh.store",package.path)
         base=file and file:gsub("\\","/"):match("^(.*[/])Scripts/mh/store%.lua$")
     end
     if not base then return end
     local store=require("mh.store")
-    local data=store.loadFile(base.."settings/SynthesisAssist.lua") or store.loadFile(base.."SynthesisAssist.settings.lua")
-    if type(data)=="table" and type(data.values)=="table" then return M.decodeChoice(data.values.language) end
+    local data=store.loadFile(base.."settings/"..id..".lua") or store.loadFile(base..id..".settings.lua")
+    if type(data)=="table" and type(data.values)=="table" then return data.values end
+end
+
+function M.savedChoice()
+    -- Read the old token before Hub validation. The Hub remains the only writer.
+    local values=hubValues("SynthesisAssist")
+    if values then return M.decodeChoice(values.language) end
+end
+
+function M.isHubKey(key)
+    local values=hubValues("ModHub")
+    local name=values and values["menu.key"]
+    return type(name)=="string" and Key[name]==key
 end
 
 -- Data tables and layout checks iterate these nine actual text languages.

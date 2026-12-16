@@ -4226,6 +4226,7 @@ function M.canAutoOpen(pc)
     return pressed==nil or pressed==0
 end
 function M.inputRestored() return not modal and not input.pending() end
+function M.retryRelease() return input.retry(true) end
 function M.canConfirm(pc)
     local w=active and active.widget or widget
     return modal~=nil and modal.widget==w and sameController(pc,modal.pc) and U.valid(w)

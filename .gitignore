@@ -1,4 +1,5 @@
 /build/
+/native/DQM4Launcher/out/
 /.venv/
 __pycache__/
 *.py[cod]

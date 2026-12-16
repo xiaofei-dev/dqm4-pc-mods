@@ -12,7 +12,13 @@ local nextGeometry, nextSlotLayout = 0, 0
 local lastReport, nextReport = nil, 0
 local controllerSource, queriedMenuCount, queriedOwnerCount = "-", 0, 0
 
-local function valid(o) return o ~= nil and o:IsValid() end
+-- A construction notification can outlive its widget before the next poll.
+local function check(obj) return obj:IsValid() end
+local function valid(obj)
+    if not obj then return false end
+    local ok, live = pcall(check, obj)
+    return ok and live
+end
 
 -- Keep widgets announced before the player opens the menu. Never scan the
 -- object array per frame. All reflection and hierarchy traversal is on the
@@ -36,17 +42,18 @@ local function matchesWorld(candidate, world, proxy)
     return addr == world:GetAddress() or (proxy and addr == proxy:GetAddress())
 end
 
+-- Return whether to retire this notification, then whether it belongs here.
 local function consider(menu, world, proxy)
     if not valid(menu) then return true end
     local w = menu:GetWorld()
     if matchesWorld(w, world, proxy) then
         menus[menu:GetAddress()] = menu
-        return true
+        return true, true
     end
     local owner = menu:GetOwningPlayer()
     if valid(owner) and matchesWorld(owner:GetWorld(), world, proxy) then
         menus[menu:GetAddress()] = menu
-        return true
+        return true, true
     end
     return valid(w)
 end
@@ -169,12 +176,16 @@ local function currentMenu(world, proxy, gameplay)
         if valid(menuClass) and valid(widgetLibrary) then
             local found = {}
             widgetLibrary:GetAllWidgetsOfClass(world, found, menuClass, false)
-            -- UE4SS places RemoteUnrealParam entries in UFunction Out TArrays.
-            -- Resolve them while reading the result and cache only real UObjects.
+            -- Unwrap every borrowed Out TArray entry before GetWorld or
+            -- another reflected call can recycle the temporary parameters.
+            local widgets = {}
             for _, ref in ipairs(found) do
                 queriedMenuCount = queriedMenuCount+1
-                local menu = ref:get()
-                if valid(menu) then hasWorldMenu = true; consider(menu, world, proxy) end
+                widgets[#widgets+1] = ref:get()
+            end
+            for _, menu in ipairs(widgets) do
+                local _, matched = consider(menu, world, proxy)
+                if matched then hasWorldMenu = true end
             end
         end
         if not hasWorldMenu then

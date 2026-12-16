@@ -42,6 +42,19 @@ battle.arm(actor)
 tick(1)
 assert(lookups==0)
 world.NetDriver=nil
+-- A single failed lookup during travel must not disable all future battles.
+local lookup=StaticFindObject
+function StaticFindObject(path)
+    if path:find("DT_ConfigBattleSpeed",1,true) then
+        StaticFindObject=lookup
+        error("data table unloading")
+    end
+    return lookup(path)
+end
+battle.arm(actor)
+tick(1)
+assert(StaticFindObject==lookup)
+battle.reset()
 battle.arm(actor)
 tick(2.4)
 clock=clock+0.3
@@ -63,6 +76,10 @@ local before = reads
 for _=1,120 do tick(1) end
 assert(reads==before, "the old world's HUD was polled after travel")
 onHud(hud)
+tick(2.4)
+-- The command HUD can expire while a fresh one is already pending.
+hud.IsValid=function() error("previous HUD unloaded") end
+onHud(object(setmetatable({}, {__index=hud})))
 tick(2.4)
 settings.DemoPlayTimeDilation=0.8
 battle.reset()

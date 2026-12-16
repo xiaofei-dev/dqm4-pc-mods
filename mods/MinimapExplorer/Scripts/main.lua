@@ -77,13 +77,24 @@ end
 local function registerMenu()
     local mini,area=locale.tab("小地图", "Minimap"),locale.tab("大地图", "Area map")
     local quick=t("大地图打开时，按 F7 在已开启的类别间切换。", "With the area map open, press F7 to cycle through enabled categories.")
+    -- Hub 1.3+: leave a shared setting usable as long as either map can use it.
+    -- Older models ignore the table and retain the existing runtime masks.
+    local function allOff(reason, ...)
+        local parts = {}
+        for _, id in ipairs({...}) do parts[#parts+1] = {by=id, is=false} end
+        return {{all=parts, text=reason}}
+    end
     local options = {
         { id="medalDisplay", tab=t("通用","General"), kind="list",
+          disabledBy=allOff(t("请在任一地图开启小徽章。", "Enable mini medals on either map."), "medals", "mapMedals"),
           label=t("徽章特殊显示","Medal highlights"),
           values={"manual","always","focus"},default="always",
           names={manual=t("仅 F7","F7 only"),always=t("常开","Always on"),focus=t("大地图只看徽章","Medals only on area map")},
           help=t("常开时，两张地图保留普通标记。金色是确定有徽章，蓝色问号是奖励待确认，红色叹号是拟态箱。仅 F7 时，平时只高亮确定的徽章。","Always on keeps other markers on both maps. Gold marks a medal, blue ? an unknown reward and red ! a disguised chest. F7 only keeps just gold highlighted in normal play.") },
         { id="mapLootPotsOnly", tab=t("通用", "General"), kind="bool", default=true,
+          -- An unidentified pot can still contribute a pending medal.
+          disabledBy=allOff(t("请在任一地图开启可搜查物品或小徽章。", "Enable searchable objects or mini medals on either map."),
+              "containers", "mapContainers", "medals", "mapMedals"),
           label=t("仅显示有道具的罐子", "Only show pots with items"),
           help=t("只影响小地图和大地图上的罐子。关闭后标记所有可搜查的罐子，包括空罐和内容未知的罐子。", "Applies only to pots on both maps. Turn off to mark all searchable pots, including empty pots and those with unknown contents.") },
         { id = "zoom", tab = mini, label = t("地图范围", "Minimap range"), kind = "range",
@@ -109,13 +120,16 @@ local function registerMenu()
     end
     addMarkers(mini)
     options[#options+1] = { id = "mapIconSize", tab = area, label = t("图标大小", "Marker size"), kind = "range",
+        disabledBy=allOff(t("请先开启至少一类大地图标记。", "Enable at least one area map marker type."),
+            "mapChests", "mapWood", "mapGather", "mapContainers", "mapMedals"),
         min=1, max=4, step=0.25, default=3, fmt={"mult"},
         help = t("调整大地图上所有标记的大小。1× 为原始大小。", "Adjusts all area map markers. 1× is the original size.") }
     addMarkers(area)
     hub.register(locale.withLanguage({
-        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.9",
+        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.11",
         description = t("分别设置两张地图上的标记。", "Choose markers separately for each map.").." "..quick,
-        noPresets = true, tabs = {mini,area}, options = options,
+        -- Only draws local map UI. The Hub's default still pauses visual mods.
+        onlineSafe = true, noPresets = true, tabs = {mini,area}, options = options,
     }))
 end
 registerMenu()
@@ -132,7 +146,7 @@ local motionSheet, motionFrames
 local fullWorldId, fullMapId, fullSheet, fullRows = nil, nil, nil, {}
 local nextFullSnapshot, fullRetry, fullError = 0, 0, nil
 local flagReader, triedFlagReader
-local miniStatus, fullStatus, publishedStatus
+local miniStatus, fullStatus, publishedStatus, publishedLevel
 local lastSourceError = {}
 local traces = {}
 local fieldSnapshot, fieldSnapshotWorld, fieldSnapshotSheet, fieldSnapshotTick
@@ -466,8 +480,20 @@ local function fieldBoxes(context, key)
     return boxes,src.offFloor
 end
 
+local function hubUsesFilterKey()
+    -- Mod Hub lets the player rebind F4 in the running game. Read its saved
+    -- binding only on an area-map key press, never in either render loop.
+    local root = require("language_follow").hubRoot()
+    if not root then return false end
+    local store = require("mh.store")
+    local data = store.loadFile(root.."settings/ModHub.lua") or store.loadFile(root.."ModHub.settings.lua")
+    return data and data.values and data.values["menu.key"] == "F7"
+end
+
 filterView.bind(function()
     if not fullEnabled or not fullWorldId or fullReset or mapChanged then return end
+    local ok, reserved = pcall(hubUsesFilterKey)
+    if ok and reserved then return end
     local live=fullView.refresh(fullChests.sheetForMap)
     if not live or live.mapId~=fullMapId or live.world:GetAddress()~=fullWorldId then return end
     local modes={"configured"}
@@ -558,18 +584,26 @@ local function updateFullMap()
     end
 end
 
+local refreshSchema = false
 local function refreshLanguage()
     registerMenu()
+    refreshSchema = true
     miniStatus, fullStatus, publishedStatus = nil, nil, nil
     fullRetry = 0
 end
 
-hub.onApply(function(values, active, changed, first)
-    if locale.apply(values.language, changed, first) then refreshLanguage() end
+local function configure(values, active, changed, first)
     -- Language is independent of the in-session F7 filter. Full applies
     -- and changes to map options still restore the configured category.
     local languageOnly = not first and active == enabled and changed
         and #changed == 1 and changed[1] == "language"
+    if enabled and not active then
+        -- Invalidate even a queued F7 press before the slower map refresh.
+        filterView.reset()
+        mapChanged, fullReset, fullRetry = true, true, 0
+        miniStatus, fullStatus = nil, nil
+        if publishedStatus then hub.status(""); publishedStatus, publishedLevel = "", "info" end
+    end
     enabled, zoom = active, values.zoom
     if not active then fieldLocation=nil end
     fieldSnapshot=nil
@@ -582,12 +616,20 @@ hub.onApply(function(values, active, changed, first)
     nextFullSnapshot=0
     dirty, nextSnapshot, untilRetry = true, 0, 0
     local showOnMap = active and (areaMask.chests or areaMask.wood or areaMask.gather or areaMask.containers or areaMask.medals)
-    if not active or (not chests and not showOnMap) then mimics.resetScout() end
+    if not active then mimics.reset()
+    elseif not chests and not showOnMap then mimics.resetScout() end
     if fullEnabled ~= showOnMap then
-        fullEnabled, fullReset, fullRetry = showOnMap, not showOnMap, 0
+        fullEnabled, fullReset, fullRetry = showOnMap, fullReset or not showOnMap, 0
     end
     observe("options", string.format("active=%s zoom=%s chests=%s gather=%s mapChests=%s",
         tostring(active), tostring(zoom), tostring(chests), tostring(gather), tostring(values.mapChests)))
+end
+
+local lastValues, lastActive
+hub.onApply(function(values, active, changed, first)
+    lastValues, lastActive = values, active
+    configure(values, active, changed, first)
+    if locale.apply(values.language, changed, first) then refreshLanguage() end
 end)
 
 RegisterLoadMapPreHook(function()
@@ -596,7 +638,7 @@ RegisterLoadMapPreHook(function()
     motionContext = nil
     icons.onTravel()
     checks.reset()
-    mimics.resetScout()
+    mimics.reset()
     mapChanged, fullReset, untilRetry, fullRetry = true, true, 0, 0
     lastSourceError = {}
 end)
@@ -713,9 +755,32 @@ end
 
 -- The Hub measures heartbeats in frames. Match its own scheduler and let the
 -- heavier map work run independently of frame rate.
-local function heartbeat()
+local function syncHub()
     hub.tick()
     if locale.poll() then refreshLanguage() end
+    -- A pending pause must target the new language revision on the next frame.
+    if refreshSchema then
+        refreshSchema = false
+        hub.tick()
+    end
+end
+
+local hubError
+local function heartbeat()
+    local ok, err = pcall(syncHub)
+    if not ok then
+        -- The independent 50 ms renderer must not keep using an old active
+        -- state when the Hub poll fails. Let the next successful poll resume
+        -- only if no pause or explicit disable has superseded those settings.
+        if enabled then configure(lastValues, false) end
+        local message = tostring(err)
+        if message ~= hubError then print("[MinimapExplorer] Mod Hub: " .. message .. "\n") end
+        hubError = message
+        return false
+    elseif hubError then
+        hubError = nil
+        if lastActive and not enabled then configure(lastValues, true) end
+    end
     local c = motionContext
     if c then
         local ok, moved = pcall(view.updatePose,c)
@@ -779,11 +844,12 @@ LoopInGameThreadWithDelay(50, function()
     end
     if tickNumber % 10 == 1 then
         local status = enabled and (fullStatus or miniStatus) or ""
-        if status and status ~= publishedStatus then
-            hub.status(status)
-            publishedStatus = status
+        local level = enabled and (fullError or (not fullStatus and lastError)) and "warn" or "info"
+        if status ~= publishedStatus or level ~= publishedLevel then
+            hub.status(status, level)
+            publishedStatus, publishedLevel = status, level
         end
     end
     return false
 end)
-print("[MinimapExplorer] 1.0.9 build 022 loaded.\n")
+print("[MinimapExplorer] 1.0.11 build 024 loaded.\n")

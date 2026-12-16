@@ -8,8 +8,12 @@ local materialClass, uvName, angleName, nativePoseBound
 local fieldController, nextControllerLookup, nativeIdBound, nextZoomTry, zoomError
 local activeMotion, overlayHUD, overlayCanvas, overlayZ
 
+-- A construction notification can outlive its widget before the next poll.
+local function check(obj) return obj:IsValid() end
 local function valid(obj)
-    return obj ~= nil and obj:IsValid()
+    if not obj then return false end
+    local ok, live = pcall(check, obj)
+    return ok and live
 end
 
 local function near(a, b)
@@ -171,7 +175,9 @@ local function ready(h)
 end
 
 local function getHUD(world)
-    if valid(pendingOwner) and (sameWorld(pendingOwner, world) or pendingOwner:IsInViewport()) then
+    if pendingOwner and not valid(pendingOwner) then pendingOwner = nil end
+    if pendingHUD and not valid(pendingHUD) then pendingHUD = nil end
+    if pendingOwner and (sameWorld(pendingOwner, world) or pendingOwner:IsInViewport()) then
         owner, pendingOwner = pendingOwner, nil
     end
     if valid(owner) and owner:IsVisible() and ready(owner._minimap) then

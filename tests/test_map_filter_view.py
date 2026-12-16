@@ -115,7 +115,8 @@ class MapFilterView(unittest.TestCase):
                 return context(page)
             end
             package.loaded.fullmap_view=area
-            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop}
+            resets=0
+            package.loaded.mimic_visibility={pollScout=noop,resetScout=noop,reset=function() resets=resets+1 end}
             local function summary(rows)
                 local names={}
                 for i,r in ipairs(rows) do
@@ -184,7 +185,7 @@ class MapFilterView(unittest.TestCase):
                     return {{id='gold1',kind='chest',medal=true}}
                 end}
             RegisterLoadMapPreHook=function(fn) travel=fn end
-            LoopInGameThreadWithDelay=function(ms,fn) if ms==50 then tick=fn end end
+            LoopInGameThreadWithDelay=function(ms,fn) if ms==50 then tick=fn else heartbeat=fn end end
             dofile(scripts..'/main.lua')
             shownMini,shownArea='',''
             local groups={{'gold1','gold2'},{'red'},{'wood'},{'leaf','ore'},
@@ -210,6 +211,30 @@ class MapFilterView(unittest.TestCase):
             function cycle()
                 press(); assert(queued); queued(); tick()
             end
+        """)
+
+    def test_hub_interruption_stops_both_maps_and_travel_discards_mimic_cache(self):
+        self.open_maps()
+        self.lua.execute("""
+            configure(31,31)
+            assert(shownMini==expected(31) and shownArea==expected(31))
+            local client=package.loaded['modhub.client']
+            local good=client.tick
+            client.tick=function() error('shared state unavailable') end
+            heartbeat(); tick()
+            assert(shownMini=='' and shownArea=='' and resets==1)
+            client.tick=good
+            heartbeat();tick()
+            assert(shownMini==expected(31) and shownArea==expected(31))
+            travel()
+            assert(resets==2)
+            configure(31,31,false)
+            assert(resets==3)
+            client.tick=function() error('shared state unavailable') end
+            heartbeat();tick()
+            client.tick=good
+            heartbeat();tick()
+            assert(shownMini=='' and shownArea=='')
         """)
 
     def test_switching_language_keeps_each_f7_filter_until_map_options_change(self):
@@ -363,6 +388,35 @@ class MapFilterView(unittest.TestCase):
             assert(shownArea==expected(31))
             press(); page='no-menu'; queued(); tick(); page=38; tick()
             assert(shownArea==expected(31))
+        """)
+
+    def test_hub_menu_rebound_to_f7_takes_precedence(self):
+        self.open_maps()
+        self.lua.execute("""
+            configure(31,31)
+            local key="F7"
+            require('language_follow').hubRoot=function() return "Mods/ModHub/" end
+            package.loaded['mh.store']={loadFile=function(path)
+                assert(path=="Mods/ModHub/settings/ModHub.lua")
+                return {values={["menu.key"]=key}}
+            end}
+            cycle(); assert(shownArea==expected(31))
+            key="F4"
+            cycle(); assert(shownArea==expected(1))
+        """)
+
+    def test_queued_f7_does_not_cross_a_pause_between_two_map_refreshes(self):
+        self.open_maps()
+        self.lua.execute("""
+            configure(31,31)
+            cycle(); assert(shownArea==expected(1))
+            press(); assert(queued)
+            apply({zoom=1.8,mapMedals=true},false)
+            assert(not panel.child)
+            configure(31,31)
+            queued(); tick()
+            assert(shownArea==expected(31) and shownMini==expected(31))
+            cycle(); assert(shownArea==expected(1))
         """)
 
     def test_partial_005_options_keep_the_original_medal_sources(self):

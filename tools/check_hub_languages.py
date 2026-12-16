@@ -178,8 +178,19 @@ def check(directory):
         for idx, current in schema.options.items():
             base = baseline.options[idx]
             assert current.tab == expected(base.tab)
-            for attr in ("kind", "default", "min", "max", "step", "disabledBy", "disabledIf"):
+            for attr in ("kind", "default", "min", "max", "step", "disabledIf"):
                 assert current[attr] == base[attr], (code, current.id, attr)
+            # 1.3 conditions contain a localized reason and one or more predicates.
+            if isinstance(base.disabledBy, (str, type(None))):
+                assert current.disabledBy == base.disabledBy, (code, current.id)
+            else:
+                assert len(current.disabledBy) == len(base.disabledBy)
+                for key, rule in base.disabledBy.items():
+                    actual = current.disabledBy[key]
+                    assert actual.text == expected(rule.text), (code, current.id, rule.text)
+                    def terms(r):
+                        return [(p.by, p["is"]) for p in (r.all.values() if r.all else [r])]
+                    assert terms(actual) == terms(rule), (code, current.id, key)
             for attr in ("label", "help", "disabledText", "onText", "offText"):
                 if current.id == "language" and attr == "help":
                     continue  # The game-language policy has its own nine-language table.
