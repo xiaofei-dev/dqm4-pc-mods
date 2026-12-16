@@ -14,6 +14,7 @@ local function fingerprint(m)
     local bits = {atom(m.id),atom(m.kind),atom(m.nickname),atom(m.experience),atom(m.plus),atom(m.unspent),
         atom(m.level),atom(m.favorite),atom(m.party),atom(m.reserve),atom(m.protected)}
     for _, sk in ipairs(m.skills) do bits[#bits+1] = atom(sk.id) .. atom(sk.points) end
+    if m.buildIdentity then bits[#bits+1]=atom(m.buildIdentity) end
     return table.concat(bits)
 end
 
@@ -134,6 +135,29 @@ local function buildSeal(row)
     return table.concat(bits)
 end
 
+-- A resumed or edited batch cannot bypass the last-cross budget.
+-- The planner owns the training estimates. At execution only the actual
+-- six stats can authorize a final birth, never a future level projection.
+local function validParents(policy,row,a,b)
+    if not safety.validBuildGain(policy,row,a,b) then return false end
+    if not row.buildFinal or not policy.buildSeedMode or not row.buildSlot then return true end
+    return not require("build_condition").assess(policy,row.buildSlot,a,b)
+end
+
+-- A manually requested rebuild can involve a favorite even with ordinary
+-- favorite protection on. Never extend that exception to the donor or a
+-- second completed monster. Recheck the archived token before each action.
+local function allowedParents(p,row,a,b)
+    if not a or not b then return false end
+    local retry=safety.reworkParent(p,row,a,b)
+    if row.reworkParent~=retry then return false end
+    if (a.completed or b.completed) and not retry then return false end
+    if p.protectFavorite~=false or row.policy.protectFavorite~=false then
+        if (a.favorite and retry~=a.id) or (b.favorite and retry~=b.id) then return false end
+    end
+    return true
+end
+
 -- Pass the same room identity and freshly read roster at confirmation time.
 function M.prepare(rows, snapshot, room, settings, originalStock)
     local ids, values = members(snapshot)
@@ -142,7 +166,7 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
     if not policy then return nil,why end
     local finished,seals=safety.bindBuilds(policy,snapshot.monsters,snapshot),{}
     local stock=safety.capStock(safety.stock(snapshot.monsters),originalStock)
-    local claimed, entries, registered, planned = {}, {}, {}, {}
+    local claimed, entries, registered, planned, favorites = {}, {}, {}, {}, {}
     for _, row in ipairs(rows) do
         local rowPolicy=safety.forRow(policy,row)
         if row.a == row.b or claimed[row.a] or claimed[row.b] or type(row.skills)~="table" or #row.skills < 1 or #row.skills > 3 or
@@ -166,7 +190,7 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
         local entry={a=row.a,b=row.b,policy=rowPolicy,wantedTarget=row.wantedTarget,wantedFinal=row.wantedFinal,
             xRouteGoal=row.xRouteGoal,species=row.species,skills=skills,skillPoints=points}
         if not M.validBuild(row,policy,seen,finished)
-            or not safety.validBuildGain(policy,row,ids[row.a],ids[row.b]) then
+            or not validParents(policy,row,ids[row.a],ids[row.b]) then
             return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
         end
         if row.buildSlot then
@@ -187,6 +211,16 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
         end
         entry.upgradeCount=#(row.upgrades or {})
         if not plannedSpend(row,ids,entry) then return nil,tr("加点计划与亲本技能或可用点数不符", "The point allocation does not match the parent's talents or available points.") end
+        entry.reworkParent=safety.reworkParent(policy,entry,ids[row.a],ids[row.b])
+        if entry.reworkParent then
+            entry.reworkProgress=require("build_condition").progress(policy,entry.buildSlot,ids[row.a],ids[row.b])
+        end
+        if not allowedParents(policy,entry,ids[row.a],ids[row.b]) then
+            return nil,tr("配对或亲本状态已变化", "A pairing or parent has changed.")
+        end
+        if ids[row.a].favorite or ids[row.b].favorite then
+            favorites[#entries+1]={a=row.a,b=row.b}
+        end
         entries[#entries+1] = entry
         claimed[row.a],claimed[row.b] = true,true
         planned[row.species]=true
@@ -203,7 +237,8 @@ function M.prepare(rows, snapshot, room, settings, originalStock)
     local identities={}
     for id,m in pairs(ids) do identities[id]=m.pairIdentity end
     return {state="preview",policy=policy,stock=stock,quota=safety.budget(stock,policy),rows=entries,index=1,buildSeals=seals,
-        room=room,expected=values,registered=registered,saveKey=snapshot.saveKey,pairSession=snapshot.pairSession,identities=identities}
+        room=room,expected=values,registered=registered,saveKey=snapshot.saveKey,pairSession=snapshot.pairSession,identities=identities,
+        favorites=favorites}
 end
 
 function M.cancel(job, reason)
@@ -211,10 +246,14 @@ function M.cancel(job, reason)
     return false,reason
 end
 
+local function sameSession(job,snapshot)
+    return snapshot and snapshot.saveKey==job.saveKey and snapshot.pairSession==job.pairSession
+end
+
 function M.confirm(job, snapshot, room)
     if job.state ~= "preview" then return false end
     local ids, values = members(snapshot)
-    if room ~= job.room or not values or snapshot.saveKey~=job.saveKey or snapshot.pairSession~=job.pairSession or not equalMap(values,job.expected) or
+    if room ~= job.room or not values or not sameSession(job,snapshot) or not equalMap(values,job.expected) or
         not equalMap(snapshot.registered,job.registered) then
         return M.cancel(job,tr("牧场或图鉴已变化，请重新搜索", "The paddock or Monsterpedia changed. Search again."))
     end
@@ -226,10 +265,17 @@ function M.confirm(job, snapshot, room)
     job.identities=nil
     local finished=safety.bindBuilds(job.policy,snapshot.monsters)
     for i,row in ipairs(job.rows) do
-        if not ids[row.a] or not ids[row.b] or job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] then
+        if not allowedParents(job.policy,row,ids[row.a],ids[row.b])
+            or job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] then
             return M.cancel(job,tr("配对或亲本状态已变化", "A pairing or parent has changed."))
         end
-        if job.buildSeals[i]~=buildSeal(row) or not safety.validBuildGain(job.policy,row,ids[row.a],ids[row.b]) then
+        local pair=job.favorites[i]
+        if pair or ids[row.a].favorite or ids[row.b].favorite then
+            if not pair or pair.a~=row.a or pair.b~=row.b then
+                return M.cancel(job,tr("配对或亲本状态已变化", "A pairing or parent has changed."))
+            end
+        end
+        if job.buildSeals[i]~=buildSeal(row) or not validParents(job.policy,row,ids[row.a],ids[row.b]) then
             return M.cancel(job,tr("制作方案已变化，请重新搜索。","The build changed. Search again."))
         end
         if row.buildSlot then
@@ -241,6 +287,13 @@ function M.confirm(job, snapshot, room)
             finished[row.buildSlot]=true
         end
     end
+    -- Scope the extra native selection to the reviewed pair. Never import
+    -- approval from a preview row or a previous session's journal.
+    for i,pair in pairs(job.favorites) do
+        local row=job.rows[i]
+        row.approvedFavoriteA=ids[pair.a].favorite==true and pair.a or nil
+        row.approvedFavoriteB=ids[pair.b].favorite==true and pair.b or nil
+    end
     job.state = "ready"
     return true
 end
@@ -248,9 +301,16 @@ end
 -- Reject a changed roster before moving even the first cursor of the next pair.
 local function checkMembers(job,snapshot,ids,values)
     local row=job.rows[job.index]
-    if not values or not equalMap(values,job.expected) or not row or not ids[row.a] or not ids[row.b] then return false end
+    if not sameSession(job,snapshot) or not values or not equalMap(values,job.expected) or not row or not ids[row.a] or not ids[row.b] then return false end
+    if not allowedParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
+    if job.state~="preview" then
+        local pair=job.favorites[job.index]
+        if pair and (pair.a~=row.a or pair.b~=row.b) then return false end
+        if row.approvedFavoriteA~=(ids[row.a].favorite==true and row.a or nil)
+            or row.approvedFavoriteB~=(ids[row.b].favorite==true and row.b or nil) then return false end
+    end
     if job.policy.buildLocks[row.a] or job.policy.buildLocks[row.b] or job.buildSeals[job.index]~=buildSeal(row) then return false end
-    if not safety.validBuildGain(job.policy,row,ids[row.a],ids[row.b]) then return false end
+    if not validParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
     -- Recheck route eligibility before spending points and again at submit.
     if not M.activeRoute(row,row.policy,snapshot.registered,job.bornSpecies)
         or row.policy.xUnlock and not safety.isUnlock(job.policy,row) then return false end
@@ -267,8 +327,9 @@ end
 
 function M.acceptAllocation(job,snapshot)
     local row=job.rows[job.index]
-    local _,actual=members(snapshot)
-    if job.state~="ready" or not row.after or not actual then return false end
+    local ids,actual=members(snapshot)
+    if job.state~="ready" or not sameSession(job,snapshot) or not row or not row.after or not actual then return false end
+    if not allowedParents(job.policy,row,ids[row.a],ids[row.b]) then return false end
     local expected={}
     for id,value in pairs(job.expected) do expected[id]=row.after[id] or value end
     if not equalMap(expected,actual) then return false end
@@ -281,7 +342,7 @@ end
 function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPlacement)
     if job.state ~= "ready" and job.state ~= "waiting" then return false end
     local ids, values = members(snapshot)
-    if room ~= job.room or not ids then return M.cancel(job,tr("合成室或牧场已变化", "The synthesis room or paddock has changed.")) end
+    if room ~= job.room or not ids or not sameSession(job,snapshot) then return M.cancel(job,tr("合成室或牧场已变化", "The synthesis room or paddock has changed.")) end
     local row = job.rows[job.index]
     if job.state == "ready" then
         local valid,why=checkMembers(job,snapshot,ids,values)
@@ -330,6 +391,13 @@ function M.advance(job, snapshot, room, now, submit, deferPlacement, verifiedPla
     job.lastBornUnspent,job.lastBornId=born.unspent,born.id
     job.bornSpecies=job.bornSpecies or {}
     job.bornSpecies[born.kind]=true
+    -- Do not release the original before a verified birth. The live archive
+    -- transfer is handled by build_rework.transfer after placement.
+    if row.reworkParent then
+        local goal=job.policy.builds[row.buildSlot]
+        row.reworkToken=goal.rework
+        goal.rework,goal.redo=nil,nil
+    end
     if next(job.policy.builds) then safety.bindBuilds(job.policy,snapshot.monsters) end
     job.expected,job.index,job.receipt,job.bornId = values,job.index+1,nil,nil
     job.state = job.index > #job.rows and "done" or "ready"

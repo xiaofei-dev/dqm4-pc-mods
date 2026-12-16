@@ -127,7 +127,36 @@ class RouteSearchBudgetTests(unittest.TestCase):
             assert(u.scope=='scan' and v.scope=='scan' and not c.routeLimits.X)
         """)
 
-    def test_small_farm_uid_pruning_matches_exhaustive_native_edge_assignments(self):
+    def test_large_farm_rechecks_scarce_parents_across_schedules_and_resumes(self):
+        self.lua.execute("""
+            local c=farm(150)
+            -- Both direct V parents have to be free. A future copy is not
+            -- stock, even when it happens to be in the active schedule.
+            c.owned.V={{id='scheduled',future=true}}
+            c.direct.U[3]=c.pair(5,6,'U')
+            assert(not exact(c,{'X'},{['1']=true},1))
+            assert(c.visits==0 and not c.cut)
+            -- Suspend the first feasible allocation, switch the inventory,
+            -- then resume without accidentally sharing the excluded parents.
+            assert(not exact(c,{'X'},{['3']=true},1))
+            local second=assert(exact(c,{'X'},{['5']=true},1000))
+            assert(second[1].used['3'] and not second[1].used['5'])
+            local resumed=assert(exact(c,{'X'},{['3']=true},1000))
+            assert(resumed[1].used['5'] and not resumed[1].used['3'])
+            assert(exact(c,{'X'},{},1000))
+        """)
+
+    def test_large_farm_excluded_live_member_falls_back_to_a_birth(self):
+        self.lua.execute("""
+            local c=farm(150)
+            c.owned.V={c.live['7']}
+            local fallback=assert(exact(c,{'X'},{['7']=true},1000))
+            assert(fallback[1].used['1'] and not fallback[1].used['7'])
+            local direct=assert(exact(c,{'X'},{['1']=true},1000))
+            assert(direct[1].used['7'] and not direct[1].used['1'])
+        """)
+
+    def test_uid_pruning_matches_exhaustive_native_edge_assignments(self):
         self.lua.execute("""
             local seed=82114
             local function draw(n)
@@ -135,8 +164,8 @@ class RouteSearchBudgetTests(unittest.TestCase):
                 return seed%n+1
             end
             local reached,blocked=0,0
-            for sample=1,320 do
-                local c=farm(10)
+            for sample=1,640 do
+                local c=farm(sample<=320 and 10 or 147)
                 local rules={Mid={{'U','V'}},X={{'Mid','W'}}}
                 c.rules,c.g.rules,c.g.outputs=rules,rules,{'Mid','X'}
                 c.g.rank.Mid,c.g.rank.W=3,2

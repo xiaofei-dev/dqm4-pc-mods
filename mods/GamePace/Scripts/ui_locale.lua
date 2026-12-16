@@ -19,15 +19,31 @@ function M.set(code)
     return true
 end
 
+local follow = require("language_follow").new("GamePace", M, codes, names)
+M.apply, M.poll, M.token, M.help = follow.apply, follow.poll, follow.token, follow.help
+
 function M.t(zh, en)
     if current == "zh-Hans" then return zh end
     if current == "en" then return en end
     return strings[current][en] or en
 end
 
+-- Hub stores the visible tab text. Supply the same logical tab under
+-- every translated name so changing language does not jump to General.
+local aliases = {}
+function M.tab(zh, en)
+    local label = M.t(zh, en)
+    aliases[zh], aliases[en] = label, label
+    for _, catalog in pairs(strings) do
+        if catalog[en] then aliases[catalog[en]] = label end
+    end
+    return label
+end
+
 function M.withLanguage(schema)
     -- Keep Language on its own page in the stock Hub.
-    local general = M.t("通用", "General")
+    local general = M.tab("通用", "General")
+    schema.tabAliases, aliases = aliases, {}
     table.insert(schema.tabs, 1, general)
     for _, option in ipairs(schema.options) do
         if option.kind == "bool" then
@@ -35,10 +51,11 @@ function M.withLanguage(schema)
             option.offText = M.t("关闭", "Off")
         end
     end
+    local values, labels, default = follow.choices()
     table.insert(schema.options, 1, {
         id="language", label=M.t("语言", "Language"), kind="list", tab=general,
-        values=codes, names=names, default="en", global=true,
-        help=M.t("点击箭头或按方向键左右切换语言。LB/RB 切换分页，A 开关选项，B 返回。", "Choose the language with the arrows or D-pad left/right. Use LB/RB to switch tabs, A to toggle and B to go back."),
+        values=values, names=labels, default=default, global=true,
+        help=M.help(),
     })
     return schema
 end

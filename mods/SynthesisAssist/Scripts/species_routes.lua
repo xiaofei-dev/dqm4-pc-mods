@@ -619,16 +619,25 @@ end
 -- shortage. Search the reverse grammar again with a shared inventory. Costs
 -- count original individuals, so a completed tree with N leaves needs N-1
 -- births. Ignoring duplicate UIDs here gives an admissible lower bound.
-local function bounds(c)
+local function bounds(c,excluded)
     if c.population<=63 then
         return require("species_route_bounds")(c)
     end
     local live,later,any={},{},{}
     for id in pairs(c.full) do
         for _,m in ipairs(c.owned[id] or {}) do
-            if c.eligible[m.id] then live[id]=1 else later[id]=1 end
+            if not m.future and not (excluded and excluded[m.id]) then
+                if c.eligible[m.id] then live[id]=1 else later[id]=1 end
+            end
         end
-        if c.direct[id] then later[id]=later[id] or 2 end
+        if not later[id] and c.direct[id] then
+            for _,v in ipairs(c.direct[id]) do
+                if not excluded or not (excluded[v.a] or excluded[v.b]) then
+                    later[id]=2
+                    break
+                end
+            end
+        end
         any[id]=live[id] or later[id]
     end
     local changed=true
@@ -661,6 +670,7 @@ local function bounds(c)
             end
         end
     end
+    if excluded then return {any,later,live} end
     c.bounds={any,later,live}
 end
 
@@ -668,8 +678,8 @@ end
 -- "any dragon" stays a domain of IDs until the named parents and the scarce
 -- native pairs in *both* branches are known. A failed binding can reopen a
 -- recipe at any depth, including one omitted from the fast pass.
-local function searchAssignments(c,targets,blocked,total,available,retry,clock,blockedMask)
-    local any,later,live=table.unpack(c.bounds)
+local function searchAssignments(c,targets,blocked,total,available,retry,clock,blockedMask,bound,alternatives)
+    local any,later,live=table.unpack(bound)
     local function tick()
         if c.visits>=clock.stop then coroutine.yield(false) end
         c.visits=c.visits+1
@@ -696,10 +706,22 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
         return list
     end
     local function options(id,mode)
-        local bank=c.options[mode]
+        local bank=alternatives[mode]
         if bank[id] then return bank[id] end
         local list={}
         local function push(cost,a,b,x,y,domain)
+            if domain and bound~=c.bounds then
+                -- Retain the original order and width of each surviving domain.
+                -- The binder still has to check conflicts between siblings.
+                local available=false
+                for _,v in ipairs(domain) do
+                    if not blocked[v.uid or v.a] and not (v.b and blocked[v.b]) then
+                        available=true
+                        break
+                    end
+                end
+                if not available then return end
+            end
             local mask=0
             if c.must then
                 if domain then
@@ -814,17 +836,6 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
         end
         return causes
     end
-    local function bind()
-        local ordered={}
-        for i,v in ipairs(slots) do ordered[i]=v;v.pos=i end
-        table.sort(ordered,function(a,b)
-            return #a.domain<#b.domain or (#a.domain==#b.domain and a.pos<b.pos)
-        end)
-        slots,ordered=ordered,slots
-        local ok=assign(1,#slots<=63)==true
-        slots=ordered
-        return ok
-    end
     local counts={}
     local function request(id,mode,parent,tail)
         local mask=c.must and c.must[mode][id] or 0
@@ -834,9 +845,9 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
     end
     local function expand(q,extra,committed)
         tick()
-        if not q then return extra==0 and bind() end
+        if not q then return extra==0 and assign(1,#slots<=63)==true end
         if q.conflict or q.required & committed~=0 then return false end
-        local min=c.bounds[q.mode][q.id]
+        local min=bound[q.mode][q.id]
         for _,v in ipairs(options(q.id,q.mode)) do
             if v.cost>min+extra then break end
             tick()
@@ -846,9 +857,14 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
                 if n<#v.domain and not (q.alias and v.cost==1) and v.mask & committed==0 then
                     q.domain=v.domain
                     counts[v.domain]=n+1
-                    slots[#slots+1]=q
+                    -- Keep the stable smallest-domain order on the shared prefix
+                    -- instead of copying and sorting it for every complete recipe.
+                    local i=#slots+1
+                    while i>1 and #slots[i-1].domain>#v.domain do i=i-1 end
+                    table.insert(slots,i,q)
                     if expand(q.tail,rest,committed | v.mask) then return true end
-                    slots[#slots],counts[v.domain],q.domain=nil,n,nil
+                    table.remove(slots,i)
+                    counts[v.domain],q.domain=n,nil
                 end
             else
                 local same=false
@@ -958,8 +974,29 @@ local function complete(c,targets,blocked,limit,retry,owner)
     -- Suspended searches keep their exact recipe, binding, and iteration
     -- positions. Bound resident stacks; evicted failures keep their proven
     -- allowance and replay only when a larger budget can cover that prefix.
+    local bound,alternatives=c.bounds,c.options
     if not entry.thread then
         if room<=entry.spent then cutoff("scan");return end
+        if not c.must and next(excluded) then
+            -- On large farms the whole-ranch bound misses fixed exclusions.
+            -- A single parent reserved by another goal can invalidate an
+            -- entire subtree. Reuse one inventory across the sibling probes.
+            -- Suspended searches keep their own tables on the coroutine stack.
+            local k=signature or key(c,excluded)
+            if c.restrictedKey~=k then
+                c.restrictedBounds=bounds(c,excluded)
+                c.restrictedOptions={{},{},{}}
+                c.restrictedKey=k
+            end
+            bound,alternatives=c.restrictedBounds,c.restrictedOptions
+            total=0
+            for _,id in ipairs(targets) do
+                local minimum=bound[1][id]
+                if not minimum then return end
+                total=total+minimum
+            end
+            if total>available then return end
+        end
         entry.spent=0
         entry.clock={}
         entry.thread=coroutine.create(searchAssignments)
@@ -972,7 +1009,7 @@ local function complete(c,targets,blocked,limit,retry,owner)
         local ok,value
         if entry.fresh then
             entry.fresh=nil
-            ok,value=coroutine.resume(entry.thread,c,targets,excluded,total,available,retry,entry.clock,blockedMask)
+            ok,value=coroutine.resume(entry.thread,c,targets,excluded,total,available,retry,entry.clock,blockedMask,bound,alternatives)
         else ok,value=coroutine.resume(entry.thread) end
         if not ok then error(value,0) end
         if coroutine.status(entry.thread)=="dead" then

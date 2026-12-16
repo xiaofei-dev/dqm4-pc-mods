@@ -37,42 +37,61 @@ local function parent(m,db)
 end
 local currentTab={
     status="tabPreview",preview="tabPreview",settings="settings",goals="skills",
-    quotas="skills",wanted="monsters",routeReserves="monsters",builds="monsters",monsterSettings="monsters",
-    recovery="recovery",locks="skills",route="skills"
+    quotas="reserves",wanted="monsters",routeReserves="reserves",completed="monsters",trainingItems="monsters",builds="monsters",monsterSettings="monsters",
+    recovery="recovery",locks="reserves",route="skills"
+}
+-- Short captions are used only when a translated name cannot fit one column
+-- of the strip. Keep the full name on the model and in contextual help.
+local compactMonsterTabs={
+    en={wanted="Monsterpedia",builds="Builds",monsterSettings="Settings"},
+    ja={monsterSettings="設定"},
+    fr={wanted="Bestiaire",builds="Profils",monsterSettings="Réglages"},
+    de={wanted="Monsterziele",builds="Profile",monsterSettings="Einstellungen"},
+    es={wanted="Bestiario",builds="Perfiles",monsterSettings="Ajustes"},
+    it={wanted="Bestiario",builds="Profili",monsterSettings="Opzioni"},
 }
 function M.workspace(model,hasRoute)
     local screen=model.screen
     local quota=screen:match("^quota%-")
-    local active=currentTab[screen] or (quota and "skills")
+    local active=currentTab[screen] or (quota and "reserves")
     if not active then return model end
     model.tabs={}
     local tabs={
         {"tabPreview",tr("配对预览","Pairs")},{"settings",tr("配对规则","Pairing rules")},
-        {"skills",tr("技能","Talents")},{"monsters",tr("怪物","Monsters")}
+        {"skills",tr("技能","Talents")},{"monsters",tr("怪物","Monsters")},
+        {"reserves",require("reserve_controls").words()[1]}
     }
     model.lastBatch={id="recovery",label=locale.lastBatchLabel(),
         active=screen=="recovery",disabled=screen=="recovery",discardEdits=true}
+    local shortRules=({fr="Règles",es="Reglas",it="Regole"})[locale.current()]
     for i,tab in ipairs(tabs) do
-        model.tabs[i]={id=tab[1],label=tab[2],active=active==tab[1],
+        model.tabs[i]={id=tab[1],label=tab[2],active=active==tab[1],shortLabel=tab[1]=="settings" and shortRules or nil,
             disabled=active==tab[1],discardEdits=true}
     end
-    if active=="skills" or active=="monsters" then
+    if active=="skills" or active=="monsters" or active=="reserves" then
         model.subtabs={}
         local function add(id,name)
             model.subtabs[#model.subtabs+1]={id=id,label=name,active=screen==id or (id=="quotas" and quota~=nil),
                 disabled=screen==id,discardEdits=true}
         end
         if active=="monsters" then
-            add("routeReserves",tr("毕业和图鉴预留","Build & dex reserves"))
             add("wanted",tr("图鉴目标","Monsterpedia goals"))
             add("builds",tr("毕业制作","Monster builds"))
+            add("completed",require("completed_view").words()[1])
             add("monsterSettings",tr("怪物设置","Monster settings"))
-        else
+            local compact=compactMonsterTabs[locale.current()] or {}
+            for _,tab in ipairs(model.subtabs) do
+                tab.shortLabel=compact[tab.id]
+                if screen=="trainingItems" then tab.active=tab.id==(model.itemOrigin or "completed") end
+            end
+        elseif active=="skills" then
             add("goals",tr("技能目标","Talent goal"))
-            -- Keep all four positions, even before a talent goal is selected.
+            -- Keep the route position before a talent goal is selected.
             add("route",tr("培养步骤","Breeding steps"))
             model.subtabs[#model.subtabs].disabled=not hasRoute or screen=="route"
-            add("quotas",tr("技能预留","Reserves"))
+        else
+            add("routeReserves",tr("毕业和图鉴预留","Build & dex reserves"))
+            add("quotas",require("reserve_controls").words()[5])
             add("locks",tr("已锁亲本","Locked parents"))
         end
     end
@@ -215,7 +234,8 @@ end
 local function buildLabel(r,db)
     if not r.buildSlot then return end
     local slot=tr("制作 #%d","Build #%d"):format(r.buildSlot)
-    local stage=r.buildNeedsEnhancement and tr("配装已齐，待强化","Build ready for enhancement")
+    local stage=r.buildProgress and require("build_strategy").words()[1] or r.buildPeakScore and (require("build_peak_text")()[6].." "..r.buildPeakScore.."/"..(r.buildPeakGoal or 10))
+        or r.buildNeedsEnhancement and tr("配装已齐，待强化","Build ready for enhancement")
         or r.buildFinal and tr("成品","Finished monster") or tr("中间材料","Ingredient")
     local name=label(db.species or {},r.buildTarget or r.species)
     return slot.." · "..stage.." · "..name,slot,stage,name
@@ -328,6 +348,8 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
     local offspring={total=#rows,kinds={},unidentified=0,newKinds=0}
     local registered=priorities.known(search.raw,search.input and search.input.previousBirths)
     local points,copies=0,{xReserveLoss=0,buildReserveLoss=0}
+    -- A later pair may replace a spent copy. Track use separately from net stock.
+    local spent={xReserveLoss={},buildReserveLoss={}}
     for i=1,#rows do
         local r=rows[i]
         if type(r)~="table" then return nil,tr("无法核对所选配对，请重新搜索","Could not verify the selected pairs. Run the search again.") end
@@ -351,9 +373,14 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
             if r[kind] then
                 for id,count in pairs(r[kind]) do
                     copies[kind]=copies[kind]+count
+                    spent[kind][id]=(spent[kind][id] or 0)+count
                     if count>0 and entries[id] then
                         entries[id][kind]=true
                         entries[id].lastReserveUse=kind
+                        local pair=entries[id].contributions[#entries[id].contributions]
+                        if pair and pair.pairIndex==i then
+                            pair.reserveUse=(pair.reserveUse and pair.reserveUse.."  ·  " or "")..reserveLabel(kind,count)
+                        end
                     end
                 end
             end
@@ -429,10 +456,14 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
     local warning=autoBackup==false
         and tr("自动备份已关闭。本批不会新建备份，已有备份会保留。","Auto backup is off. This batch will not create a backup. Any existing backup will be kept.")
         or tr("开始前会备份最近写入磁盘的游戏存档，替换上次批量备份。","Starting this batch replaces the previous backup with the latest save written to disk.")
-    local notes={}
+    local notes,details={},{}
+    local reserveTitle
     for _,kind in ipairs(reserveKinds) do
         if copies[kind]>0 then
-            local message=reserveLabel(kind,copies[kind])
+            reserveTitle=reserveLabel(kind,copies[kind])
+            local message=reserveTitle
+            local _,items=reserveCost(spent[kind],search.db.skills)
+            local detail=items
             -- Report each last copy once, and only if no selected birth replaces it.
             local last={}
             for _,item in ipairs(changes.decreases) do
@@ -441,9 +472,12 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
                 end
             end
             if #last>0 then
-                message=message.."  ·  "..tr("将失去最后一份","Last copy lost").."  "..table.concat(last,tr("、",", "))
+                local suffix="  ·  "..tr("将失去最后一份","Last copy lost").."  "..table.concat(last,tr("、",", "))
+                message=message..suffix
+                detail=detail..suffix
             end
             notes[#notes+1]=message
+            details[#details+1]={title=reserveTitle,text=detail}
             if kind=="xReserveLoss" then result.xReserveWarning=message else result.buildReserveWarning=message end
         end
     end
@@ -454,14 +488,19 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
         result.reserveBrief=tr("动用预留 · X 路线 %d 份 · 毕业制作 %d 份",
             "Reserves used · X routes × %d · Builds × %d"):format(copies.xReserveLoss,copies.buildReserveLoss)
     end
-    local note=result.reserveWarning
-    if not note and search.lineagePreview then
-        note=tr("仅本对放宽默认技能预留","Reduced default reserves for this pair only")
-    end
-    if note then
+    if reserveTitle then
+        reserveTitle=result.reserveBrief or reserveTitle
+        for i,row in ipairs(details) do
+            details[i]=(result.reserveBrief and row.title.."  ·  " or "")..row.text
+        end
+        result.confirmText=result.reserveWarning.."\n"..result.confirmText
+    elseif search.lineagePreview then
+        local note=tr("仅本对放宽默认技能预留","Reduced default reserves for this pair only")
         training=note..(training~="" and "  ·  "..training or "")
         result.confirmText=note.."\n"..result.confirmText
     end
+    result.favoriteWarning=require("favorite_review").warning(search,rows,parentName)
+    if result.favoriteWarning then result.confirmText=result.favoriteWarning.."\n"..result.confirmText end
     result.onlineWarning=onlineWarning(changes)
     if result.onlineWarning then result.confirmText=result.onlineWarning.."\n"..result.confirmText end
     result.confirmText=result.confirmText.."\n"..warning
@@ -470,7 +509,8 @@ local function batchConfirmation(search,rows,routeCache,inspected,autoBackup)
         or tr("确认并开始合成","Confirm and start synthesis")
     result.cancelLabel=tr("返回预览","Back to preview")
     result.reviewSummary={points=points,warning=warning,autoBackup=autoBackup~=false,
-        onlineWarning=result.onlineWarning,training=training,highlights=table.concat(highlights,tr("，",", "))}
+        reserveTitle=reserveTitle,reserveDetails=details,
+        onlineWarning=result.onlineWarning,favoriteWarning=result.favoriteWarning,training=training,highlights=table.concat(highlights,tr("，",", "))}
     result.skillChanges=changes
     result.reviewRows=rows
     return result
@@ -638,7 +678,7 @@ end
 
 -- Build this once per preview, from the same roster and checked rows that
 -- the player is reviewing. Opening the report never starts a new scan.
-local function routeNotice(p,notices,moleDlc,targets)
+local function routeNotice(p,notices,moleDlc,targets,estimates)
     local search=p.search
     local tasks=require("scout_builds")
     local builds=tasks.policy(search)
@@ -647,8 +687,23 @@ local function routeNotice(p,notices,moleDlc,targets)
     if not targets[1] and not builds and not goal then return nil,"" end
     local status=require("rare_route_status")
     local claims={unlimited=builds~=nil or goal~=nil}
-    local hints=require("wanted_view").scouting(search.raw,search.db,
-        {wantedEnabled=true,wantedSpecies=targets,moleDlc=moleDlc},search.wantedRoute,p.rows,nil,nil,claims)
+    local wanted,advice=require("wanted_view"),{}
+    local hints=wanted.scouting(search.raw,search.db,
+        {wantedEnabled=true,wantedSpecies=targets,moleDlc=moleDlc},search.wantedRoute,p.rows,nil,advice,claims)
+    if targets[1] and search.raw and search.wantedRoute then
+        local context=search.input and search.input.parentContext
+        local policy=context and context.policy or search.policy or {}
+        local estimate=wanted.estimator(search.raw,search.db,search.wantedRoute,p.rows,nil,moleDlc,
+            claims,advice,policy.treeLocks or {})
+        for _,id in ipairs(targets) do
+            local plan=search.wantedRoute.goals[id]
+            if plan then
+                local row={id=id,facets={}}
+                estimate(row,plan)
+                estimates.goals[id]=row.estimate
+            end
+        end
+    end
     local sections,shown,brief={},claims.guided or {},nil
     for _,goal in ipairs(hints) do
         local a=goal.advice
@@ -658,7 +713,8 @@ local function routeNotice(p,notices,moleDlc,targets)
     end
     if builds or goal then
         claims.unlimited=nil
-        tasks.append(search.raw,search.db,builds,search.wantedRoute or {},p.rows,claims,sections,moleDlc)
+        tasks.append(search.raw,search.db,builds,search.wantedRoute or {},p.rows,claims,sections,moleDlc,
+            search.buildReport,search.index)
         talents.append(search.raw,search.db,builds or search.policy,goal,claims,sections,moleDlc)
         local limits=require("scout_limit")
         sections=limits.combined(limits.sections(sections,claims),claims)
@@ -666,6 +722,10 @@ local function routeNotice(p,notices,moleDlc,targets)
         if first then brief=first.brief..(first.location and first.location~="" and " · "..first.location or "") end
     end
     local paused=status.summary(search,nil,notices,shown)
+    for _,item in ipairs(notices) do
+        local count=estimates.goals[item.portraitKind]
+        if count then item.text=count.."\n"..item.text end
+    end
     local details
     if notices[1] then
         local first=notices[1]
@@ -681,11 +741,16 @@ end
 
 -- A search can produce ordinary cleanup pairs while every build is waiting.
 -- Keep the reason visible on the same row as the existing route notices.
-local function buildNotice(p,notice,notices)
+local function buildNotice(p,notice,notices,estimates,moleDlc)
     local report=p.search.buildReport
     if not report or not next(report) then return notice end
     local context=p.search.input and p.search.input.parentContext
-    local requests=context and context.policy and context.policy.builds or {}
+    local policy=context and context.policy or p.search.policy or {}
+    local requests=policy.builds or {}
+    local bound
+    if next(requests) and p.search.raw and p.search.raw.monsters then
+        report,bound=require("build_planner").report(requests,p.search.raw,p.search.db,p.search,policy,moleDlc)
+    end
     local selection={}
     for _,r in ipairs(p.scope.base) do
         if r.buildSlot then selection[r.buildSlot]=false end
@@ -700,9 +765,15 @@ local function buildNotice(p,notice,notices)
             local kind=requests[slot] and requests[slot].species
             local title=tr("制作 #%d","Build #%d"):format(slot)
             if kind then title=title.." · "..label(p.search.db.species,kind) end
-            local status=selection[slot]==false and tr("已排除","Excluded") or item.status
+            local waiting=item.missingSkills and #item.missingSkills>0
+            local status=not waiting and selection[slot]==false and tr("已排除","Excluded") or item.status
             local entry={kind="build",label=title.." · "..status,text=item.detail,portraitKind=portraitKind(kind),
-                role=selection[slot] and "ok" or "gold"}
+                role=waiting and "warn" or selection[slot] and "ok" or "gold"}
+            if bound and kind and selection[slot]~=false then
+                local plan=require("build_tree").project(p.search.raw,p.search.db,p.search.index,requests[slot],slot,item,bound)
+                estimates.builds[slot]=plan.text
+                entry.text=plan.text.."\n"..(item.detail or "")
+            end
             sections[#sections+1]=entry
             -- Existing route details and the empty report use this same list.
             notices[#notices+1]=entry
@@ -803,8 +874,9 @@ function M.preview(p,reserveKey,moleDlc)
     local empty=#s.base==0 and not hasExclusions and not p.resume
     local notices={}
     local paused
-    model.routeNotice,paused,model.scoutClaims=routeNotice(p,notices,moleDlc,targets)
-    model.routeNotice=buildNotice(p,model.routeNotice,notices)
+    local estimates={goals={},builds={}}
+    model.routeNotice,paused,model.scoutClaims=routeNotice(p,notices,moleDlc,targets,estimates)
+    model.routeNotice=buildNotice(p,model.routeNotice,notices,estimates,moleDlc)
     model.previewNotice=paused~="" or p.report~=nil or p.resume or p.search.reused or s.mode=="upgrades" or s.mode=="graduates"
     if paused~="" then model.description=paused.."\n"..model.description end
     local function announce(warning,brief)
@@ -876,12 +948,19 @@ function M.preview(p,reserveKey,moleDlc)
         local fusion=#(r.combinations or {})>0
         local tag=fusion and tr(" · 双材料"," · Fusion") or ""
         local targetName,routeBadge,routeFor
+        local seedHint
         local target=routeTarget(r)
         local finalGoal=target~=nil and ((target==r.wantedTarget and r.wantedFinal) or
             (target~=r.wantedTarget and target==r.species))
         if r.buildSlot then
             local title,slot,stage,name=buildLabel(r,p.search.db)
             routeFor,routeBadge=slot,stage
+            if r.buildFinal then
+                local context=p.search.input and p.search.input.parentContext
+                seedHint=require("build_seed_tip")(context and context.policy or p.search.policy,
+                    r.buildSlot,r.species,first,second,p.search.db)
+            end
+            if r.buildProgress then seedHint=require("build_strategy").step(r.buildProgress) end
             table.insert(sections,1,{kind="build",label=slot.." · "..stage,text=name,role="ok",portraitKind=portraitKind(r.buildTarget)})
             tag=tag.." · "..title
         elseif target then
@@ -920,6 +999,8 @@ function M.preview(p,reserveKey,moleDlc)
         local newEntry=checked and discoveries[r.species]==r.a
         local badge=newEntry and ("["..tr("新图鉴","New entry").."] ") or ""
         model.rows[i]={id=base.a,label=("%d. %s%s [%s]%s"):format(i,badge,r.name,grade,tag),heading=heading..(actual and ("  +"..actual) or ""),
+            estimate=checked and (estimates.builds[r.buildSlot] or estimates.goals[target]) or nil,
+            seedHint=seedHint,
             portraitKind=portraitKind(r.species),name=r.name,grade=grade,plus=actual,cost=r.cost or r.spend or 0,
             targetName=targetName,routeBadge=routeBadge,routeFor=routeFor,
             buildSlot=r.buildSlot,buildFinal=r.buildFinal,buildTarget=r.buildTarget,
@@ -1009,15 +1090,15 @@ function M.materials(raw,db,locks,wantedSpecies)
             {label=tr("技能预留","Talent reserves"),text=reserveSummary,role="ok"},
             {label=tr("毕业和图鉴预留","Build & dex reserves"),text=model.description,role="sky"},
         }
-        model.description=nil
-        table.insert(model.actions,2,action("routeReserves",tr("毕业和图鉴预留","Build & dex reserves")))
     end
+    table.insert(model.actions,2,action("routeReserves",tr("毕业和图鉴预留","Build & dex reserves")))
     return model
 end
 
 function M.settings(s)
     return {screen="settings",title=tr("配对规则","Pairing rules"),
         rulePages={{id="parents",label=tr("亲本筛选","Parent filters")},{id="priorities",label=tr("合成优先级","Synthesis priorities")}},
+        prioritySwitches=require("reserve_controls").switches(s),
         priorityOrder=priorities.normalize(s.priorities),priorityOptions=priorityView.options(),generation=s.generation,
         fields={{id="minLevel",section=tr("候选亲本","Eligible parents"),label=tr("最低亲本等级","Minimum parent level"),type="number",value=s.minLevel or 10,min=10,max=100,step=10,slider=true,
                 caption=tr("范围 10 至 100 级","Level 10–100"),help=tr("10 至 100 级。两只亲本都达到这个等级，才会进入配对。","Both parents must meet this minimum, from level 10 to 100.")},
@@ -1031,7 +1112,7 @@ function M.settings(s)
                 disabled=s.wantedEnabled==true,caption=s.wantedEnabled and tr("请先关闭定向开图鉴。","Turn off targeted entries first.") or nil,
                 help=tr("开启时双方都须恰好有两条树。关闭时，一至三条树可以互配。","When enabled, both parents must have exactly two trees. Otherwise, parents with one to three trees can pair.")},
             {id="protectFavorite",section=tr("保护名单","Protected monsters"),sectionRole="green",label=tr("保护喜欢的怪物","Protect favourites"),type="toggle",value=s.protectFavorite~=false,
-                help=tr("开启后，标记为喜欢的怪物会从候选亲本中排除。","Exclude monsters marked as favourites from the parent pool.")},
+                help=require("favorite_review").help()},
             {id="protectTeam",section=tr("保护名单","Protected monsters"),sectionRole="green",label=tr("保护出战和替补","Protect party and reserves"),type="toggle",value=s.protectTeam~=false,
                 help=tr("开启后，出战和替补栏中的怪物都受保护。","Protect all monsters in the active party and reserve slots.")}},
         actions={action("applySettings",tr("重新搜索","Search again")),action("back",tr("返回","Back"))}}

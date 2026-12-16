@@ -3,12 +3,13 @@
 local paths=require("scout_path")
 local roster=require("build_roster")
 local graph=require("species_route_graph")
+local locale=require("synth_locale")
 local M={}
 local catalogs=setmetatable({},{__mode="k"})
 local function index(db)
     if catalogs[db] then return catalogs[db] end
     local trees={}
-    for kind,row in pairs(db.species) do
+    for kind,row in pairs(db.species or {}) do
         local id=row.innate
         if id and id~="" and id~="None" and roster.playable(db,kind) then
             trees[id]=trees[id] or {}
@@ -36,5 +37,86 @@ function M.sources(db,treeId,raw,moleDlc,context)
         return a<b
     end)
     return result
+end
+
+local messages={
+    ["zh-Hans"]={"等待技能","先取得所缺技能，暂缓本体与血统合成。","获取途径待确认"},
+    ["zh-Hant"]={"等待技能","先取得所缺技能，暫緩本體與血統合成。","取得途徑待確認"},
+    en={"Need talent","Get the missing talents first. Species and lineage synthesis is on hold.","Source unconfirmed"},
+    fr={"Talent requis","Obtenez les talents manquants avant de synthétiser le monstre et sa lignée.","Source à confirmer"},
+    it={"Serve talento","Ottieni i talenti mancanti prima di sintetizzare il mostro e la sua stirpe.","Fonte da verificare"},
+    de={"Talent fehlt","Besorge zuerst die fehlenden Talente. Monster- und Abstammungssynthese pausiert.","Quelle unbekannt"},
+    es={"Falta talento","Consigue los talentos que faltan antes de sintetizar el monstruo y su linaje.","Origen sin confirmar"},
+    ja={"スキル待ち","不足スキルを先に入手してください。本体と血統の配合は保留中です。","入手先未確認"},
+    ko={"스킬 필요","부족한 스킬을 먼저 획득하세요. 본체와 혈통 배합은 보류 중입니다.","획득처 미확인"},
+}
+
+function M.title(db,id)
+    local row=db.skills and db.skills[id]
+    if row and row.name then return row.name end
+    local catalog=require("catalog")
+    if catalog.skillKey then
+        local _,text=catalog.skillKey(db,id)
+        if text then return text end
+    end
+    return id
+end
+
+function M.unknown()
+    return (messages[locale.current()] or messages.en)[3]
+end
+
+-- A checked report includes the native offspring offers. Do not overwrite
+-- it with a roster-only estimate, even if a talent is absent right now.
+function M.missing(item,db,index,raw,report,cache)
+    if report and (report.missingSkills or not report.needsScan) then
+        return report.missingSkills,report.missingSources
+    end
+    if index and index.recipes and index.recipes.nextSkills
+        or not index and db.maxPoints and (db.evolutions or db.recipeGroups) then
+        return require("build_skill_gate").check(item,db,index,raw,nil,cache)
+    end
+    -- A fresh field snapshot has no native synthesis tables. Only the
+    -- known co-op trees establish a missing external ingredient here.
+    local missing={}
+    for _,id in ipairs(item.skills) do
+        local tip=require("scout_talents").detail(raw,db,id,1,nil,true)
+        if tip and tip.missing>0 then missing[#missing+1]=id end
+    end
+    if missing[1] then return missing,missing end
+end
+
+-- A missing final may have several recipes. Only request the leaves of
+-- the selected route. Never describe a final fusion as a direct egg drop.
+function M.blocked(ids,db,sourceIds,raw,moleDlc,policy)
+    local words=messages[locale.current()] or messages.en
+    local names,lines={},{}
+    for _,id in ipairs(ids) do names[#names+1]=M.title(db,id) end
+    lines[1]=locale.t("还需要技能 %s","Talents needed: %s"):format(table.concat(names," / "))
+    local eggs,eggLabel={}
+    for _,id in ipairs(sourceIds and sourceIds[1] and sourceIds or ids) do
+        local tip=require("scout_talents").detail(raw or {},db,id,1,policy,true)
+        if tip and tip.missing>0 then
+            eggs[#eggs+1],eggLabel=tip.action,tip.label
+        else
+            local donor=M.sources(db,id,raw,moleDlc)[1]
+            local action=donor and locale.t("捕获 %s × %d","Scout %s × %d"):format(db.species[donor].name,1)
+            lines[#lines+1]=M.title(db,id).." · "..(action or words[3])
+        end
+    end
+    if #eggs>0 then
+        lines[#lines+1]=table.concat(eggs," / ").." · "..eggLabel
+    end
+    lines[#lines+1]=words[2]
+    return words[1],table.concat(lines,"\n")
+end
+
+function M.forecast(item,db,index,raw,report,policy,cache)
+    if report and not report.needsScan then return report end
+    local ids,sources=M.missing(item,db,index,raw,report,cache)
+    if not ids then return report end
+    local status,detail=M.blocked(ids,db,sources,raw,policy and policy.moleDlc,policy)
+    return {missingSkills=ids,missingSources=sources,status=status,detail=detail,
+        needsScan=true,body=report and report.body}
 end
 return M

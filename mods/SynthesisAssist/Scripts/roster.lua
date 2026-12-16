@@ -8,6 +8,71 @@ local function unhex(value)
     return (value:gsub("..", function(pair) return string.char(tonumber(pair,16)) end))
 end
 
+-- Original enum order (RVA 0456C050). Keys, like monster kinds and talent
+-- IDs, stay in the game's own spelling regardless of the UI language.
+local personalities={[0]="普通","頑張り屋","情熱家","勇敢","負けず嫌い","積極的","冷静",
+    "命知らず","猪突猛進","楽天家","人情家","気まぐれ","高飛車"}
+
+-- EAccessory and added characteristic enum tables (04571810 / 045723D0).
+-- The latter has its own numbering, distinct from the monster trait table.
+-- Translate only the crowns and traits used by the local team catalogue.
+local crowns={[12]="life",[13]="magic",[14]="strength",[16]="agility",
+    [17]="wisdom",[50]="fortitude",[58]="impulse"}
+local accessoryTraits={
+    [7]=121,[11]=16,[31]=8,[32]=40,[34]=122,[36]=202,[37]=203,[38]=225,
+    [39]=226,[40]=227,[43]=230,[44]=231,[45]=232,[46]=233,[56]=98,[57]=95,
+    [61]=37,[62]=91,[64]=17,[66]=29,[67]=22,[68]=78,[70]=116,[71]=10,
+    [72]=96,[82]=249,[90]=257,[98]=265,[99]=266,
+}
+local function enumNumber(value,maximum)
+    local n=tonumber(value)
+    assert(n and n>=0 and n<=maximum and tostring(n)==value and math.type(n)=="integer",
+        "invalid accessory enum")
+    return n
+end
+local function parseAccessory(member,fields)
+    assert(member and member.accessory==nil and #fields>=3 and #fields<=5,"invalid accessory row")
+    -- Missing E (old DLL or failed read) remains unknown. Only a confirmed
+    -- empty slot gets false. Enhancement level counts occupied trait slots.
+    if fields[3]=="none" then
+        assert(#fields==3,"traits on empty accessory")
+        member.accessory=false
+        return
+    end
+    local id=enumNumber(fields[3],65)
+    local gear={id=id,crown=crowns[id] or false,plus=#fields-3,traits={}}
+    for i=4,#fields do
+        local trait=accessoryTraits[enumNumber(fields[i],120)]
+        assert(i==4 or fields[i]~=fields[4],"duplicate accessory trait")
+        if not trait then gear.traits=false -- valid trait outside the catalogue
+        elseif gear.traits then gear.traits[i-3]=trait end
+    end
+    member.accessory=gear
+end
+
+local function parseBuild(member,fields)
+    local size,nature,count=fields[3],fields[4],fields[5]
+    assert(member and member.pairIdentity and not member.buildIdentity
+        and (size=="S" or size=="L" or size=="-")
+        and (nature=="-" or (nature:match("^%d+$") and personalities[tonumber(nature)]))
+        and (((count=="-" or count=="0") and #fields==5) or (count=="6" and #fields==11)),
+        "invalid build traits")
+    member.buildIdentity=table.concat(fields,"\t",3)
+    member.size=size~="-" and size or nil
+    member.personality=personalities[tonumber(nature)]
+    -- Absent/failed read = unknown. Confirmed founders have empty tables.
+    -- Keep slot positions even if one side of the pedigree has no ancestors.
+    if count=="-" then return end
+    member.parents,member.grandparents={},{}
+    for i=6,#fields do
+        if fields[i]~="" then
+            local key=unhex(fields[i])
+            assert(#key<46 and not key:find("%z") and utf8.len(key),"invalid ancestor key")
+            if i<=7 then member.parents[i-5]=key else member.grandparents[i-7]=key end
+        end
+    end
+end
+
 local function parse(raw)
     assert(raw:sub(1,8) == "ROSTER2\n" and raw:sub(-1)=="\n", "incomplete or unrecognized roster")
     local monsters, registered, ids = {}, {}, {}
@@ -22,6 +87,21 @@ local function parse(raw)
             local member=ids[fields[2]]
             assert(#fields==3 and member and not member.pairIdentity and fields[3]:match("^[0-9a-f]+$"),"invalid parent identity")
             member.pairIdentity=fields[3]
+        elseif fields[1]=="B" then
+            parseBuild(ids[fields[2]],fields)
+        elseif fields[1]=="E" then
+            parseAccessory(ids[fields[2]],fields)
+        elseif fields[1]=="V" then
+            local member=ids[fields[2]]
+            assert(member and not member.baseStats and #fields==8,"invalid base stat row")
+            -- Current HP capacity, MP capacity, attack, defence, agility,
+            -- wisdom without skill or equipment bonuses. Not the caps.
+            member.baseStats={}
+            for i=3,8 do
+                local value=fields[i]
+                assert(#value<=4 and value:match("^[1-9]%d*$"),"invalid base stat")
+                member.baseStats[i-2]=tonumber(value)
+            end
         elseif fields[1]=="K" then
             assert(#fields==2, "invalid bestiary row")
             registered[unhex(fields[2])]=true
@@ -48,7 +128,9 @@ local function parse(raw)
     end
     assert(#monsters>0,"empty active roster")
     table.sort(monsters,function(a,b) return #a.id==#b.id and a.id<b.id or #a.id<#b.id end)
-    return {monsters=monsters, registered=registered,pairSession=pairSession,nativeRoster=true}
+    local snapshot={monsters=monsters, registered=registered,pairSession=pairSession,nativeRoster=true}
+    require("build_growth").observe(snapshot)
+    return snapshot
 end
 
 -- Call synchronously on the game thread. The field uses scoutSnapshot
@@ -75,27 +157,111 @@ function M.matingOptions()
     return invoke("synthesis_mating_options")
 end
 
+-- Bind every full snapshot, including reads made by the batch driver and
+-- the field planner. A damaged lock file cannot mean an empty lock list.
+local completionBinder
+function M.bindCompleted(fn) completionBinder=fn end
 function M.snapshot()
-    local raw,err=invoke("roster_snapshot")
+    local raw,err=invoke("roster_snapshot","accessories")
     if not raw then return nil,err end
     local ok,result=pcall(parse,raw)
-    if ok then return result end
-    return nil,feedback.report(result,"roster")
+    if not ok then return nil,feedback.report(result,"roster") end
+    if completionBinder then
+        local bound,why=completionBinder(result)
+        if not bound then return nil,why end
+    end
+    return result
 end
 
 -- Only the full workshop snapshot carries an individual generation proof.
 -- Recreate its complete native member line so the game thread can compare
--- every field again immediately before setting the favorite flag.
-function M.favoriteBuild(raw,m)
-    if raw.nativeRoster~=true or not raw.pairSession or not m.pairIdentity
-        or m.favorite~=false or #m.skills<1 or #m.skills>3 then return end
+-- every field again immediately before a completed-build action.
+M.invoke=invoke
+local function memberProof(raw,m,items)
+    if not raw or not m or (raw.nativeRoster~=true and not (items and raw.itemRoster==true))
+        or not raw.pairSession or not m.pairIdentity
+        or type(m.favorite)~="boolean" or #m.skills<1 or #m.skills>3 then return end
     local function hex(text)
         return (text:gsub(".",function(c) return ("%02x"):format(c:byte()) end))
     end
     local fields={raw.pairSession,m.pairIdentity,"M",m.id,hex(m.kind),m.experience,m.plus,m.unspent,
-        0,m.party and 1 or 0,m.reserve and 1 or 0,hex(m.nickname),m.level}
+        m.favorite and 1 or 0,m.party and 1 or 0,m.reserve and 1 or 0,hex(m.nickname),m.level}
     for _,s in ipairs(m.skills) do fields[#fields+1]=hex(s.id)..":"..s.points end
-    return invoke("roster_favorite_build",table.concat(fields,"\t").."\n")
+    return table.concat(fields,"\t").."\n"
+end
+function M.memberProof(raw,m) return memberProof(raw,m,false) end
+-- The field task snapshot cross-checks the complete roster against two
+-- inventory reads. Only an already locked favorite may spend training SP.
+-- This does not grant synthesis or favorite access in the field.
+function M.completedPointProof(raw,m)
+    if m and m.completed and m.favorite==true and not (m.party and m.reserve) then
+        return memberProof(raw,m,true)
+    end
+end
+function M.favoriteBuild(raw,m)
+    if m.favorite~=false then return end
+    local proof=M.memberProof(raw,m)
+    if proof then return invoke("roster_favorite_build",proof) end
+end
+
+-- Match the game's item enum. Entries are shared across locales. Exclude the
+-- intervening EXP seed. Both actions use fresh, full individual proofs.
+local trainingKeys={[47]="skill",[55]="superSkill",[69]="S",[70]="L"}
+local trainingIds={}
+for i=1,6 do trainingKeys[40+i]="seed"..i; trainingKeys[48+i]="super"..i end
+for i=0,12 do trainingKeys[56+i]=personalities[i] end
+for id,key in pairs(trainingKeys) do trainingIds[key]=id end
+
+function M.items(raw,m)
+    local proof=memberProof(raw,m,true)
+    if not proof then return nil,"stale" end
+    -- A load or call failure here cannot have consumed anything. Keep the
+    -- rest of the workshop usable even if this optional export is missing.
+    local ok,wire=pcall(invoke,"roster_training_items",proof)
+    if not ok then return nil,"unavailable" end
+    if type(wire)~="string" or not wire:match("^[01]\t") then
+        return nil,wire=="stale" and "stale" or "unavailable"
+    end
+    local counts={postgame=wire:sub(1,1)=="1"}
+    local index=3
+    for id=41,70 do
+        local key=trainingKeys[id]
+        if key then
+            local nextTab=wire:find("\t",index,true) or #wire+1
+            local text=wire:sub(index,nextTab-1)
+            if #text>4 or not text:match("^%d+$") then return nil,"unavailable" end
+            counts[key]=tonumber(text)
+            index=nextTab+1
+        end
+    end
+    if index~=#wire+2 then return nil,"unavailable" end
+    return counts
+end
+
+function M.useItem(raw,m,key)
+    local id=trainingIds[key]
+    if not id then return nil,"invalid" end
+    local proof=memberProof(raw,m,true)
+    if not proof then return nil,"stale" end
+    local expected
+    if id>=69 then
+        expected=({S=0,L=1})[m.size]
+    elseif id>=56 then
+        if m.personality and trainingIds[m.personality] then expected=trainingIds[m.personality]-56 end
+    elseif id==47 or id==55 then
+        expected=m.unspent
+    else
+        expected=m.baseStats and m.baseStats[(id-41)%8+1]
+    end
+    if not expected or expected<0 then return nil,"stale" end
+    -- Once dispatched, only the native receipt may certify success. A
+    -- thrown error or an unknown response must not arm a second attempt.
+    local called,code=pcall(invoke,"roster_use_training_item",proof..id.."\t"..expected)
+    if not called then return nil,"uncertain" end
+    if code=="ok" then return true,code end
+    if code=="unsafe" or code=="preset" or code=="noeffect" or code=="empty" or
+        code=="stale" or code=="unavailable" or code=="invalid" then return nil,code end
+    return nil,"uncertain"
 end
 
 -- Read-only inventory, not enough evidence to start or resume synthesis.
@@ -192,6 +358,7 @@ function M.taskSnapshot()
     for k in pairs(raw.registered) do if not tail.registered[k] then return end end
     for k in pairs(tail.registered) do if not raw.registered[k] then return end end
     raw.nativeRoster=nil
+    raw.itemRoster=true
     return raw
 end
 
@@ -235,6 +402,23 @@ function M.children(first,second)
 end
 
 local function pointValue(n) return math.type(n)=="integer" and n>=0 and n<=999 end
+function M.allocationRow(id,p)
+    if type(p)~="table" or not pointValue(p.unspent) or type(p.skills)~="table" or #p.skills<1 or #p.skills>3 then
+        return nil,tr("亲本的技能或剩余点数无效", "Invalid talents or unspent points for a parent.")
+    end
+    local fields,seen,total={id,p.unspent},{},0
+    for _,s in ipairs(p.skills) do
+        if type(s)~="table" or type(s.id)~="string" or #s.id<1 or #s.id>255 or s.id:find("%z") or seen[s.id]
+            or not pointValue(s.points) or not pointValue(s.add) then return nil,tr("分配的技能点无效", "Invalid assigned skill points.") end
+        seen[s.id]=true
+        total=total+s.add
+        fields[#fields+1]=s.id:gsub(".",function(c) return ("%02x"):format(c:byte()) end)
+        fields[#fields+1]=s.points
+        fields[#fields+1]=s.add
+    end
+    if total>p.unspent then return nil,tr("可用技能点不足", "Not enough unspent points.") end
+    return table.concat(fields,",")
+end
 function M.allocationWire(first,second,allocation)
     if type(allocation)~="table" or first==second then return nil,tr("无效的加点方案", "Invalid point allocation.") end
     for key in pairs(allocation) do
@@ -242,22 +426,9 @@ function M.allocationWire(first,second,allocation)
     end
     local rows={}
     for _,id in ipairs({first,second}) do
-        local p=allocation[id]
-        if type(p)~="table" or not pointValue(p.unspent) or type(p.skills)~="table" or #p.skills<1 or #p.skills>3 then
-            return nil,tr("亲本的技能或剩余点数无效", "Invalid talents or unspent points for a parent.")
-        end
-        local fields,seen,total={id,p.unspent},{},0
-        for _,s in ipairs(p.skills) do
-            if type(s)~="table" or type(s.id)~="string" or #s.id<1 or #s.id>255 or s.id:find("%z") or seen[s.id]
-                or not pointValue(s.points) or not pointValue(s.add) then return nil,tr("分配的技能点无效", "Invalid assigned skill points.") end
-            seen[s.id]=true
-            total=total+s.add
-            fields[#fields+1]=s.id:gsub(".",function(c) return ("%02x"):format(c:byte()) end)
-            fields[#fields+1]=s.points
-            fields[#fields+1]=s.add
-        end
-        if total>p.unspent then return nil,tr("可用技能点不足", "Not enough unspent points.") end
-        rows[#rows+1]=table.concat(fields,",")
+        local row,err=M.allocationRow(id,allocation[id])
+        if not row then return nil,err end
+        rows[#rows+1]=row
     end
     return table.concat(rows,"\n")
 end

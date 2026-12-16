@@ -1,6 +1,7 @@
 """Current build paths, exact ingredients, enhancement and Monsterpedia counts."""
 import unittest
 import test_build_enhancement
+import test_build_peak
 import test_scout_talents
 import test_plan_tree
 
@@ -87,6 +88,47 @@ class BuildTreeTests(unittest.TestCase):
 
 
 class TreeDisplayTests(unittest.TestCase):
+    def test_rejected_cross_keeps_its_reservations_but_never_projects_a_birth(self):
+        test_build_peak.PeakTests.setUp(self)
+        self.vm.execute("""
+            local tree=require("build_tree")
+            local p=goldPolicy()
+            perfect()
+            matter.parents={"P","Z"}
+            local raw={monsters={body,matter},registered={D=true,P=true,Q=true,Z=true}}
+            local held={[body.id]=true,[matter.id]=true}
+            local report={body=body.id,held=held,status="Waiting",detail="Find a better parent",
+                condition={a=body.id,b=matter.id,blocked=true},training={}}
+            p.buildAnchors,p.buildLocks={[body.id]=1},{}
+            local function view()
+                local reports,bound=bp.report(p.builds,raw,db,{policy=p,buildReport={report}},p)
+                local plan=tree.project(raw,db,index,goalD,1,reports[1],bound)
+                local row=require("build_view").model({},raw,db,index,p.builds,reports,bound).rows[1]
+                assert(row.remaining==plan.remaining and row.lowerBound==plan.lowerBound)
+                return plan,row
+            end
+            -- Already at +70 and 10/10. A different parent is still required.
+            for _,plus in ipairs({70,67}) do
+                body.plus=plus
+                local plan,row=view()
+                assert(plan.remaining==1 and plan.lowerBound and not plan.batch,plan.text)
+                assert(plan.rows[1].routePicture.state=="history")
+                assert(plan.rows[1].sections[2].text==report.detail)
+                assert(row.overview.text==report.detail and not row.overview.locked)
+                assert(held[body.id] and held[matter.id])
+            end
+            -- A useful training hold can still draw the verified future pairing.
+            report.condition.blocked,report.training[matter.id]=nil,100
+            assert(view().rows[1].routePicture.state=="later")
+            -- A finished lock takes precedence over a previous blocked scan.
+            report.condition.blocked,report.training=true,{}
+            body.plus=70
+            p.buildAnchors,p.buildLocks={},{[body.id]=1}
+            local done,row=view()
+            assert(done.remaining==0 and not done.lowerBound and row.overview.locked)
+            assert(done.rows[1].routePicture.state=="history")
+        """)
+
     def test_awakening_tree_in_slot_includes_both_branches_then_prunes_owned_path(self):
         test_scout_talents.TalentTasks.setUp(self)
         self.vm.execute("""

@@ -3,16 +3,23 @@
 local tr=require("synth_locale").t
 local M={target="\0build"}
 
-local function active(p)
+local function active(p,raw)
     if not (p and next(p.builds or {})) then return end
+    if next(p.buildAdjustments or {}) then return p end
     local complete={}
     for _,slot in pairs(p.buildLocks or {}) do complete[slot]=true end
     for slot in pairs(p.builds) do if not complete[slot] then return p end end
+    -- The last breeding job can finish before training does. The tracker
+    -- still needs the locked individual's level and seed checklist.
+    for _,m in ipairs(raw and raw.monsters or {}) do
+        local slot=(p.buildLocks or {})[m.id]
+        if slot and m.baseStats and p.builds[slot] and p.builds[slot].focus then return p end
+    end
 end
 
 function M.policy(search)
     local context=search.input and search.input.parentContext
-    return active(context and context.policy or search.policy)
+    return active(context and context.policy or search.policy,search.raw)
 end
 
 local function has(m,tree)
@@ -38,7 +45,7 @@ local function assignBodies(jobs,free)
     for _,m in ipairs(free) do
         local gains
         for i,job in ipairs(jobs) do
-            if not job.pending and m.kind==job.kind then
+            if not m.completed and not job.pending and m.kind==job.kind then
                 gains=gains or {}
                 -- Bodies first, then requested talents, then levels.
                 gains[i]=100000+coverage(job,m)*1000+m.level
@@ -71,15 +78,122 @@ local function assignBodies(jobs,free)
     end
     return result
 end
+M.assignBodies=assignBodies
+
+-- The pair is reserved, but no level will fix this last cross. Bind the
+-- notice to the actual body, even if the native offer lists the mate first.
+local function blockedTask(items,db,body,mate,c)
+    local condition=require("build_condition")
+    local function name(m) return (db.species[m.kind] or {}).name or m.kind end
+    local function parent(m) return name(m)..(m.level and " · Lv."..m.level or "") end
+    local level=body.level and "Lv."..body.level
+    local action=condition.blockedAction(c)
+    local detail="\n"..condition.blockedDetail(c)
+    local brief=name(body).." · "..action..(level and " · "..level or "")
+    items[#items+1]={kind=body.kind,portraitKind=body.kind,uid=body.id,mateUid=mate.id,name=name(body),count=1,
+        mode="build",location=require("build_peak").hint(),action=action,reason=level,
+        brief=brief,text=parent(body).." × "..parent(mate)..detail,
+        blockedDetail=name(body).." × "..name(mate)..detail}
+end
+
+-- Unlike a plain species task, an exact build cannot be paid for by a
+-- second copy. A prepared partner also locks a specific physical monster.
+local function peakTasks(p,slot,m,db,available,charge,items)
+    local peak=require("build_peak")
+    local labels=require("build_peak_text")()
+    local b=p.builds[slot]
+    local c=peak.check(p,slot,m)
+    local name=db.species[m.kind].name
+    local function instruction(action)
+        local level=m.level and "Lv."..m.level
+        local text=name.." · "..action..(level and " · "..level or "")
+        items[#items+1]={kind=m.kind,uid=m.id,name=name,count=1,mode="build",location=peak.hint(),
+            action=action,reason=level,brief=text,text=text}
+    end
+    -- The workshop owns verification, lineage and enhancement progress.
+    -- The field checklist only asks for work the player can do here.
+    if not c.known then return end
+    if not c.breed then
+        local tasks={}
+        if not c.nature then tasks[#tasks+1]=peak.book(b.focus) end
+        if not c.size then tasks[#tasks+1]=labels[9].." → "..b.size end
+        if #tasks>0 and m.trainingNotice then tasks[#tasks+1]=m.trainingNotice end
+        if #tasks==0 and m.baseStats then
+            local g=require("build_growth").project(m,db,b)
+            local action,trained=require("build_progress").training(g)
+            if action and action~="" and not trained then
+                if g.level==100 and g.target then
+                    local quantities={}
+                    for _,r in ipairs(g.target.rows) do
+                        if r.seeds and r.seeds>0 then quantities[#quantities+1]=r.label.." ×"..r.seeds end
+                    end
+                    if #quantities>0 then action=action.." · "..table.concat(quantities," / ") end
+                end
+                tasks[1]=action
+            end
+        end
+        if #tasks>0 then instruction(table.concat(tasks," · ")) end
+        return
+    end
+    if not p.buildMaxPlus or not c.direct then return end
+    local need=peak.complement(b,m,p.buildFamilies)
+    local selected,missing,direct,families,levels=peak.sources(b,m,p.buildFamilies,available,p,slot)
+    if direct and (peak.predict(b,m,selected[1],p.buildFamilies) or -1)<c.goal then return end
+    -- Even ready parents must stay committed to this slot. Charging a
+    -- ready UID updates the reservation ledger without adding a task.
+    if direct then
+        local blocked
+        levels,blocked=require("build_condition").levels(p,slot,m,selected[1],db,levels)
+        if blocked then
+            charge(m,nil,true,0)
+            charge(selected[1],nil,true,0)
+            blockedTask(items,db,m,selected[1],blocked)
+            return
+        end
+    end
+    local estimated=levels and levels.estimated
+    charge(m,nil,nil,levels and levels[1],estimated and estimated[1])
+    for _,other in ipairs(selected) do charge(other,nil,true,levels and levels[2],estimated and estimated[2]) end
+    local function recruit(names,keys)
+        local choices=table.concat(names," / ")
+        local action=tr("按系别捕获","Scout by family")
+        local reason=name.." · "..labels[6].." "..c.goal.."/"..c.goal
+        local text=choices.." × 1 · "..reason
+        -- The tracker matches family keys, never a translated display
+        -- string. Keep alternatives together but bill both required
+        -- grandparent families independently.
+        items[#items+1]={kind="\0bf:"..table.concat(keys,"+"),family=true,familyKeys=keys,
+            name=choices,count=1,mode="required",location=action,action=action,reason=reason,
+            brief=text,text=text}
+    end
+    if #missing>0 then
+        if need then
+            for i,f in ipairs(families) do recruit({missing[i]},{f}) end
+        else recruit(missing,families) end
+    end
+end
 
 -- Add only new work. Keep the checked recipe and its assignments intact;
 -- use a separate ledger for the remaining inventory, shared by all slots.
-function M.append(raw,db,p,route,rows,claims,sections,moleDlc)
-    if not (active(p) and raw and raw.monsters and raw.registered and raw.pairSession) then return end
+function M.append(raw,db,p,route,rows,claims,sections,moleDlc,reports,index)
+    if not (active(p,raw) and raw and raw.monsters and raw.registered and raw.pairSession) then return end
     local owners=claims.owners or {}
     claims.owners,claims.builds=owners,true
     local busy,done,anchor,incoming={},{},{},{}
     for uid,slot in pairs(p.buildLocks or {}) do done[slot],busy[uid]=true,true end
+    -- The finished UID is never a material. Keep its book/size task
+    -- visible even after it is marked as an in-game favorite.
+    for uid,slot in pairs(p.buildAdjustments or {}) do
+        if p.buildLocks[uid]==slot then done[slot],anchor[slot]=nil,uid end
+    end
+    -- A locked UID stays out of the parent pool. Only actual roster stats
+    -- can turn it into a training task. Never count a spare as this UID.
+    for _,m in ipairs(raw.monsters) do
+        local slot=p.buildLocks and p.buildLocks[m.id]
+        if slot and m.baseStats and p.builds[slot] and p.builds[slot].focus then
+            done[slot],anchor[slot]=nil,m.id
+        end
+    end
     for uid,slot in pairs(p.buildAnchors or {}) do anchor[slot],busy[uid]=uid,true end
     for uid in pairs(owners) do busy[uid]=true end
     for uid in pairs(route.held or {}) do busy[uid]=true end
@@ -98,35 +212,86 @@ function M.append(raw,db,p,route,rows,claims,sections,moleDlc)
             incoming[row.species]=(incoming[row.species] or 0)+1
         end
     end
-    local level=p.minLevel or 10
-    local free,byId,training={},{},{}
+    local minimum=p.minLevel or 10
+    local free,byId,training,partners={},{},{},{}
     for _,m in ipairs(raw.monsters) do
         byId[m.id]=m
-        if not busy[m.id] and not (route.blocked or {})[m.id]
-            and not (p.protectTeam~=false and (m.party or m.reserve))
+        if not m.completed and not busy[m.id] and not (route.blocked or {})[m.id]
             and not (p.protectFavorite~=false and m.favorite)
             and not (m.protected and not (m.party or m.reserve or m.favorite)) then
-            free[#free+1]=m
+            if p.protectTeam~=false and (m.party or m.reserve) then
+                partners[#partners+1]=m
+            else free[#free+1]=m end
         end
     end
-    local function charge(m,slot)
+    local function charge(m,slot,partner,threshold,estimated)
         busy[m.id]=true
-        owners[m.id]={target=M.target,slot=slot or m.kind}
+        owners[m.id]={target=M.target,slot=slot or m.kind,partner=partner}
+        local level=threshold or minimum
         if m.level and m.level<level and db.species[m.kind] then
             local name=db.species[m.kind].name
-            local action=tr("练到 %d 级","Train to level %d"):format(level)
+            local action=estimated and ("≈ Lv.%d"):format(level) or tr("练到 %d 级","Train to level %d"):format(level)
             local brief=name.." · Lv."..m.level.." → "..action
             training[#training+1]={kind=m.kind,uid=m.id,name=name,count=1,mode="training",
-                threshold=level,location="",action=action,reason="Lv."..m.level,brief=brief,text=brief}
+                threshold=level,estimated=estimated,location="",action=action,reason="Lv."..m.level,brief=brief,text=brief}
         end
     end
-    local slots={}
+    local slots,anchors,cache={},{},{}
     for i=1,4 do
         local b=p.builds[i]
+        local report=reports and reports[i]
+        -- A verified final pair supersedes the provisional field forecast.
+        local ready=report and report.checkedPair
+        if b and not done[i] and ready and byId[ready.a] and byId[ready.b] then
+            charge(byId[ready.a],nil,true,0)
+            charge(byId[ready.b],nil,true,0)
+            done[i]=true
+        end
+        -- Independent replacement recipes can need two specific parents
+        -- to level up, while the existing body cannot be bred again.
+        local c=report and (report.condition or report.replacement)
+        if b and c and not done[i] then
+            local a,d=byId[c.a],byId[c.b]
+            if a and d and (report.training or c.blocked) then
+                claims.peakTasks=true
+                claims.checkedBuilds=claims.checkedBuilds or {}
+                claims.checkedBuilds[i]={body=report.body,condition=report.condition,
+                    replacement=report.replacement,training=report.training}
+                -- A checked hold reserves both UIDs. Only an explicit
+                -- training goal can ask the player to level either parent.
+                charge(a,nil,true,not c.blocked and report.training[c.a] or 0,c.estimated)
+                charge(d,nil,true,not c.blocked and report.training[c.b] or 0,c.estimated)
+                if c.blocked then
+                    local uid=report.body or anchor[i]
+                    if uid==d.id or uid~=a.id and d.kind==b.species then a,d=d,a end
+                    blockedTask(training,db,a,d,c)
+                end
+                done[i]=true
+            end
+        end
+        -- An assigned anchor already has all requested talents. Its own
+        -- completed copies are unavailable only to other slots.
+        if b and not anchor[i] and db.species[b.species] and (not done[i] or report and report.missingSkills) then
+            -- A parallel talent pair marks the slot as busy, but does not
+            -- satisfy a missing egg or recruit. Refresh just the task text
+            -- if the language or DLC setting changes on this same roster.
+            local missing,leaves=require("build_donors").missing(b,db,index,raw,report,cache)
+            if missing or report and not report.needsScan then
+                claims.checkedBuilds=claims.checkedBuilds or {}
+                claims.checkedBuilds[i]={missingSkills=missing,missingSources=leaves}
+            end
+            if missing then
+                require("scout_talents").waiting(db,missing,leaves,claims)
+                done[i]=true
+            end
+        end
         if b and not done[i] and db.species[b.species] then
             if anchor[i] then
                 local m=byId[anchor[i]]
-                if m then charge(m) end
+                if m then
+                    owners[m.id]={target=M.target,slot=m.kind}
+                    if b.focus then anchors[#anchors+1]={slot=i,body=m} else charge(m) end
+                end
             else slots[#slots+1]={slot=i,kind=b.species,skills=b.skills,owned={}} end
         end
     end
@@ -236,6 +401,18 @@ function M.append(raw,db,p,route,rows,claims,sections,moleDlc)
                 end
             end
         end
+    end
+    -- An exact body or needed talent must never double as another slot's
+    -- flexible family ingredient. Reuse the same paid-UID ledger.
+    for _,entry in ipairs(anchors) do
+        local available={}
+        for _,pool in ipairs({free,partners}) do
+            for _,other in ipairs(pool) do
+                if not busy[other.id] then available[#available+1]=other end
+            end
+        end
+        claims.peakTasks=true
+        peakTasks(p,entry.slot,entry.body,db,available,charge,training)
     end
     if requests[1] then
         for _,item in ipairs(require("route_advice").replacements(inventory(),requests)) do

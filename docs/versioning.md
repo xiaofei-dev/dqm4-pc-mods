@@ -37,6 +37,9 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 007 | 1.0.0 | Game Pace. Place Language above the speed controls on a single page and group dependent options under their switches. |
 | 011 | 1.0.0 | Minimap Explorer. Align marker scaling with the scrolling minimap image. Place Language above both map groups and identify the map on every row. |
 | 020 | 1.0.0 | Synthesis Assist. Check the game's naming and paddock options at search, preview, confirmation and before each pair. Stop if either option cannot be verified. |
+| 011 | 1.0.3 | Game Pace. Follow the game in Auto and keep a manual language until Auto is selected. |
+| 010 | 1.0.2 | Game Pace. Follow the game's text language by default. Keep a separate choice in General until the game language changes. |
+| 009 | 1.0.1 | Game Pace. Keep local Fast playback through battle results, the Online Master wheel and its prize popup. |
 | 008 | 1.0.0 | Game Pace. Restore Running, Tempo and Scouting tabs and move Language to General. |
 | 012 | 1.0.0 | Minimap Explorer. Restore Minimap and Area map tabs and move Language to General. |
 | 021 | 1.0.0 | Synthesis Assist. Check the active parent screen before handling shortcuts. Ignore stale rooms and avoid scanning the entire interface in the field. |
@@ -88,6 +91,30 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 067 | 2.0.5 | Synthesis Assist. Protect both parents of locked pairs during cleanup. Count a pending shared birth once across goals and list the talents that exceed the three available slots. |
 | 068 | 2.0.6 | Synthesis Assist. Show living offspring for completed lineages, prioritize immediate X entries, and keep talent conflicts from restarting a four-grandparent recipe. Add a separate preview for a final pair and allow safe same-species enhancements on incomplete routes. |
 | 073 | 2.0.11 | Synthesis Assist. Show the projected roster total alongside each talent gain and loss in the batch review. Highlight talents that would drop to zero. |
+| 093 | 3.0.0 | Synthesis Assist. Calculate the attainable pedigree per species and stat. Preview each team member’s remaining crosses, protect both branches, and track books and level 100 seed costs separately. |
+| 094 | 3.0.1 | Synthesis Assist. Rank eligible parents by the six predicted seed costs, preview the offspring before confirmation and group saved slot details around the next step. |
+| 095 | 3.0.2 | Synthesis Assist. Use live drop targets, expose slot removal and lineage editing, handle reviewed favourite parents and tolerate missing text wrapping methods. |
+| 096 | 3.0.3 | Synthesis Assist. Inspect a preset member before placing it, group build details into three tabs, drag entire teams, recover offspring cards and reduce redundant search work. |
+| 097 | 3.0.4 | Synthesis Assist. Stabilize Monsterpedia rows and actions across filters, align monster search controls and keep build, talent and pair details in place. |
+| 098 | 3.0.5 | Synthesis Assist. Keep actions and detail panes in place across selections and filters. Add controller slot moves, improve compact stat tables and clear old input after focus loss. |
+| 099 | 3.0.6 | Synthesis Assist. Reuse verified plans after map travel. Pause individual builds for missing talent sources and keep independent talent synthesis available. |
+| 100 | 3.0.7 | Synthesis Assist. Plan outside the synthesis room, prepare a checked index, train parents for better starting stats, fix drops and improve progress cards. |
+| 113 | 3.2.9 | Synthesis Assist. Keep manual languages until Auto is selected and sync after the game loads. |
+| 112 | 3.2.8 | Synthesis Assist. Staged rebuilds, alternative parents, seed guidance and localized guide corrections. |
+| 111 | 3.2.7 | Synthesis Assist. Unified Reserves tab, fixed priority switches and focus recovery for the item list. |
+| 110 | 3.2.6 | Synthesis Assist. Per-monster comparison badges, item feedback and explicit same-slot parent rebuilds. |
+| 109 | 3.2.5 | Synthesis Assist. Preserve single clicks across F6 focus changes while discarding input from covered windows. |
+| 108 | 3.2.4 | Synthesis Assist. Show talent, training and equipped gear badges for each recommended member. Keep help, priority and editor highlights in sync and show the running version. |
+| 107 | 3.2.3 | Synthesis Assist. Align monster tabs, keep selection and details together, refresh field tasks and check alternative parents against the seed budget. |
+| 106 | 3.2.2 | Synthesis Assist. Estimate training levels, apply six-stat seed budgets, retry completed builds and refresh field tasks. Recover F6 input and clear drag state on release. |
+| 105 | 3.2.1 | Synthesis Assist. Save field guide visibility from F2 or a one-second L3 hold. Keep both net talent columns and show reserve costs in the same review. |
+| 104 | 3.2.0 | Synthesis Assist. Use items on an owned monster, train verified builds in saved talent order and check postgame size and personality supplies. Hold L3 for one second to open. |
+| 103 | 3.1.0 | Synthesis Assist. Keep completed monsters locked across plan changes, add existing individuals and compare same-species team builds. |
+| 102 | 3.0.9 | Synthesis Assist. Follow the pointer with a portrait, unify drop coordinates and keep a single build selection. |
+| 101 | 3.0.8 | Synthesis Assist. Add four endgame teams, review presets from a shared catalog and align names, portraits, costs and stats across languages. |
+| 092 | 2.8.1 | Synthesis Assist. Show remaining syntheses on the list, target, plan tree and selected pair. Account for shared donors, available lineage partners, scouting shortcuts and protected talents. |
+| 091 | 2.8.0 | Synthesis Assist. Verify lineage and enhancement before locking builds. Separate book and size tasks and show six stats, level 100 gaps and predicted ancestry per slot. |
+| 090 | 2.7.0 | Synthesis Assist. Target one stat per build, plan two generations of lineage and verify personality, size and enhancement. Add stat comparisons and innate trait details. |
 | 089 | 2.6.2 | Synthesis Assist. Stabilize list layouts and detail selection across menus. Restore scroll positions and gamepad focus after review and help. |
 | 088 | 2.6.1 | Synthesis Assist. Drop individual team members directly into slots, move or swap builds and stabilize talent lists during navigation. |
 | 087 | 2.6.0 | Synthesis Assist. Add Monsterpedia goals at every rank, multi-rank filters and a spoiler prompt for the Monsters tab. |
@@ -113,6 +140,10 @@ Game Pace, Minimap Explorer and Synthesis Assist ship independently. Each mod us
 | 015 | 1.0.2 | Minimap Explorer. Distinguish refillable wooden chests with square cross-braced crates on both maps, including the fallback markers. |
 | 016 | 1.0.3 | Minimap Explorer. Check the displayed floor before merging duplicate chest markers when two floors are loaded. |
 | 017 | 1.0.4 | Minimap Explorer. Keep observed medal positions across streaming. Use the F7 medal filter to distinguish verified rewards, pending rolls and live disguised chests. |
+| 022 | 1.0.9 | Minimap Explorer. Preserve an independent manual language across game language changes. |
+| 021 | 1.0.8 | Minimap Explorer. Match the menu and status messages to the game's text language. Keep a separate choice in General until the game language changes. |
+| 020 | 1.0.7 | Minimap Explorer. Match postgame pots to their own room and filter empty or unknown pots on both maps by default. |
+| 019 | 1.0.6 | Minimap Explorer. Recover live searchable pots during area loading and clear the player arrow at close range. |
 | 018 | 1.0.5 | Minimap Explorer. Highlight medal checks by default on both maps. Choose the opening filter in General. |
 
 Builds 000 and 001 were numbered retrospectively. A copy of the original 1.0.0 archive can share a filename with a newer build. The [release audit](release-audit.md) identifies the current downloads.

@@ -53,7 +53,7 @@ class PadFocusTests(unittest.TestCase):
 
     def test_filtered_card_does_not_inherit_focus_from_hidden_owner(self):
         self.vm.execute("""
-            for _,key in ipairs({'details','field:copies','teamGuideUrl','teamSkills1','skill1'}) do
+            for _,key in ipairs({'details','field:copies','teamGuideUrl','teamSkills1','skill1','buildSwap','buildSections'}) do
                 local state={model={screen='builds',key='builds',teamBrowser=true},selected='old'}
                 local first=menu(state)
                 local controls=row(first,key,2)

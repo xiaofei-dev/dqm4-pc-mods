@@ -247,6 +247,23 @@ local function move(marker, x, y, scale, angle, moving, anchorWidth, anchorHeigh
     end
 end
 
+-- Keep a nearby pot visible beside the native player arrow. Shift only the
+-- minimap glyph, on its original bearing, never the saved/map coordinates.
+local function miniPosition(c,r,padding,project)
+    local x,y=project(c,r.x,r.y,r.z,padding,r)
+    if x and y and c.cx and c.cy and (r.sprite=="pot" or r.sprite=="barrel") then
+        local dx,dy=x-c.cx,y-c.cy
+        local clearance=math.min(c.radius-padding,c.radius*0.10+padding)
+        local d2=dx*dx+dy*dy
+        if clearance>0 and d2<clearance*clearance then
+            if d2<0.0001 then return c.cx,c.cy-clearance end
+            local scale=clearance/math.sqrt(d2)
+            return c.cx+dx*scale,c.cy+dy*scale
+        end
+    end
+    return x,y
+end
+
 local function drawMini(state,c,records,project,tree)
     local baseScale=MINIMAP_ICON_SCALE*(c.pinScale or 1)*math.max(1,math.min(2,c.radius/180))
     state.epoch=state.epoch+1
@@ -255,7 +272,7 @@ local function drawMini(state,c,records,project,tree)
         local name=icons.name(r)
         local scale=baseScale*emphasis(name,false)
         local padding=ICON_RADIUS*scale
-        local x,y=project(c,r.x,r.y,r.z,padding,r)
+        local x,y=miniPosition(c,r,padding,project)
         if x and y then
             local id=r.placementId or r.id or r
             local m=state.byId[id]
@@ -303,7 +320,7 @@ local function reposition(state,c,project)
     if #state.tracked==0 or not valid(state.layer) then return end
     for _,m in ipairs(state.tracked) do
         local r=m.record
-        local x,y=project(c,r.x,r.y,r.z,m.padding,r)
+        local x,y=miniPosition(c,r,m.padding,project)
         if x and y then
             if not m.shown then
                 m.icon:SetVisibility(HIT_TEST_INVISIBLE)

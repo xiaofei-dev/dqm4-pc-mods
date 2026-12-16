@@ -2,11 +2,14 @@
 -- consume a parent. A slot number is an identity even for identical builds.
 local tr=require("synth_locale").t
 local roster=require("build_roster")
+local peak=require("build_peak")
 local graph=require("species_route_graph")
 local reserves=require("reserve_view")
 local parents=require("parent_policy")
 local M={}
 local grades={"G","F","E","D","C","B","A","S","X"}
+local removeLabels={["zh-Hans"]="移除",["zh-Hant"]="移除",en="Remove",ja="解除",
+    ko="해제",de="Entfernen",fr="Retirer",it="Rimuovi",es="Quitar"}
 
 local function name(rows,id)
     local item=rows[id]
@@ -30,15 +33,46 @@ local function valid(item,db)
     return roster.copy({item},db)~=nil
 end
 
+-- Only the individual shown on this finished slot can be requested.
+-- Favorite consent still belongs to the subsequent batch review.
+function M.optimize(state,action,id,builds,raw,report)
+    if not validSlot(id) or state.draft or not builds[id] then return end
+    local result=report and report[id]
+    local item=roster.copy({builds[id]})[1]
+    if action=="cancelOptimizeBuild" then
+        if not item.redo or result and result.finished then return end
+        item.redo,item.rework,item.fresh=nil,nil,nil
+    elseif action=="freshBuild" then
+        if not item.rework or result and result.finished then return end
+        item.fresh,item.rework=item.rework,nil
+    elseif action=="optimizeBuild" and result and result.finished then
+        for _,m in ipairs(raw.monsters) do
+            if m.id==result.body and m.kind==item.species and m.completed and m.completionToken
+                and not m.completionUnverified and not require("build_rework").slot(builds,m) then
+                item.rework,item.fresh=m.completionToken,nil
+                item.redo={[item.rework]=true}
+                break
+            end
+        end
+        if not item.rework then return end
+    else return end
+    state.slot,state.browseTeam,state.notice=id,nil,nil
+    return replace(builds,id,item)
+end
+
 function M.action(state,action,id,values,builds,db,index)
     if action=="builds" then
-        state.slot,state.draft,state.pickSpecies=nil,nil,nil
+        state.slot,state.draft,state.pickSpecies,state.pickPeak=nil,nil,nil,nil
         state.browseTeam,state.notice=nil,nil
         return "refresh"
     end
     local draft=state.draft
     if action=="buildBack" then
         if not draft then return "back" end
+        if state.pickPeak then
+            state.pickPeak=nil
+            return "refresh"
+        end
         -- Cancelling Change monster returns to the in-progress talent edit.
         -- A completely new slot has no previous monster to go back to.
         if state.pickSpecies and draft.species then
@@ -76,24 +110,41 @@ function M.action(state,action,id,values,builds,db,index)
         end
         if not validSlot(id) then return end
         local existing=builds[id]
-        if action=="buildEdit" then
+        if action=="buildEdit" or (action=="buildLineage" and existing) then
             state.slot,state.pickSpecies=id,not existing
+            state.pickPeak=action=="buildLineage" or nil
             state.draft=existing and roster.copy({existing})[1] or {skills={}}
+            -- Editing a target requires fresh consent to consume a completed parent.
+            if state.draft.rework or state.draft.fresh then state.draft.rework,state.draft.redo,state.draft.fresh=nil,nil,nil end
             return "refresh"
         elseif action=="buildCopy" and existing and freeSlot(builds) then
             state.slot=freeSlot(builds)
-            return replace(builds,state.slot,existing)
+            local copy=roster.copy({existing})[1]
+            copy.redo,copy.rework,copy.fresh=nil,nil,nil
+            return replace(builds,state.slot,copy)
         elseif action=="buildDelete" and existing then
             state.slot=id
             return replace(builds,id)
         end
         return
     end
+    if state.pickPeak then
+        if action=="buildSetPeak" and math.type(id)=="integer" and id>=1 and id<=12 then
+            draft.focus,draft.size=(id-1)%6+1,id>6 and "L" or "S"
+            state.pickPeak=nil
+            return "refresh"
+        end
+        return
+    end
     if action=="buildPick" and state.pickSpecies and roster.playable(db,id) then
+        if id~=draft.species then draft.redo,draft.rework,draft.fresh=nil,nil,nil end
         draft.species,state.pickSpecies=id,false
         return "refresh"
     elseif action=="buildChange" and not state.pickSpecies then
         state.pickSpecies=true
+        return "refresh"
+    elseif action=="buildPeak" and not state.pickSpecies then
+        state.pickPeak=true
         return "refresh"
     elseif not state.pickSpecies then
         local pos=position(draft.skills,id)
@@ -104,21 +155,25 @@ function M.action(state,action,id,values,builds,db,index)
             table.remove(draft.skills,pos)
             return "refresh"
         elseif action=="buildSave" and validSlot(state.slot) and valid(draft,db) then
+            -- Keep an inferred role responsive to talent edits until save.
+            -- Never silently replace an explicit player or preset choice.
+            if not draft.focus then draft.focus,draft.size=peak.default(draft,db) end
             state.draft,state.pickSpecies=nil,nil
             return replace(builds,state.slot,draft)
         end
     end
 end
 
-local function slots(model,state,db,builds,report,inventory,raw,index,policy)
+-- The field index can finish while the original browser remains open.
+-- Reproject the four saved slots without rematching the entire team catalog.
+function M.projectSlots(raw,db,index,builds,report,policy,previous,inventory)
+    local rows={}
+    inventory=inventory or require("build_availability").snapshot(raw)
     local available=freeSlot(builds)
+    local byId={}
+    for _,monster in ipairs(raw.monsters) do if monster.id then byId[monster.id]=monster end end
     local empty=tr("空槽位","Empty slot")
-    local help=tr("每个槽位制作一只怪物，可重复选择同一种。先安排未解锁的 X 级图鉴，再制作毕业怪物。",
-        "Each slot is one monster. You can repeat a species. Missing X-rank entries take priority over builds.")
-    model.description=help
-    model.selectedId=state.slot or state.browseTeam
-    model.columns={{label=tr("制作槽位","Build slot")},{label=tr("当前进度","Progress"),width=168}}
-    local any=false
+    local any,cache=false,{}
     for n=1,4 do
         local item=builds[n]
         local title="#"..n.."   "..(item and name(db.species,item.species) or empty)
@@ -128,13 +183,46 @@ local function slots(model,state,db,builds,report,inventory,raw,index,policy)
         if item then
             any=true
             local result=report and report[n]
+            local old=result and result.finished and byId[result.body]
+            row.canOptimize=(not policy or policy.buildsEnabled~=false) and old and old.completed and old.completionToken~=nil and not old.completionUnverified or false
+            row.optimizing=item.redo~=nil and not (result and result.finished)
+            row.freshMode=item.fresh~=nil
+            row.canStartFresh=row.optimizing and item.rework~=nil
+            local alt=result and result.freshAlternative
+            if row.canStartFresh and alt and byId[alt.a] and byId[alt.b] then
+                row.freshAlternative=name(db.species,byId[alt.a].kind).." × "..name(db.species,byId[alt.b].kind)
+            end
+            local plan=require("build_tree").project(raw,db,index,item,n,result,policy,cache)
+            result=plan.waiting or result
             local missing=require("build_availability").missing(inventory,db,item.species)
             local status=result and result.status or missing and missing.status or tr("待扫描","Scan needed")
-            row.cells[1]={text=status,short=result and result.short,role=not result and missing and "gold" or "accent"}
+            row.cells[1]={text=status,short=result and result.short,role=(plan.waiting or not result and missing) and "gold" or "accent"}
             if missing and result and result.status~=missing.status then
                 row.heading=title.." · "..missing.status
             end
+            if row.optimizing then
+                row.cells[1].short=result and result.reworkPaused and result.short or require("build_rework").label()
+                row.cells[1].role="gold"
+            end
             row.portraitKind=item.species
+            local body=byId[plan.currentId]
+            if not body and not plan.batch then
+                body=result and result.body and byId[result.body] or policy and policy.buildBodies and policy.buildBodies[n]
+            end
+            row.card=require("build_card").make(item,db,body,policy and policy.buildSeedMode)
+            if row.card and row.optimizing then
+                -- A rebuild pauses automatic item use on the locked parent.
+                row.card.trainingNotice=nil
+            elseif row.card and body and body.completed then
+                row.card.trainingNotice=require("training_items").hint(raw,body,item)
+            end
+            if row.card then
+                local progress=require("build_progress")
+                row.card.status=progress.status(row.card,result and result.finished)
+                if item.focus and result and result.finished and not result.adjust and row.card.growth then
+                    row.cells[1].short=progress.copy()[row.card.trained and 2 or 1]
+                end
+            end
             local talents={}
             for i,id in ipairs(item.skills) do talents[i]={skill=id,text=name(db.skills,id)} end
             row.sections={
@@ -144,18 +232,74 @@ local function slots(model,state,db,builds,report,inventory,raw,index,policy)
             row.detailActions={{id="buildCopy",label=tr("复制方案","Duplicate"),disabled=not available},
                 {id="buildDelete",label=remove,destructive=true,confirmLabel=remove,confirmTitle=remove,
                  confirmText=title.."\n"..tr("移除后不再为此方案保留材料。","Removing this build releases its ingredients.")},
-                {id="buildPlan",label=tr("方案树","Plan tree")}}
-            local plan=require("build_tree").project(raw,db,index,item,n,result or missing,policy)
-            row.remaining=plan.remaining
+                {id="buildPlan",label=tr("方案树","Plan tree")},
+                {id="buildLineage",label=peak.hint().." · "..require("build_peak_text")()[6]}}
+            -- A row-level shortcut, with the same slot-specific confirmation
+            -- as the management action. Only the saved plan is released.
+            row.actions[2]=row.detailActions[2]
+            row.actions[2].shortLabel=removeLabels[require("synth_locale").current()] or removeLabels.en
+            row.remaining,row.lowerBound,row.scanned=plan.remaining,plan.lowerBound,plan.scanned
+            row.estimate=plan.text
             local progress=row.sections[2]
-            progress.estimate=plan.remaining and plan.text or nil
+            progress.estimate=plan.text
             progress.estimateNote=plan.remaining and plan.note or nil
-            progress.buildSources=plan.hints
+            progress.buildSources={table.unpack(plan.hints or {})}
+            table.insert(progress.buildSources,{label=peak.hint(),text=row.card and row.card.goal or peak.detail(item,db)})
+            if row.card and row.card.growth then row.sections[#row.sections+1]=row.card.growth end
+            if row.card then
+                row.overview=require("build_overview").summary(row,item,db,result,policy,plan,byId)
+            end
+            -- build_teams appends the static profile after the forecast.
+            row.profileStart=#row.sections+1
+            local old=previous and previous[n]
+            if old and old.profileStart and old.portraitKind==item.species then
+                for i=old.profileStart,#old.sections do row.sections[#row.sections+1]=old.sections[i] end
+            end
         end
-        model.rows[n]=row
+        rows[n]=row
     end
+    return rows,any,byId
+end
+
+local function slots(model,state,db,builds,report,inventory,raw,index,policy)
+    model.description=tr("每个槽位制作一只怪物，可重复选择同一种。先安排未解锁的 X 级图鉴，再制作毕业怪物。",
+        "Each slot is one monster. You can repeat a species. Missing X-rank entries take priority over builds.")
+    model.selectedId=state.slot or state.browseTeam
+    model.columns={{label=tr("制作槽位","Build slot")},{label=tr("当前进度","Progress"),width=168}}
+    local any
+    model.rows,any=M.projectSlots(raw,db,index,builds,report,policy,nil,inventory)
     require("build_teams").append(model,db,any,state,builds,inventory,raw.monsters)
+    if model.teamBrowser and raw.registered then
+        -- One forecast on demand for the selected recommendation. It gets
+        -- its own bindings, never the four saved slots' locks or settings.
+        model.teamForecast=function(row)
+            if not row or not row.team or row.forecast then return end
+            local items=require("build_teams").apply(row.id,db)
+            if not items then return end
+            local report,bound=require("build_planner").report(items,raw,db,nil,policy or {},policy and policy.moleDlc)
+            local values,cache={},{}
+            for slot,member in ipairs(items) do
+                local plan=require("build_tree").project(raw,db,index,member,slot,report[slot],bound,cache)
+                local part=row.sections[slot+1]
+                part.estimate=plan.text
+                -- Reuse this forecast for the read-only tree. The planner
+                -- can prefer a protected copy or a different parent, so it
+                -- must not replace the portrait's own stats and gear.
+                part.plan=plan
+                local result=plan.waiting or report[slot] or {}
+                part.report={status=result.status,detail=result.detail}
+                values[slot]="#"..slot.."  "..require("synthesis_count").short(plan)
+            end
+            row.forecast=values
+        end
+    end
     model.actions={{id="buildBack",label=tr("返回预览","Back to preview")},{id="buildSearch",label=tr("预览制作","Preview builds"),disabled=not any}}
+    if state.buildsEnabled==false then
+        local t=require("reserve_controls").words()
+        model.actions[2]={id="reserveBuild",label=t[10]}
+        model.description=t[9].." · "..t[8]
+        model.memberHint=model.description
+    end
 end
 
 local function species(model,state,raw,db)
@@ -195,19 +339,50 @@ local function species(model,state,raw,db)
     end)
 end
 
+local function requirements(model,state,db)
+    local draft=state.draft
+    local focus,size=peak.default(draft,db)
+    local labels=require("build_peak_text")()
+    model.key,model.queryable,model.pageSize="buildPeak",false,12
+    model.selectedId=focus and focus+(size=="L" and 6 or 0)
+    model.columns={{label=peak.hint().." · "..labels[6]}}
+    model.actions={{id="buildBack",label=tr("取消","Cancel")}}
+    local title=slotTitle(state.slot).."  ·  "..name(db.species,draft.species)
+    for id=1,12 do
+        local target={species=draft.species,skills=draft.skills,focus=(id-1)%6+1,size=id>6 and "L" or "S"}
+        local short=target.size.."  "..labels[1][target.focus].." · "..labels[2][target.focus]
+        local card=require("build_card").make(target,db)
+        if card then short=short.."  ·  "..labels[6].." "..card.goalScore.."/"..card.goalScore end
+        if card and card.warning then short=short.."  !" end
+        model.rows[id]={id=id,label=short,heading=title,portraitKind=draft.species,
+            card=card,
+            cells={},facets={selected=id==model.selectedId},
+            sections={{label=peak.hint().." · "..labels[6],text=peak.detail(target,db),mark="target"}},
+            actions={{id="buildSetPeak",label=tr("选择","Select")}}}
+    end
+end
+
 local function skills(model,state,raw,db,index)
     local draft=state.draft
     model.key="buildSkills"
     model.buildSkills=true
+    local focus,size=peak.default(draft,db)
+    local l=require("build_peak_text")()
+    local goal=peak.goalScore({species=draft.species,focus=focus},peak.families(db))
+    local lineage=l[6].."  "..l[1][focus].." "..goal.."/"..goal.." · "..size
+    model.memberHint=peak.hint().." · "..peak.title(draft,db)
+    model.description=peak.detail(draft,db)
     local held=parents.stock(raw.monsters)
     model.hintData.stock=held
     model.searchHint=tr("选择 1 至 3 条技能","Choose 1–3 talents")
     model.columns={{label=tr("技能","Talents")},{label="SP",width=50},{label=tr("持有","Owned"),width=50}}
     model.buildHeader={slot=slotTitle(state.slot),name=name(db.species,draft.species),portraitKind=draft.species,choices={}}
+    model.buildHeader.lineage=lineage
     for i,id in ipairs(draft.skills) do
         model.buildHeader.choices[i]={id=id,label=name(db.skills,id)}
     end
     model.actions={{id="buildBack",label=tr("取消","Cancel")},{id="buildChange",label=tr("更换怪物","Change monster")},
+        {id="buildPeak",label=peak.hint().." · "..l[6]},
         {id="buildSave",label=tr("保存方案","Save build"),disabled=not valid(draft,db)}}
     for id in pairs(db.skills) do
         if roster.talent(db,id) then
@@ -226,9 +401,10 @@ end
 
 function M.model(state,raw,db,index,builds,report,policy)
     local model={screen="builds",key="builds",title=tr("毕业制作","Monster builds"),rows={},queryable=state.draft~=nil,
-        hintData={db=db,index=index}}
+        monsterCatalog=db,hintData={db=db,index=index}}
     if not state.draft then slots(model,state,db,builds,report,require("build_availability").snapshot(raw),raw,index,policy)
     elseif state.pickSpecies then species(model,state,raw,db)
+    elseif state.pickPeak then requirements(model,state,db)
     else skills(model,state,raw,db,index) end
     return model
 end

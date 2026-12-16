@@ -1,20 +1,22 @@
 # Ultimate Synthesis Assist - Endgame Monster Builds
 
-**2.6.2 build 089.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
+**3.2.9 build 113.** Once you're familiar with standard synthesis, check the [required game settings](#required-game-settings) and try one pair first.
 
-To breed a monster with a specific set of talents, open **Monsters → [Monster builds](#monster-builds)**. You can plan up to four individuals, including several of the same species. Choose up to three talent trees for each build or edit one of 18 co-op, PvE and PvP teams. **Before confirming, check F9 for any reserved co-op talents the batch would use up.**
+To plan up to four individuals, including several of the same species, open **Monsters → [Monster builds](#monster-builds)**. Start with one of 22 co-op, PvE and PvP teams or choose each monster's talents, primary stat and size. Check the [build requirements](#build-requirements) for the matching personality, lineage and enhancement. **Before confirming, check F9 for any reserved co-op talents the batch would use up.**
 
 To work toward a specific entry, choose a goal under **Monsters**, scan with **F6** and inspect the [plan tree](#plan-tree). X goals lock their assigned ingredients automatically. For other ranks you can choose **Lock tree**. In the field, press **F6** to see the next [scouting tasks](#scouting-guide). For large recipes, the guide shows up to 100 catches at a time.
 
 Save manually before each batch. Confirming synthesis consumes the selected parents and spends the listed SP, so check the preview and [batch totals](#batch-review) first. [How to restore a save](#restore-a-save)
 
-Open standard synthesis and leave both parent slots empty. Press **F6** or click and release the left stick (**L3**) to search. The preview opens automatically when results are ready and both slots are empty. Searching and previewing spend no points or parents.
+Open standard synthesis and leave both parent slots empty. Press **F6** or hold the left stick (**L3**) alone for one full second to search. The preview opens automatically when results are ready and both slots are empty. A search consumes no parents. A verified completed monster may receive SP and postgame items during the refresh. Review [automatic training](#use-items-and-train-a-completed-monster) before searching.
 
 For other goals outside an active X route, if a pair cannot pass on a protected talent, check the goal details for the minimum copy count or the three-slot limit. The scouting checklist can suggest catching an intermediate monster to skip the blocked step, including in a four-grandparent recipe. Scan again after recruiting it. Your updated roster, parent filters and the game's offspring offers determine which steps can run.
 
-During route planning the display shows the pass and the total number of checks across passes. The number of possible alternatives is unknown. Press **F8** or **L3** to cancel the search.
+During route planning the display shows the pass and the total number of checks across passes. The number of possible alternatives is unknown. Press **F8** to cancel the search. On a controller, release **L3** and tap it again to cancel.
 
 Use the arrow beside **Select all** for the evolution and endgame selection actions. The category tabs change only the visible list. **Parents & SP** shows both parents, spending and inheritance sources.
+
+Click once to select a row or open a tab. If you switch out of the game or open F4 while holding the mouse button, release it before clicking again.
 
 The glass preview shows the two parents under each offspring. Click the check mark to include or exclude a pair. Select the row to inspect its inherited talents and SP. Open the parent breakdown to see how the planned spending splits between the parents. **Dark** and **Light** switch the cards for this game session.
 
@@ -23,10 +25,12 @@ In the route diagram, solid lines show this batch and dashed lines show later st
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-2.6.2.zip` here, alongside the existing `DragonQuestMonsters4` folder.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Synthesis-Assist-3.2.9.zip` here, alongside the existing `DragonQuestMonsters4` folder.
 3. Check that `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/SynthesisAssist/Scripts/main.lua` exists. Start the game and press **F4** outside battle to check that **Synthesis Assist** appears in Mod Hub.
 
 ### Update or remove
+
+**Upgrading a team from before 3.0?** Check **Edit build → Build requirements** for each saved slot. Older builds inherit the primary stat and size of the first preset member with the same species and talents in any order. Otherwise the assistant selects size S and uses the first stat booster, falling back to the species' best-ranked base stat. A previously completed build may need more work. Existing in-game favorites stay marked.
 
 **Upgrading from 2.0.4 or Smart Batch Auto Synthesis?** Close the game, extract the new ZIP over the game folder and replace matching files. Keep your existing settings. Mod Hub still lists **Synthesis Assist**. Open **Monsters → Monster builds** to start a team.
 
@@ -59,25 +63,28 @@ Open **F4 → Mod Hub → Synthesis Assist**. **Mod active** enables the assista
 
 | Setting | Default | Action |
 | --- | --- | --- |
-| **Find pairs / Refresh tasks** | **F6** | Refresh the scouting guide in the field. At empty parent selection, start a background search for pairs. Review and confirm the result before synthesis starts. |
+| **Find pairs / Refresh tasks** | **F6** | Open plans and refresh tasks outside empty parent selection. At empty parent selection, start a background search for pairs. Review and confirm the result before synthesis starts. |
 | **Last batch key** | **F5** | Check completed, skipped and unverified pairs. Viewing the record never resumes a batch. |
 
-When you control your character in the field or a dungeon, **F6** refreshes and shows the scouting guide for your saved goals. Remapping this shortcut changes it in both places. Press **F2** to hide or show the guide. **F8** still cancels an active search or stops the remaining pairs during a batch.
+With a loaded paddock, **F6** opens the planning window and refreshes scouting and training tasks. After spoiler consent, it opens your saved builds. Select **Tasks** for the list. Only empty parent selection can start a batch. On other screens the assistant can prepare a search index in the background. It checks the save, roster and rules again at parent selection before reusing results. Remapping this shortcut changes it in both places. In the field, use the keyboard shortcut to open plans. Hold **L3** alone for one full second or press **F2** to show or hide the task list. Both save your choice in **F4 → Synthesis Assist → Scouting guide → Keep scouting guide visible**. **F8** still cancels an active search or stops the remaining pairs during a batch.
 
 **F6** and **F5** are the defaults throughout this guide. The in-game labels follow your current shortcuts. Choose from **F1**, **F5**, **F6**, **Pause** and **Num 0–9** where available. Each list leaves out the key assigned to the other action. To swap the shortcuts, assign one action a spare key first. Avoid keys used by other mods.
 
 | Main tab | What to do here |
 | --- | --- |
 | **Pairs** | Review parents, offspring and inheritance. Exclude individual pairs and inspect batch totals. |
-| **Pairing rules** | Set parent filters and reorder synthesis priorities. |
-| **Talents** | Choose a talent goal, inspect breeding steps, set copy reserves and manage locked parents. |
-| **Monsters** | Choose entries from all nine ranks, inspect plan trees, manage route reserves and plan [monster builds](#monster-builds). |
+| **Pairing rules** | Set parent filters, switch reserves on or off and reorder ordinary pair criteria. |
+| **Talents** | Choose a talent goal and inspect breeding steps. |
+| **Monsters** | Choose entries from all nine ranks, inspect plan trees, manage completed monsters and plan [monster builds](#monster-builds). |
+| **Reserves** | See which route holds each monster, set talent minimums and review locked parents. |
 
 Choose **Guide** or press **View** to open the guide for the current tab. Select a topic with the D-pad or **PgUp/PgDn**. **Gamepad** covers controls and text entry. Press **B** or **F8** to return with your selection and unsaved edits intact.
 
 Progress appears at the top center. You can browse monsters and inspect parents while the search runs. **B** still belongs to the game. If you have a parent selected or Mod Hub open when the search finishes, return to empty parent selection and close Mod Hub to see the preview. Press **F8** to cancel a search, or use **L3** at empty parent selection while searching. Leaving synthesis discards the search. A changed roster, Monsterpedia or pairing configuration requires a fresh search.
 
 Use **Previous** and **Next** below a paged list. Drag a window edge to fit more rows. The details pane scrolls separately. Selecting another row on the same page keeps the list in place. Closing the guide restores your selection and scroll position.
+
+The three Monsterpedia lists share one compact row layout. The second line shows progress or family information. A larger portrait stays in the detail header. The footer keeps the pair preview, plan tree, goal action and scan in the same order even when an action is unavailable. In Monster builds, switch between a slot, a team and a member without losing the detail tabs. In Talents, the copy editor sits below the main actions.
 
 If a scan finds no pairs, the **Pairs** tab shows why. **Eligible parents** counts monsters that passed the filters. **Build & dex reserves** covers the entire roster, including monsters still in training. The report shows the overlap, reasons for unpaired parents and any blocked goals. Adjust your filters or add missing ingredients, then choose **Search again**.
 
@@ -95,14 +102,14 @@ Gamepad controls are on by default. To change the setting, open **F4 → Mod Hub
 
 | Control | Action |
 | --- | --- |
-| **L3** | Center both sticks and press the left stick alone. In the field, tap to refresh or hold for 0.8 to 3 seconds and release to hide or show the guide. At standard parent selection with both slots empty, release within 1.2 seconds to search, cancel a running search or open ready results. R3 stays available to the game. |
+| **L3** | Center both sticks, then hold L3 alone for one full second. In the field, this shows or hides the task list and saves the setting. Use the keyboard shortcut (default **F6**) to open plans. With both parent slots empty, the hold starts a search. Release and tap L3 again to cancel a running search. A hold triggers only once. |
 | **LB / RB** | Switch main tabs. |
 | **LT / RT** | Switch subtabs within the current tab. |
 | **D-pad / left stick** | Move the selection. Press **A** on a number to edit it, then left or right to change it by 1. Press **A** or **B** to finish editing. Where available, select **-10** or **+10** for larger changes. |
 | **Right stick** | Scroll the details pane. |
 | **A** | Activate the highlighted control or enter text in the search box. |
 | **B** | Go back. During synthesis, request a stop for the remaining pairs. The assistant still checks a pair already submitted. |
-| **X** | Include or exclude the highlighted pair. In **Monster builds**, use the action beside the highlighted slot, species or talent. |
+| **X** | Include or exclude the highlighted pair. In **Monster builds**, use the action beside the highlighted slot, species, talent or build requirement. |
 | **Y** | Show or hide a tip for the highlighted control or talent. |
 | **Menu** | Open the [batch review](#batch-review) for selected pairs without spending points or consuming parents. |
 | **View** | Open the guide. |
@@ -149,7 +156,10 @@ Keep the game running. **F8** stops future pairs and lets an already submitted p
 - In paddock cleanup, the report shows how many parents the plan uses and why the others were left out. Each unused parent counts once. Possible reasons include a future recipe, the SP gap, no suitable result, a partner already committed, a loss of endgame talents or a batch constraint. These counts describe the original plan before manual exclusions.
 - Many combinations can involve the same parent. Four offers that all need one monster can produce only one pair. The planner also checks the whole batch against reserves. The pair counter shows selected pairs out of planned pairs. It does not claim a maximum.
 - After inheritance checks, cleanup tries to free occupied partners by rearranging up to three existing pairs at a time. Each successful attempt at this stage adds one pair. The assistant checks the whole batch again and keeps planned monster routes and held ingredients in place. Search limits can leave other combinations unexplored. Resuming a batch and targeting a specific talent keep their original scope.
-- In **Pairing rules → Synthesis priorities**, select a criterion and move it up or down. The default order is **New species → Enhancement → Offspring variety → Talent matching → Offspring rank**. Each new Monsterpedia entry counts once for the batch, even if several pairs produce it. Older custom orders keep their relative order. Enhancement starts just ahead of whichever came first, variety or talent matching.
+- The top row in **Pairing rules → Synthesis priorities** has three fixed switches. **1. Monsterpedia** allocates parents first, starting with selected, unregistered X entries. **2. Builds** uses the remaining parents in Cleanup. **3. Talents** checks minimum copy counts across the batch. Review exceptions before confirming, especially when a selected X route uses ordinary reserves.
+- The first two switches also appear in **Monsters → Monster settings**. Pausing a route saves its goals and releases its materials. Completed monsters and explicit parent locks stay protected. The third switch mirrors **Reserves → Talents** and remembers individual minimums. Run a new search after changing switches.
+- Open **Reserves → Build & dex reserves** to see all route materials. A shared parent appears once in the total. Filter by source to open the corresponding Monsterpedia goal or build slot.
+- Under the switches, select an ordinary criterion and move it up or down. Restoring the order affects these five criteria only. The default order is **New species → Enhancement → Offspring variety → Talent matching → Offspring rank**. Each new Monsterpedia entry counts once for the batch, even if several pairs produce it. Older custom orders keep their relative order. Enhancement starts just ahead of whichever came first, variety or talent matching.
 - **Pairs** shows the number of distinct new entries in the current selection. The first selected pair for each new species carries a **New entry** label. A species you previously recruited still counts as registered if you no longer own it. **Eligible parents → Details** compares the original plan with the distinct candidates found during the scan. Candidates can compete for the same parents or inheritance slots.
 - With **New species** first, cleanup also tries exchanges of up to five pairs to find additional entries at the same pair count. It can use different parents for the same monster goal. Each exchange must keep every planned discovery and route result, preserve required ancestry and held ingredients, and pass the full inheritance and reserve checks. The search has a work limit and can miss some combinations.
 - **Enhancement** compares how much existing enhancement the batch would lose, then how much of the level bonus would exceed the offspring's rank cap. When there is a risk of overflow, this step compares plans at equal pair count so that simply dropping pairs cannot bypass the cost. If both options fit, the next criterion decides. Move Enhancement above New species to protect enhancement ahead of new entries. Explicit monster goals and parent protections still apply.
@@ -181,11 +191,11 @@ Level 100 parents can still take part. Smart cleanup also checks unused parents 
 
 1. Open **Talents → Talent goal**. Choose **Cleanup + reserves** for general breeding. This plan assigns parents to selected Monsterpedia routes first, then to monster builds. It pairs the remaining parents under your filters and talent minimums. A minimum protects copies already in stock. To produce more copies of a particular talent, select it as the goal and set the total number of copies you want. This dedicated talent search pauses work on new builds.
 2. After a targeted search, open **Breeding steps** or press **F2** from the preview. **This batch** lists planned results. **Already owned** shows existing copies. **Ingredients and gaps** and **Next step** explain what you still need. Sections appear when there is information to show.
-3. If the route identifies parents to save for later, choose **Reserve these materials**. Cleanup and other goals will skip those individuals. Open **Talents → Locked parents** to inspect the names and individual IDs for each goal. Choose **Release materials**, check the goal and confirm to remove its locks. Other protections still apply.
+3. If the route identifies parents to save for later, choose **Reserve these materials**. Cleanup and other goals will skip those individuals. Open **Reserves → Locked parents** to inspect the names and individual IDs for each goal. Choose **Release materials**, check the goal and confirm to remove its locks. Other protections still apply.
 
-**After changing saves**, check **Talents → Locked parents** before starting another batch. Verify each name and individual ID against the current paddock. If the game does not supply a save identifier, the assistant uses surviving monsters to match a lock to the roster. Reserve the materials again if a lock is missing.
+**After changing saves**, check **Reserves → Locked parents** before starting another batch. Verify each name and individual ID against the current paddock. If the game does not supply a save identifier, the assistant uses surviving monsters to match a lock to the roster. Reserve the materials again if a lock is missing.
 
-Use **Talents → Reserves** to set minimums across the roster. The count includes party members and protected +100 monsters. The 48 talents in 18 linear upgrade lines share a count and a minimum within each line. Select the highest tier to see how many copies you have at each stage. Two different tiers on one monster count as two copies. Talents that need two ingredients keep their own minimums.
+Use **Reserves → Talents** to set minimums across the roster. The count includes party members and protected +100 monsters. The 48 talents in 18 linear upgrade lines share a count and a minimum within each line. Select the highest tier to see how many copies you have at each stage. Two different tiers on one monster count as two copies. Talents that need two ingredients keep their own minimums.
 
 A line uses the largest suggested minimum among its tiers. For ordinary team talents, the suggestion is twice the combined team count, with a floor of four. For example, four co-op slots use MP Booster III, so the whole MP Booster line has a suggested minimum of eight copies.
 
@@ -240,47 +250,183 @@ In **Talents**, combine a name and a minimum mastery cost of **100**, **150** or
 
 ### Monster builds
 
-Open **Monsters → Monster builds**. **All** shows your four build slots followed by 18 editable presets. Choose **Co-op** (5), **PvE** (7) or **PvP** (6) to compare teams for one mode. Search by team, monster, talent, accessory, accessory trait or tactic. **Clear** restores all slots and teams.
+The **Monsters** strip runs from **Monsterpedia goals** to **Monster builds**, **Completed** and **Monster settings**. Each takes one quarter of the strip. Narrow windows use shorter labels where needed. Hover or press Y on a shortened tab for its full name. The item list highlights the tab you opened it from.
 
-**Mages** includes the two [Magic Burst teams](https://gamewith.jp/monsters4/594675) for co-op, [arena ice and dark](https://gamewith.jp/monsters4/592142), [earth spell barrage](https://gamewith.jp/monsters4/591473) and [ice and retaliation](https://ggene.site/dqm4/dqm4-online-renshou/). Choose Magic Burst for a short co-op fight. For sustained spell damage, start with the arena team or try the earth team in longer fights. Size L unlocks the earth caster's extra actions.
+Open **Monsters → Monster builds**. **All** shows your four build slots followed by 22 editable presets. Choose **Co-op** (7), **PvE** (8) or **PvP** (7) to compare teams for one mode. Search by team, monster, talent, accessory, accessory trait or tactic. **Clear** restores all slots and teams.
 
-- Select a team for **How to play**, each member's role, recommended sizes and talents. **Adapted** marks a lineup where the mod fills in members or talents around the guide's recommendations. Rotating bosses are listed even when their event is inactive.
+**New teams in 3.0.8** · [Twin Sorcerers](https://gamewith.jp/monsters4/563309) swaps the two slimes' Intellect trees for Sorcerer. The original [Magic Burst team](https://gamewith.jp/monsters4/594675) remains available. Try [Bjørn](https://gamewith.jp/monsters4/592170) for S-rank co-op, target [Estark's weakness to explosions](https://gamewith.jp/monsters4/591902) in PvE, or use [Mind's Eye](https://ggene.site/dqm4/dqm4-rankma-bannou/) against PvP cover. The recommended personality maximizes the selected stat. It can differ from a guide's auto-battle preference. Updating the presets leaves saved slots and favorites intact.
+
+**Mages** includes three Magic Burst teams for co-op, the Estark lineup, [arena ice and dark](https://gamewith.jp/monsters4/592142), [earth spell barrage](https://gamewith.jp/monsters4/591473) and [ice and retaliation](https://ggene.site/dqm4/dqm4-online-renshou/). Choose Magic Burst for a short co-op fight. For sustained spell damage, start with the arena team or try the earth team in longer fights. Size L unlocks the earth caster's extra actions.
+
+- Select a team for **How to play**, each member's role, recommended talents and **Build requirements**. **Adapted** marks a lineup where the mod fills in members or talents around the guide's recommendations. Rotating bosses are listed even when their event is inactive.
 - Select a recommended talent to check its unlocks before replacing your slots. Going back restores your place.
-- Select a filled slot to see the species' six base stat caps, ranks out of 580, innate traits, extra L traits and talent unlocks by SP. Tied caps share a rank. Actual stats depend on training and size. The monster picker also shows base caps and traits. **Why this monster** appears when the saved lineup identifies a single recommended role.
+- Select a filled slot to see remaining syntheses, lineage, enhancement and training progress. Choose any talent to see its unlocks by SP. **Plan tree**, **Edit target** and **Stats & traits** stay at the bottom while you scroll. **Duplicate** and **Remove build** are at the end of the scrollable content. **Why this monster** appears when the build and size identify one recommended role.
 - You can save a build for an uncollected monster at any rank. Preview checks synthesis routes without changing your four Monsterpedia goals. A missing copy of a previously collected species may be recruited again. When an event gift has no copy or direct offer, the slot waits for the gift. Other builds can proceed.
 - **Star team** adds a preset to **Favorites**. **Unstar** removes it. Favorites persist separately in `SynthesisAssist-settings.favorites` beside the preferences files. They do not reserve ingredients or change the current plan.
 - Choose **JP guide** or click the address below the members to open the article in your default browser. On a controller, press right on a team to reach its actions. Browsing the list works offline. Some links lead to the main monster's build or a section of a longer guide.
 - With a gamepad, press right from the team list to focus **Apply team**, then right again to reach the star and guide buttons. Move left to return to the list.
-- Drag a recommended portrait onto a numbered slot to replace that build immediately. The other slots keep their plans. Drag an existing build onto an occupied slot to swap them or onto an empty slot to move it. Release outside the slots to cancel. Dragging changes plans only and never starts synthesis.
-- To review before saving, click a portrait and choose the destination. On a gamepad, press left on a team to focus portraits, then select one and choose a slot. Confirm to save the change.
-- A check on a portrait means you have a monster of that species with all three talents in any order, regardless of its accessory. Each duplicate in a preset needs its own monster. **Needs boost** keeps the check while enhancement is pending. Only completed builds qualify for automatic favorites.
-- **Suggested accessory** shows a crown, its stats at ++ and two traits for the member's role. For Magic Burst, choose the family bonus that matches the boss before upgrading. The same monster can use different gear in different teams. You can also see the suggestion in a saved slot when its role is unambiguous. Gear is optional and never affects matching, planning or completion.
-- **Apply team** replaces all four slots after a confirmation if any are in use. Edit each slot afterward. An S takes one party space and an L takes two. The planner checks species and talents. Set sizes, battle tactics, allowed moves and accessories in the game.
+- Hold a recommended portrait and drag it to a numbered tile above the list or onto a build row. Release over the highlighted slot to replace its plan. Drag a saved slot from the tile or the monster name to swap two plans or move a plan to a free slot. Release outside the slots to cancel. Dragging never starts synthesis.
+- To rearrange saved builds with a controller or without dragging, select a saved slot and scroll to the end of **Overview**. Choose **Move to** for an empty slot or **Swap** for an occupied one. The current slot is disabled. This changes your plans immediately and leaves your monsters untouched.
+- Select a team name for tactics. Click a portrait or a member name to inspect that monster. With a gamepad, press left on a team to focus portraits and accept to inspect. **Back to team** returns to tactics without changing your slots.
+- **Overview** shows the remaining syntheses, next task, primary stat, six base caps and innate traits. After a scan, you can also check a recommendation’s **Plan tree** before replacing a slot. **Lineage & growth** shows the target ancestry and the available individual comparison. **Talents & gear** explains the role, moves and recommended accessory. Saved builds and recommended members share these tabs.
+- Drag a portrait onto a numbered slot or build row. A floating portrait follows the pointer. **#3** means release to place it in slot 3, **1–4** means the whole team, and **×** cancels. To swap two builds, drag one onto the other. The gold marker shows the drop target. The teal selection returns when you cancel.
+- Use **Add to** or **Replace** with a slot number to save that single member immediately. To apply the full team, drag its name to the slot bar or use **Apply team**. Review any existing slots before replacing the team.
+- **Apply team** replaces all four slots after a confirmation if any are in use. Both applying a team and dragging a member copy the recommended primary stat and size. You can edit each slot afterward. An S takes one party space and an L takes two. Make actual size changes and set tactics, allowed moves and accessories in the game.
+
+#### Team portrait badges
+
+Each slot in a recommended team needs a separate monster. The same monster can be compared with other teams. Select a portrait to see its status in words. The **Fully trained** count follows green checks. Reading this list never locks a monster or changes a build.
+
+| Upper left | What the last scan found |
+| --- | --- |
+| Plain portrait | No separate copy for this slot, or the paddock still needs a scan. |
+| Blue plus | The species is available. Open the portrait to check which talents are missing. |
+| Orange check | All requested talents match. Training is incomplete or some stats still need verification. |
+| Green check | Talents, primary lineage, rank enhancement, personality and size all match. The six measured stats at Lv.100 have reached their caps before equipment and talent bonuses. |
+
+The **lower right** checks the accessory on that same monster. A **gold gem** means the recommended crown, both upgrades and both traits match. Trait order does not matter. A **×** means the equipped item differs, **?** means the accessory could not be verified, and a blank corner on a matched monster means it has no accessory. A green check with a gold gem meets both targets. Change gear in the game and press **F6** to refresh.
+
+**Talents & gear** lists the suggested accessory, its stats at ++ and two traits. Magic Burst teams can show an example family bonus. The badge checks the listed example even when a different bonus suits the boss. Gear can break a tie between candidates in the browser. It never controls synthesis, reserves or completed locks.
+
+#### Reducing seed costs
+
+Before confirming a final pair, check the **Lv.100** estimate in the F6 preview. Open **Plan tree** for the offspring's estimated starting stats and the remaining gaps after training. If a parent can improve the result, the preview suggests which individual to train. Train that parent and scan again to compare. An over-budget final pair stays out of the batch until it passes the current setting.
+
+In a narrow window, **Lineage & growth** splits the six stats into two tables. Match the stat names across the tables to compare current and projected values with the caps, gaps and seed counts.
+
+The planner compares eligible pairs with equivalent talent, lineage and enhancement progress. It prefers fewer regular seeds or fruits across all six stats and checks alternative allocations when multiple builds need the same parent. An existing protected build stays out of the breeding pool.
+
+The estimate starts at [one quarter of the parents’ combined unbuffed values](https://game-cap.com/dqm4/plus-value.html) for each stat. The actual birth can be higher. It assumes the target size and personality before training. Changing them later can leave additional gaps. Scan the newborn for its actual values. Missing data never counts as a free upgrade.
+
+#### Stats & traits
+
+The right pane shows six base caps, innate traits, the recommended personality and the lineage target for each team member and saved slot. The highlighted stat is the build's priority. Check the four families before applying a team. Some targets need a different pair of parents. Check the example families and verify the actual offspring offer.
+
+Choose **Stats & traits** to see the detailed comparison. You can also open it from the monster picker, talent editor, Monsterpedia goals and plan trees. Compare up to eight entries from a team, visible rows or a recipe. Repeated species keep their own slot number and training results. **Back** returns to your selection.
+
+The panel shows the base caps for HP, MP, Attack, Defence, Agility and Wisdom, their total and ranks among 580 species. Ties share a rank. Check the trait effects and unlock levels for both sizes, including the extra traits gained at L. Use **Build requirements** for a specific individual's target cap, which depends on size, traits, enhancement, lineage and personality.
+
+**Bred** means the assistant has finished synthesis and protected the build. **Fully trained** also requires the recommended personality and size, level 100 and six capped unbuffed stats. Follow the book and size tasks first. After adjusting them, scan again to check each stat. Even at level 100 a [personality book](https://game8.jp/dqm4/839498) can change the caps. Use [seeds and fruits](https://gamewith.jp/monsters4/575826) for shortfalls. These items cannot repair lineage.
+
+**Level 100 comparison** uses the identified individual in that slot. Read the six lineage scores, current unbuffed values, level 100 estimates, personal caps, gaps and regular seed or fruit counts. Unknown values require another scan. A zero means no items are needed for that stat.
+
+- At level 1, estimates assume unchanged personality and size. Rounding may differ by a point. An A-rank Gem Slime at 400 Wisdom with a cap of 1,362 projects to 1,326 and needs about 12 ordinary seeds.
+- At levels 2–99 the current gap can still shrink. The table distinguishes estimates (≈) from measured values. A verified level-one snapshot from this game session takes priority. Otherwise the estimate uses average growth for that rank. Actual curves vary by species and stat. Check again at level 100.
+- At level 100 the table uses measured values. **6/6** means the six personal caps are full. After a book or size change, scan again before using seeds. Training never changes a build's completion flag.
+
+See [growth by rank](https://game-cap.com/dqm4/plus-value.html) and [regular seed and fruit values](https://gamewith.jp/monsters4/575826).
+
+#### Create or edit a build
 
 To plan your own team, follow these steps.
 
-1. Open **Monsters → Monster builds**. Choose **New build** beside a free slot. The species list includes undiscovered monsters. Select a species, add one to three different talent trees and choose **Save build**. These four slots are separate from your four Monsterpedia goals.
-2. To breed a second monster of the same species, choose **Duplicate**. This saves a copy in the first free slot. Use **Edit build** to change its talents or keep both builds identical. Each individual can fill only one slot.
-3. Press **F6** from the slot list for a regular search. Selected Monsterpedia routes get first choice of parents. Builds can run in the same batch with other available parents, followed by ordinary cleanup. To start with only build pairs checked, choose **Preview builds** instead. Each slot can advance one step per batch.
-4. In **Pairs**, the **Monster builds** filter changes which rows are visible and keeps the current checkmarks. Press **F9** to review the selection before confirming. Builds respect the minimum parent level and individual protections. Train intermediate offspring to the minimum parent level before using them in the next batch.
+1. Open **Monsters → Monster builds**. Choose **New build** beside a free slot or **Edit build** for a saved one. Select a species and one to three different talent trees. The four build slots are separate from your four Monsterpedia goals.
+2. In the talent editor, click the **Lineage** button beside the monster's name or use **Build requirements · Lineage** below. Pick one of six primary stats for size S or L. Review its target score, personality, unbuffed cap and four families. Choose **Select** to return to the talent editor, then **Save build**. **Edit lineage** also opens this picker directly from a saved build.
+3. To breed a second individual, choose **Duplicate**. The first free slot receives a copy including the primary stat and size. Edit it independently or keep both plans identical. Each monster can fill only one slot.
+4. Press **F6** from the slot list for a regular search. Selected Monsterpedia routes get first choice of parents. Builds can run in the same batch with other available parents, followed by ordinary cleanup. To start with only build pairs checked, choose **Preview builds** instead. The assistant schedules at most one pair per build slot per batch, using offspring the game actually offers.
+5. In **Pairs**, the **Monster builds** filter changes which rows are visible and keeps the current checkmarks. Press **F9** to review the selection before confirming. Builds respect the minimum parent level and individual protections. Train intermediate offspring to the minimum parent level before using them in the next batch.
 
 **Check online talents before confirming.** A build can spend reserved talents and evolution materials at any step, including the last copy of a co-op reward or its evolution. The planner gives the requested talents first choice of inheritance slots and tries to keep other online talents when space permits. F9 lists online talents that will disappear separately from those with copies left. It counts the entire selection, including replacement copies born in the same batch. Deselect a pair and review again to avoid a loss. Your reserve settings and the protections for X routes and ordinary cleanup stay unchanged.
 
 **Monsterpedia first** means this batch already plans to unlock the same species you requested. The build waits so you can use that offspring. Leave both goals active, press **F6** to include the Monsterpedia pair and review it with **F9**. After synthesis, press **F6** again. The planner checks the offspring’s actual talents and counts it toward a matching slot or plans the next step.
 
-Back in **Monster builds**, check each slot after scanning. **Ready this batch** means the preview includes the final pair. **Preparing materials** identifies an intermediate pair. **Waiting for materials** can mean a parent needs training, a species or talent is missing, or another rule blocks the pair.
+#### Training parents
 
-**Monsters → Monster settings → Enhance builds to cap** is on by default, including for saved builds from earlier versions. A matching monster stays reserved while the assistant looks for a partner that increases enhancement without changing its species or losing a requested talent. Review each step as usual. The cap is +100 for X, +85 for S, +70 for A, +50 for B, +35 for C, +20 for D, +10 for E, +5 for F and +3 for G. Turn this option off to finish as soon as the species and talents match.
+**Seed budget** in Monster settings applies to the last cross for a build. Choose **Small** (default, one to nine ordinary seeds or fruit in each of at most two stats), **Zero** (all six stats projected to reach their caps) or **Ignore** (no seed limit). Round each stat up separately at three points per item. Earlier settings that explicitly disabled parent training migrate to Ignore. This setting never spends items.
 
-**Completed and protected** means the individual meets these requirements. The exact talent tier matters, even if an earlier tier counts toward your reserves. Unspecified slots can hold any talents. The assistant does not require a minimum SP total for completion.
+With **Train parents first** enabled, the assistant can also pause intermediate crosses for worthwhile training. Ignore disables these pauses. Low starting stats can prevent a final cross from meeting the budget. The field guide shows the current level and an estimated target for each parent that can help. Training both together can shorten the wait. If the best replacement requires two different parents, the guide lists the ones that need training. After scanning in the field, the open task list updates as soon as the plan is ready and the controls are idle. Press F6 to recalculate from the current stats. A level estimate does not authorize a birth. If even both parents at their limits fall short, choose a stronger partner or change the budget. Lineage and plus progress stay in the build panel. The field guide lists actions such as training and finding missing skills.
 
-The scouting guide includes build slots even when targeting is off. When the guide is enabled, it refreshes your saved changes on return to the field. Use F6 to request a fresh list at any time in the field. It shows what to recruit and which monsters need training to your minimum parent level. Registered species can still be needed for duplicate slots. Check **Build & dex reserves** to see which slot or goal holds a particular individual.
+**Optimize stats** plans a new cross using the exact individual shown in the slot. **Confirming the batch consumes that monster**, even if it is a favourite. The partner must pass the normal filters. Only that slot can use the protected parent. Other completed monsters remain locked. Choose **Cancel rebuild** before confirming to keep the original. A retry started in 3.2.5 or earlier reverts to the protected match on upgrade. Select **Optimize stats** again to approve the new plan.
 
-Each saved slot reserves a separate matching monster. Once its talents match, only its own enhancement can use it. If that same individual carries a special lineage required by a selected X goal, both uses wait for a substitute. Other available parents still go to X routes first.
+The **Completed** page shows **Rebuilding** and the slot number. Automatic training pauses for that parent. After the game confirms placement, the verified offspring inherits its lock and comparison choice. The offspring stays in the same slot if it needs another generation. Check actual stats again after training.
 
-**Completed builds become in-game favorites.** The assistant checks saved slots when opening or saving builds, scanning the paddock, changing the enhancement option and verifying offspring. Favorites persist with your normal game save. Removing or replacing a slot leaves its favorite intact. Keep **Protect favorites** enabled to protect completed monsters after removing their slots. If you enable enhancement again, remove the in-game favorite from an unfinished monster before trying to enhance it.
+**Improve in stages** applies only to a rebuild you requested. A cross that meets the seed budget takes priority. When it is out of reach in one generation, the assistant can propose a step with a strictly smaller estimated shortfall while retaining the required lineage and enhancement. It checks the current individual and child at the same target size and personality. Each generation needs a new review. A smaller estimate does not guarantee that further crosses can reach zero.
 
-Open **Plan tree** on a build to inspect this batch, species branches, talent sources and enhancement progress. The estimate includes the current batch. The estimate uses available partners once each, trains the offspring to your minimum level and assumes +0 for any additional partners. Better donors, training, overlapping steps and changes to the paddock can change the count. Rescan after each batch. Monsterpedia goals also show remaining syntheses for the current recipe.
+For example, a projected 152 seeds for the child and a maximum training saving of 71 leave at least 81 for that pair. The assistant recommends training if this could improve on the original, then checks the live values. If the pair cannot help, the guide shows the shortfall and suggests changing parents. Missing stats prompt verification.
+
+**Start fresh** keeps the original locked, excludes it from this slot and rescans for another copy. When an independent pair can meet the target this batch, the slot shows both names. The new scan still respects other reservations and requires confirmation. Cancel before confirming to return to the existing copy.
+
+#### Build requirements
+
+**Completed and protected** means the assistant verified these breeding requirements on the same living individual.
+
+- The species and every requested talent tier match. Earlier tiers can count toward reserves but cannot satisfy a build. Unspecified slots can hold any talents.
+- The monster has **the highest planned lineage score** for its species and primary stat. The denominator shows the goal for that combination.
+- Enhancement has reached the species' rank cap of G +3, F +5, E +10, D +20, C +35, B +50, A +70, S +85 or X +100.
+
+The recommended size and the personality granting +200 to the primary stat are training goals after breeding. The assistant locks a matched monster immediately and never breeds it again for size, personality, level, stat color or equipment. A yellow stat can be at the current limit even when a better lineage would raise it. Spent SP, talent bonuses and accessories have no bearing on the unbuffed cap.
+
+| Primary stat | Personality | Families that contribute points |
+| --- | --- | --- |
+| HP | Hardworking | Slime, Dragon, Undead, ??? |
+| MP | Passionate | Dragon, Beast, Demon, Undead |
+| Attack | Brave | Dragon, Material, Demon, ??? |
+| Defence | Competitive | Nature, Beast, Material, Demon |
+| Agility | Headstrong | Slime, Nature, Beast, Undead |
+| Wisdom | Calm | Slime, Nature, Material, ??? |
+
+Only the last two generations count. Each parent from a listed family contributes two points and each grandparent from one contributes one. Four distinct grandparent families add two bonus points. To reach 10, both parents must belong to eligible families and the grandparents must cover all four, once each. The parents can share a family. **???** is a family name. See [hyperWiki's stat formulas](https://hyperwiki.jp/dqm4/status/) and [GameWith's personality guide](https://gamewith.jp/monsters4/563443) in Japanese.
+
+The target ranges from 7 to 10. A [Magic Burst Roc](https://gamewith.jp/monsters4/594675) can reach 7/7 for MP. Keep the Roc in one branch with a dragon. Pair a beast with an undead monster in the other and keep the beast. The last cross can then earn 2 points from the beast parent, 3 from the eligible grandparents and 2 for four different families. Other species have special recipes for 8, 9 or 10. A recipe is a planning example. Scan for actual offers and check inherited talents before breeding.
+
+For example, the **Field scouting** preset uses size S [Gem Slime](https://gamewith.jp/monsters4/590923) for Wisdom. At +70 and 10/10, its base Wisdom of 1,020 gains 14% from lineage. The game rounds down to 1,162, then adds 200 for Calm, giving an **unbuffed cap of 1,362**. The same monster with 0/10 lineage caps at 1,220. Neither figure includes Wisdom boosters or a crown.
+
+#### Check progress after each batch
+
+**Need talent** means a required talent or one of its ingredients has no available source in the current plan. Check the plan tree or scouting guide for the missing recruit or egg. That slot holds its monster and pauses breeding for species and lineage. Other slots and independent talent upgrades can continue. For example, if an egg talent is missing, you can still prepare Wisdom Boost III and IV from an available lower tier. As usual, review the actual inheritance and the reserved parents before confirming. After obtaining a missing talent, scan again with **F6**. At empty parent selection, you can also hold **L3** for one second. The assistant checks the new roster and resumes the slot once the required sources are available.
+
+Return to **Monster builds** after scanning. **Preparing materials** identifies an intermediate pair. **Waiting for materials** can mean a parent needs training, a species or talent is missing, or another rule blocks the pair. **Talents ready this batch. Verify after birth** means the pair offers the requested talents. Scan again with **F6** to check the actual offspring. If any required data is unavailable, the slot stays at **Verify** and waits for confirmation before marking a favorite.
+
+**Monsters → Monster settings → Check lineage and enhancement** is on by default. Once the species and talents match, the assistant looks for pairs that improve lineage or enhancement while keeping the requested talents. Turning it off pauses this follow-up breeding. The matching monster stays reserved and all completion requirements still apply. A capped monster with incomplete lineage can participate in its own slot's improvement. Normal protection for favorites and party members still applies.
+
+- **Improve lineage** shows the current score and recorded parent and grandparent families. A new birth replaces the oldest generation. Check the predicted score before confirming.
+- **Breed again with two eligible parents** means the target's own family cannot contribute to that stat as a parent. Look for two eligible parents with complementary ancestry whose actual offspring list includes the target. A displayed target cap alone does not guarantee a compatible pairing.
+- **Personality book** and **Change size** apply to the final individual. See [Use items](#use-items-and-train-a-completed-monster) for automatic and manual options.
+
+The scouting guide includes saved builds even when **Targeted entries** is off. When enabled, it refreshes on return to the field. Press **F6** in the field to refresh it manually. **Scout by family** lists alternatives on one line when any one family will do. Separate lines call for separate recruits. Return to synthesis and scan again to confirm which offspring the game offers. The guide also identifies parents below your minimum level. Registered species can still be needed for duplicate slots. Check **Build & dex reserves** to see which slot or goal holds an individual.
+
+Each saved slot reserves a separate matching monster. Once its talents match, only its own build can use it to improve lineage or enhancement. If that same individual carries a special lineage required by a selected X goal, both uses wait for a substitute. Other available parents still go to X routes first. When several incomplete copies have the same talents, a usable copy with a complementary partner takes priority over a blocked copy or one that cannot complete its lineage this batch.
+
+**Remove one plan.** Choose **Remove** next to **Edit build** on the slot and confirm its number and name. Cancel to keep the plan. Removal releases the plan's ingredients and leaves the monster and its favorite flag intact.
+
+#### Use items and train a completed monster
+
+In **Monsters → Monster builds**, select a saved slot with a confirmed individual and choose **Use items** at the top right. For another monster, open **Completed** or **Add from paddock**, select the individual and use the same button. Manual use does not require adding a lock. Check the ID if you own several copies.
+
+Choose a size seed, personality book, regular or super stat seed, fruit or talent seed. Press **Use one** to consume one from your bag. On a controller, move right from the row and press A. Move left to return to the row. A depleted item stays disabled until you close the list. Return party and standby monsters to the paddock before changing size. If growing to L would overflow a saved formation, adjust the formation first. Review your pairs again after an item changes your roster.
+
+If the menu regains focus during a click, you can still open or leave the item list. If the game misses the activation of **Use one**, the assistant can ask you to confirm the monster and item. The missed click spends nothing. If the stock changed, it refreshes the quantity and waits for a new action.
+
+The item list is read-only until the assistant can verify the field player or the empty parent-selection page. A successful use shows the observed change and checks that the bag lost exactly one item. If verification fails, the page stays open with the reason. Check the monster and bag before reopening it. The assistant never repeats an uncertain use.
+
+**Monster settings** has three independent training switches. All default to on. The assistant checks a verified, favourited build after birth and on an ordinary refresh at empty parent selection or in the field. It uses the target archived with the individual. Switching comparison cards and adding a manual lock never authorize spending. To keep a different personality or size, turn off that adjustment before using an item.
+
+- **Auto-allocate SP on completion** fills requested trees from top to bottom in the saved build. If points run out, a later refresh uses newly earned SP.
+- **Auto-adjust size** and **Auto-adjust personality** use a matching item only after a post-story map appears in the current save or its visited maps. Until then you can still use items manually. If a book or size seed is missing, advance the story until the Witherwood item shop offers it. Restock and press F6.
+- The assistant never buys items. Stat seeds, fruit and talent seeds are manual. If an operation cannot be verified, check inventory and the monster before trying again.
+
+#### Completed individuals
+
+**Monsters → Completed** sits beside **Monster builds**. A verified match for a saved slot goes here as soon as it meets the [breeding requirements](#build-requirements), even before using a personality book. The lock stays on the individual through scans, plan changes and restarts. Training, a book, a size adjustment or seeds can still be needed. A locked monster can only become a parent through its own explicit **Optimize stats** request. Turning off **Protect favourites** alone never authorizes this.
+
+- **Add from paddock** lists unlocked individuals. Search by name, nickname, ID or talent. Check the ID when you own duplicates. **Add and lock** protects that individual, including one raised before this version. Manual protection alone never earns a green build check.
+- The assistant also sets the in-game favourite when it can verify the individual on the parent selection screen. An outside-room F6 scan can record the lock immediately. If the favourite is pending, scan again at parent selection. Save your game normally to retain the favourite.
+- **Auto match** compares the monster with same-species presets, its recorded build and current plans. The assistant ranks matching talents first, then lineage, personality, size and the primary stat. Use **Prev. build** and **Next build** to switch between roles such as co-op and scouting. The choice stays with this individual until you choose **Auto match**. If you are looking at a different build, a supply reminder for the original build appears separately below the comparison. This never changes your team. The portrait badge updates as you change plans, using the same [colours and gear symbols](#team-portrait-badges) as the team list. **Custom** is the last choice. It keeps the portrait neutral and shows the individual’s own stats and talents. Auto match falls back to Custom if no same-species plan shares a talent. The selected comparison is saved per individual and can be changed again at any time.
+- **Remove from completed** requires confirmation. It clears this individual’s completion lock and prevents automatic re-entry. The in-game favourite and any other reservations remain. To restore the lock, add the same ID again. Changing protection invalidates the old preview.
+- Keep both local files `SynthesisAssist-settings.completed.0` and `SynthesisAssist-settings.completed.1` with your preferences when moving installations. The game exposes no permanent save identifier here. An identical copy of the individual in a cloned save can share its lock.
+
+**Using favorites as parents consumes them.** With **Protect favorites** off, the F9 review lists affected parents by pair number and side. Starting the batch also accepts the favorite prompt for those specific parents. The assistant verifies their identities and favorite flags again. A change, a different prompt or an unsupported confirmation stops the batch. Slot locks and other protections still apply.
+
+#### How many syntheses remain?
+
+Select a recommended team for a per-member forecast before replacing any saved builds. The four fixed slot shortcuts also show counts while browsing. A saved build uses the latest available paddock snapshot, then **Preview builds** recalculates it with the actual offers. Check the count in the slot or selected Monsterpedia row, just under the name in the details pane, or above the plan tree. The selected pair in the F6 preview also shows its target's estimate. **Excluded** pairs do not advance the checked plan.
+
+- **≈** estimates the number of births, including the current batch. A shared ingredient can serve more than one target. Do not add the four counts together.
+- **≥** means a minimum. For example, a new entry might already have all the requested talents. Check after birth to see if another cross is needed.
+- **Scan needed** means the current request still needs an F6 search. **To verify** means a reliable count is unavailable. An unknown value never counts as zero.
+- **0** means no synthesis remains. You may still need a catch, an event gift, training, a personality book or a size change.
+
+Select **Plan tree** to inspect the species route, talent sources and enhancement. Each partner counts once. The forecast assumes intermediate offspring reach the configured parent level and any additional partners start at +0. Rescan after each batch or after changing DLC availability. The tree separates the current monster's six lineage scores from this batch's prediction and later steps. Check each parent's contribution and the missing grandparent families. A same-family final pair may need extra training to reach the enhancement cap on that birth.
 
 **Track a co-op talent** by saving a build that needs it or choosing **Preview this goal** in Talents. The guide tracks the separate talent goal for this session until a new preview replaces it. Choose **Preview cleanup** to clear that goal. The guide lists missing ingredients from difficulty 3 or event co-op eggs and skips branches you already have. Eggs give random talents. Max out both ingredient trees before each fusion. See the [Japanese co-op guide](https://game8.jp/dqm4/851704) for the Mega Mage recipe.
 
@@ -310,11 +456,11 @@ Each search uses the current roster and the game's offspring offers. The assista
 
 If an optional talent evolution would crowd out an endgame talent, the planner also tries keeping the original ingredient. Check the inherited trees in the preview before starting the batch.
 
-In the preview, select the reserve count or press **Tab** to see which individuals are kept out of cleanup. You can also open **Monsters → Build & dex reserves**. A monster counts once even when more than one goal needs its species. The parent report shows how many reserved monsters passed your filters. Each row identifies a monster and its build slot or Monsterpedia goal. Search by monster, individual ID or target. Registering or removing a target releases its claim. After training, recruiting or breeding manually, scan again to calculate the current route.
+In the preview, select the reserve count or press **Tab** to see which individuals are kept out of cleanup. You can also open **Reserves → Build & dex reserves**. A monster counts once even when more than one goal needs its species. The parent report shows how many reserved monsters passed your filters. Each row identifies a monster and its build slot or Monsterpedia goal. Search by monster, individual ID or target. Registering or removing a target releases its claim. After training, recruiting or breeding manually, scan again to calculate the current route.
 
 Wanted monsters take precedence even when a specific talent goal is active. The remaining pairs pursue that talent. Highlight a monster to see its recipe and current stock. After searching, the details show missing species and quantities, level requirements, unavailable ingredients and the estimated syntheses left on the chosen route. The unlock notice reflects the pairs you have included. For four-grandparent recipes the assistant remembers the parent species of births it verifies while goals are enabled. The game confirms which offspring the current parents can actually produce.
 
-**Lineage met** identifies a living monster with both required parents in its recorded ancestry. Its portrait and name appear in the goal details and the plan tree. The two grandparents shown behind it are history. You can move on to the other branch. A planned birth gets this label only after the monster joins your roster. If that monster is too young, the planner holds one matching individual for that branch and displays the **Minimum parent level** you set under **Pairing rules**. This setting also applies to X goals. Some recipes require a higher level for the necessary enhancement. Scan again after training. If the carrier leaves your roster, the next scan checks for another match before rebuilding the branch.
+**Lineage met** identifies a living monster with both required parents in its recorded ancestry. This Monsterpedia recipe check is separate from a build's [stat lineage](#build-requirements). Its portrait and name appear in the goal details and the plan tree. The two grandparents shown behind it are history. You can move on to the other branch. A planned birth gets this label only after the monster joins your roster. If that monster is too young, the planner holds one matching individual for that branch and displays the **Minimum parent level** you set under **Pairing rules**. This setting also applies to X goals. Some recipes require a higher level for the necessary enhancement. Scan again after training. If the carrier leaves your roster, the next scan checks for another match before rebuilding the branch.
 
 For a goal below X, if talent reserves block the final two offspring, check the skill list under **Current progress**. When the default minimums can be reduced safely, **Preview pair** checks just those two parents against the game. For this preview only, default reserves on their talents can drop to one copy. Custom minimums and rare egg talent minimums still apply. Review the losses before confirming. Cancel or press **F6** to search again with your usual settings.
 
@@ -324,7 +470,7 @@ For a goal below X, if talent reserves block the final two offspring, check the 
 
 1. In **Monsters → Monsterpedia goals**, highlight a goal and choose **Plan tree**. Before the first scan, the tree shows a reference recipe. Add the goal and scan with **F6** at parent selection to see the current plan.
 2. Follow each branch from its ingredients through the planned offspring to the goal. Check which parents you already have, which need training and which ingredients you still need to scout. A four-grandparent recipe can include intermediate offspring whose exact species the game will determine later.
-3. Selecting an unregistered X goal automatically locks its whole plan tree. Scan with **F6** to assign the available individuals needed at each step. Only their planned crosses can use them. Extra copies remain available under your usual rules. Check **Monsters → Build & dex reserves** for the individuals held back.
+3. Selecting an unregistered X goal automatically locks its whole plan tree. Scan with **F6** to assign the available individuals needed at each step. Only their planned crosses can use them. Extra copies remain available under your usual rules. Check **Reserves → Build & dex reserves** for the individuals held back.
 4. For a goal below X, choose **Lock tree** or **Unlock tree** and scan again. Removing any goal or unlocking its Monsterpedia entry releases its claim on the next scan. Other protections continue to apply.
 
 Registration clears the goal's scouting and training tasks. After the last selected X entry is registered, the next scan uses your normal talent reserves and parent filters. Other unfinished goals keep their own settings. You can leave targeting enabled. If you load an earlier save, the next scan uses that save's Monsterpedia.
@@ -347,7 +493,9 @@ When several goals compete for parents, the planner compares alternative routes 
 
 After a scan, open **Scouting guide** above the pair list to see what to catch for missing ingredients. Press **F8** to return to the same list and selection. **Route details** explains other obstacles such as training or protected talents. **View goal** on a reserved parent opens its target.
 
-Once you have saved goals on the Monsters tab, you can refresh the list directly after loading a save. Use **F6** or tap **L3** while you can move. Use **F2** or hold **L3** for 0.8 seconds and release to toggle the list for this session. F4 controls the default. Hiding a list keeps its progress.
+Once you have saved goals on the Monsters tab, you can refresh the list directly after loading a save. In the field, use the keyboard shortcut (**F6** by default) to open plans and refresh tasks.
+
+While you can move, hold **L3** alone for one full second or press **F2** to show or hide the task list. Both change the **Keep scouting guide visible** setting in **F4**. Hiding the list keeps your progress. Opening a menu, refreshing tasks, changing areas or restarting the game keeps the list hidden until you turn it back on.
 
 After a synthesis search, refreshing in the field keeps the checked recipe while the roster still supports it. New recruits, party changes and training update the quantities. New offspring, changed talents or different goals can require a new plan.
 
@@ -363,7 +511,7 @@ The guide shows **up to 100 catches across all selected goals** in one batch. Ea
 
 When a recipe accepts any monster from a family, the list gives the family and any required rank. A named entry needs that species. One recruit can fill one slot. The guide counts exact requirements first, then ranked family slots, then open family slots.
 
-Turn on **Keep scouting guide visible** in the same F4 menu. Choose **Scouting guide position** to place the list on the upper right or upper left. Named monsters have small portraits when available. The transparent list groups Mega Mole Hole tasks from X to G, then field locations in their original order, followed by training. Completed rows disappear without reordering the remaining groups. Use **PgUp** and **PgDn** to change pages. A new recruit counts once, starting with required catches. A training task clears when that individual reaches the listed level. The list lasts across area changes during the current session.
+Choose **Scouting guide position** in the same F4 menu to place the list on the upper right or upper left. Named monsters have small portraits when available. The transparent list groups Mega Mole Hole tasks from X to G, then field locations in their original order, followed by training. Completed rows disappear without reordering the remaining groups. Use **PgUp** and **PgDn** to change pages. A new recruit counts once, starting with required catches. A training task clears when that individual reaches the listed level. The list follows you across area changes.
 
 - **Required** means you need another usable parent. Existing team members, favorites and locked parents stay protected under your rules.
 - **Party keeps 1 · Scout more × 2** means one copy is protected in the active or standby party and the plan still needs two usable copies. Returning that individual to the paddock reduces the shortage by one if other protections allow it.
@@ -386,7 +534,7 @@ When two targets need the same scarce parent, the assistant checks what each cho
 
 For a missing four-grandparent ingredient, the supply list accounts for eligible ancestors you already have, including known pedigrees. The list is a recipe estimate. Check **Build & dex reserves** for individuals kept out of ordinary pairs. The game checks each proposed offspring when its parents become available.
 
-In the same synthesis room and save session, a rescan can reuse offspring options for unchanged pairs. After a roster change the assistant recalculates routes, inheritance and reservations. A new session starts with a fresh search.
+The first search after starting the game builds an in-memory index. Reopening synthesis checks the live roster again. After map travel, a completed plan can be reused only if the game instance, save session, individual identities, planning data and settings still match. The log shows `index=hit` on an ordinary repeat and `index=travel-hit` after a verified map transition. Selection edits and confirmation never carry over. Switching saves, changing language or losing identity information requires fresh checks. Within the same room, changes to individual parents can still reuse offspring options for unaffected pairs. If the detailed offspring card cannot load, a text view keeps the parents, talents and SP available.
 
 Open **Eligible parents** to see why each unpaired two-talent parent was left out of the original plan. Each talent shows copies owned / reserved. The report also appears when a search finds no pairs. Two talents alone never disqualify a parent.
 
@@ -397,8 +545,8 @@ Train the offspring to the required level, then search again to plan the next ba
 ## Batch review
 
 1. Review the pairs. The list fits the available height and shows parent names when space allows. The preview shows parents, offspring, planned point investment, and selected talents. A pair you exclude stays out when you use **Select evolutions** or **Select endgame gains** or cycle them with **End**. Use **Include** on that pair or **Select all** to restore exclusions. A new search starts a fresh selection.
-2. Press **F9** or **Menu**, or choose **Review selected pairs**. This step only opens the review. Check the offspring quantities by species. Each talent row shows the net change and the projected total across your roster, including protected and unpaired monsters. For example, if you start with seven copies, gain four and lose five, the row shows **−1** and **6 left**. **0 left** means the batch would use your last copy.
-3. Select a talent to see each contributing pair, the reason for its change, and the offspring's other talents. Below the pairs, **Talent preview** lists every SP threshold and its effect. Use the **Talent preview** button to jump there. **Back to totals** keeps your selection, SP filter and scroll position. Excluding a pair updates the totals for the pairs still selected. Choose a minimum of **100**, **150** or **200 SP** to show only trees that cost at least that much to master. This filter leaves the batch unchanged.
+2. Press **F9** or **Menu**, or choose **Review selected pairs**. This step only opens the review. Check offspring quantities by species and talent changes in **+** and **−** columns. Both columns stay visible even when one side is empty. Each talent row shows the net change and the projected total across your roster, including protected and unpaired monsters. For example, if you start with seven copies, gain four and lose five, the row shows **−1** and **6 left**. **0 left** means the batch would use your last copy.
+3. Select a talent to see each contributing pair, the reason for its change, and the offspring's other talents. Below the pairs, **Talent preview** lists every SP threshold and its effect. Use the **Talent preview** button to jump there. **Back to totals** keeps your selection, SP filter and scroll position. Excluding a pair updates the totals for the pairs still selected. Choose a minimum of **100**, **150** or **200 SP** to show only trees that cost at least that much to master. The filter leaves the batch unchanged. Warnings about spending reserved talents stay visible with every SP filter.
 4. Choose **Confirm and start synthesis** when ready. Synthesis consumes the listed parents. The assistant rechecks the roster and records progress between pairs.
 
 Drag an edge or corner to resize the assistant. Its pages and confirmation dialogs share one window size and position, which are remembered when you reopen it. During a run, **F8** or **B** requests a stop for the remaining pairs. The completion notice can also be dismissed with **F8**.
@@ -446,4 +594,8 @@ Keep a separate copy of `latest.zip` if you want to keep that backup beyond the 
 
 ## Language
 
-Synthesis Assist follows the game's text language. To choose another language for the assistant, open **F4 → Mod Hub → Synthesis Assist → Settings → Language**. Your choice survives restarts until you change the game's text language again. For example, if you play in Japanese and choose English for the assistant, it stays in English until you switch the game to another language. The assistant's menus, talents and species names switch together. A running batch finishes in its original language.
+Open **F4 → Mod Hub → Synthesis Assist → Settings → Language**. The default, **Auto (game)**, follows the game's text language once the game has loaded. Selecting any of the nine languages fixes the assistant to that language across restarts and changes to the game language. Select **Auto (game)** again to resume following the game. Other mods keep their own preferences.
+
+When upgrading, an old setting with matching game and assistant languages becomes **Auto (game)**. A different assistant language or a saved single language code stays selected.
+
+The assistant uses bundled translations for its menus, talents, species names, help topics, team strategies and acquisition notes. Source links open the original sites. A language change during synthesis waits until the batch finishes. If a preview closes after a language change, reopen it with the search key (F6 by default) and review the pairs again.

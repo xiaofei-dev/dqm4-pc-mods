@@ -39,30 +39,91 @@ function M.match(matches,builds,items,preview,title)
     end
 end
 
-local function traits(group)
+local function traits(group,code)
     local lines={}
-    for _,t in ipairs(group) do lines[#lines+1]="Lv."..t.level.."  "..t.name end
+    local effects=require("monster_effects")
+    for _,t in ipairs(group) do
+        t.effect=effects.get(t.id,code)
+        lines[#lines+1]="Lv."..t.level.."  "..t.name
+    end
     return table.concat(lines,"\n")
 end
 
 function M.species(sections,db,id)
     local species=db.species[id]
     local info=species and require("monster_traits").get(species.catalogId or id)
-    if not info then return end
-    local labels=require("talent_unlocks").labels[locale.current()]
+    local code=locale.current()
+    local copy=require("monster_effects").copy(code)
+    if not info then
+        sections[#sections+1]={label=copy.title,text=copy.unavailable,role="hint"}
+        return
+    end
+    local labels=require("talent_unlocks").labels[code]
     if info.stats and labels then
         local stats={}
         for i,key in ipairs({"hp","mp","atk","def","agi","wis"}) do
-            stats[i]={label=labels[key],value=info.stats[i],rank=info.ranks[i],total=info.total}
+            stats[i]={label=labels[key],value=info.stats[i],rank=info.ranks[i],total=info.total,peak=info.peaks[i]}
         end
-        sections[#sections+1]={label=tr("基础能力上限","Base stat caps").." · "..info.statsSource,stats=stats}
+        sections[#sections+1]={label=tr("基础能力上限","Base stat caps").." · "..info.statsSource,stats=stats,
+            sum={label=copy.total,value=info.sum,rank=info.sumRank,total=info.total,peak=info.peaks[7]},
+            caption=copy.caption}
     end
-    sections[#sections+1]={label=tr("固有特性","Innate traits").." · S / L",text=traits(info.S)}
-    sections[#sections+1]={label=tr("L 体型追加特性","Additional L traits"),text=traits(info.L)}
+    sections[#sections+1]={label=tr("固有特性","Innate traits").." · S / L",text=traits(info.S,code),traits=info.S}
+    sections[#sections+1]={label=tr("L 体型追加特性","Additional L traits"),text=traits(info.L,code),traits=info.L}
+end
+
+-- Keep the handbook local to the visible list or recipe. Do not reveal
+-- unselected species through a hidden tab or mutate the caller's filters.
+function M.report(model,selected,visible)
+    local db=model.monsterCatalog
+    if not db or not selected then return end
+    local rows,seen={},{}
+    local function add(id,card,n)
+        local species=db.species[id]
+        if species and (not seen[id] or n) and #rows<8 then
+            seen[id]=true
+            local sections={}
+            M.species(sections,db,id)
+            if card then
+                if card.growth then table.insert(sections,1,card.growth) end
+                sections[#sections+1]={label=require("build_peak").hint(),text=card.goal,mark="target"}
+                if card.warning then sections[#sections+1]={label=require("build_peak_text")()[6],text=card.warning,role="warn"} end
+            end
+            local name=species.name or id
+            rows[#rows+1]={id=n and ("slot-"..n) or id,portraitKind=id,
+                label=n and ("#"..n.."  "..name) or name,sections=sections,actions={}}
+        end
+    end
+    local function parents(node)
+        if not node then return end
+        add(node.kind)
+        parents(node.first)
+        parents(node.second)
+    end
+    -- Four identical species may be four distinct trained individuals.
+    -- Keep each numbered member and its own measured stats in that case.
+    local function slotRow(row)
+        return model.key=="builds" and row.card and type(row.id)=="number" and row.id or nil
+    end
+    add(selected.portraitKind or (model.buildHeader and model.buildHeader.portraitKind),selected.card,slotRow(selected))
+    for n,id in ipairs(selected.team or {}) do
+        local section=selected.sections and selected.sections[n+1]
+        add(id,section and section.card,section and section.card and n or nil)
+    end
+    parents(selected.routePicture)
+    if not selected.team and visible then
+        for _,row in ipairs(model.rows or {}) do
+            if visible[row.id] and row.id~=selected.id then add(row.portraitKind,row.card,slotRow(row)) end
+        end
+    end
+    if #rows==0 then return end
+    return {screen="guide",monsterSheet=true,title=require("monster_effects").copy(locale.current()).title,
+        rows=rows,pageSize=8,columns={{label=tr("怪物","Monster")}},
+        actions={{id="back",label=tr("返回","Back")}}}
 end
 
 function M.build(sections,db,item,match)
-    if match and not match.ambiguous and match.reason then
+    if match and not match.ambiguous and match.reason and (not item.size or item.size==match.size) then
         sections[#sections+1]={label=tr("入队理由","Why this monster").." · "..match.title.." · "..match.size,
             role="ok",text=match.reason,accessory=match.accessory}
     end

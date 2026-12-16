@@ -42,6 +42,20 @@ class HoverPanelTests(unittest.TestCase):
             assert(calls==saved)
         """)
 
+    def test_scroll_from_a_gap_under_a_stationary_pointer_restarts_delay(self):
+        self.lua.execute("""
+            local scroll={y=5,GetScrollOffset=function(self) return self.y end}
+            ui.reviewScrolls={detail=scroll}
+            H.bind(ui,1,{text='detail'})
+            step(0,40,50)
+            step(.6,40,50)
+            assert(calls==1)
+            point,scroll.y=1,15
+            assert(not step(.8,40,50) and calls==1)
+            assert(not step(1.2,40,50) and calls==1)
+            assert(step(1.34,40,50)=='show' and calls==2)
+        """)
+
     def test_popup_stays_in_bounds_and_away_from_pointer(self):
         self.lua.execute("""
             for _,screen in ipairs({{1280,800,1},{960,540,.75},{1920,1080,1.15},{3840,2160,2.3}}) do

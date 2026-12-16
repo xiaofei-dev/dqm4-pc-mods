@@ -48,6 +48,10 @@ class WantedEntryTests(unittest.TestCase):
                 end,
             }
             store=require('synthesis_settings').open()
+            function field(id)
+                for _,f in ipairs(ui.model.fields) do if f.id==id then return f end end
+                error('Missing field '..id)
+            end
             function modelAction(id)
                 for _,a in ipairs(ui.model.actions or {}) do if a.id==id then return a end end
                 error('Missing action '..id..' on '..ui.model.screen)
@@ -61,7 +65,7 @@ class WantedEntryTests(unittest.TestCase):
             function planning(screen)
                 assert(ui.model.screen==screen and tab('monsters').active)
                 assert(#ui.model.subtabs==4 and tab(screen).active and tab('monsterSettings'))
-                assert(ui.model.subtabs[1].id=='routeReserves' and ui.model.subtabs[3].id=='builds')
+                assert(ui.model.subtabs[3].id=='completed' and ui.model.subtabs[2].id=='builds')
             end
             function row(id)
                 for _,r in ipairs(ui.model.rows or {}) do if r.id==id then return r end end
@@ -131,7 +135,7 @@ class WantedEntryTests(unittest.TestCase):
         self.vm.execute("""
             toggle(true); clickGoal('t2')
             P.action(ui,tab('monsterSettings'))
-            P.action(ui,ui.model.fields[4].onToggle)
+            P.action(ui,field('monsterConsent').onToggle)
             assert(ui.confirm and ui.confirm.action.id=='hideMonsters')
             P.confirm(ui,true)
             local paused=store:read()
@@ -252,13 +256,48 @@ class WantedEntryTests(unittest.TestCase):
         self.vm.execute("""
             toggle(true); toggle(false)
             P.action(ui,tab('monsterSettings'))
-            local toggle=ui.model.fields[3]
+            assert(ui.model.fields[3].id=='buildsEnabled')
+            local toggle=ui.model.fields[4]
             assert(toggle.id=='buildMaxPlus' and toggle.value and not toggle.disabled)
+            local train=field('buildTrain')
+            assert(train.value and train.label and train.caption)
+            P.action(ui,train.onToggle)
+            assert(not store:read().buildTrain and not field('buildTrain').value and field('buildMaxPlus').value)
             P.action(ui,toggle.onToggle)
-            assert(not store:read().buildMaxPlus and not ui.model.fields[3].value)
+            assert(not store:read().buildMaxPlus and not ui.model.fields[4].value)
             P.action(ui,tab('wanted'))
             ui.dispatch('toggleBuildMaxPlus')
+            ui.dispatch('toggleBuildTrain')
+            assert(not store:read().buildTrain)
             assert(not store:read().buildMaxPlus and not store:read().wantedEnabled)
+        """)
+
+    def test_seed_mode_updates_only_from_monster_settings_and_survives_reopening(self):
+        self.vm.execute("""
+            toggle(true); toggle(false)
+            P.action(ui,tab('monsterSettings'))
+            local function check(mode,train)
+                local f=field('buildSeedMode')
+                assert(f.value==mode and f.type=='choice' and not f.disabled and f.onChoose.id=='setSeedMode')
+                assert(table.concat(f.options,',')=='ignore,strict,light')
+                local s=assert(store:read())
+                assert(s.buildSeedMode==mode and s.buildTrain==train and field('buildTrain').value==train)
+                assert(s.buildMaxPlus and not s.wantedEnabled)
+            end
+            check('light',true)
+            P.action(ui,field('buildTrain').onToggle)
+            check('light',false)
+            for _,mode in ipairs({'ignore','light','strict'}) do
+                P.action(ui,field('buildSeedMode').onChoose,mode)
+                check(mode,false)
+            end
+            P.action(ui,field('buildTrain').onToggle)
+            check('strict',true)
+            P.action(ui,tab('wanted'))
+            ui.dispatch('setSeedMode','ignore') -- stale input from the previous tab
+            assert(store:read().buildSeedMode=='strict')
+            leaveRoom(); keys[6](); P.action(ui,tab('monsters')); P.action(ui,tab('monsterSettings'))
+            check('strict',true)
         """)
 
     def test_toggle_limits_through_monster_settings(self):
@@ -274,7 +313,7 @@ class WantedEntryTests(unittest.TestCase):
             toggle(true)
             clickGoal('t2')
             P.action(ui,tab('monsterSettings'))
-            P.action(ui,ui.model.fields[4].onToggle)
+            P.action(ui,field('monsterConsent').onToggle)
             assert(ui.confirm and ui.confirm.action.id=='hideMonsters'); P.confirm(ui,false)
             assert(store:read().wantedSpecies[1]=='t2')
             assert(not limits().value)
@@ -293,9 +332,10 @@ class WantedEntryTests(unittest.TestCase):
     def test_route_reserves_show_only_current_goals_and_do_not_edit_them(self):
         self.vm.execute("""
             toggle(true); toggle(false)
-            local function open(id) P.action(ui,tab(id)); planning(id) end
             local function empty(fragment)
-                open('routeReserves')
+                P.action(ui,tab('reserves'))
+                assert(ui.model.screen=='routeReserves' and tab('reserves').active)
+                assert(#ui.model.subtabs==3 and tab('routeReserves').active)
                 assert(not ui.model.rows and not ui.model.fields)
                 if store:read().wantedEnabled then
                     assert(#ui.model.actions==1 and ui.model.actions[1].id=='search')
@@ -303,7 +343,7 @@ class WantedEntryTests(unittest.TestCase):
                     assert(not ui.model.actions)
                 end
                 assert(ui.model.description:find(fragment,1,true),ui.model.description)
-                open('wanted')
+                P.action(ui,tab('monsters')); planning('wanted')
             end
             empty('turned off'); toggle(true)
             empty('No selected goals'); clickGoal('t2')

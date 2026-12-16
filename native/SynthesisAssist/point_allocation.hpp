@@ -23,6 +23,33 @@ bool spendInteger(std::string_view field,int& value) {
     auto r=std::from_chars(field.data(),field.data()+field.size(),value);
     return r.ec==std::errc{} && r.ptr==field.data()+field.size() && value>=0 && value<=999;
 }
+bool parseParentSpend(std::string_view line,U64 uid,ParentSpend& p) {
+    std::array<std::string_view,11> fields{};
+    size_t count=0;
+    for (;;) {
+        if (count==fields.size()) return false;
+        const auto comma=line.find(',');
+        fields[count++]=line.substr(0,comma);
+        if (comma==line.npos) break;
+        line.remove_prefix(comma+1);
+    }
+    if (count<5 || (count-2)%3 || !parseId(fields[0],p.id) || p.id!=uid ||
+        !spendInteger(fields[1],p.unspent)) return false;
+    int total=0;
+    for (size_t j=2;j<count;j+=3) {
+        SlotSpend t{};
+        const auto key=fields[j];
+        if (key.empty() || key.size()%2 || key.size()>510 ||
+            key.find_first_not_of("0123456789abcdef")!=key.npos ||
+            !spendInteger(fields[j+1],t.points) || !spendInteger(fields[j+2],t.add)) return false;
+        for (const auto& existing:p.trees) if (existing.key==key) return false;
+        total+=t.add;
+        t.key=key;
+        p.trees.push_back(std::move(t));
+    }
+    if (total>p.unspent) return false;
+    return true;
+}
 bool parseSpend(std::string_view data,U64 first,U64 second,SpendPlan& plan) {
     const U64 ids[]={first,second};
     // Two IDs, balances, and up to six keys of at most 255 bytes (hex encoded).
@@ -33,31 +60,7 @@ bool parseSpend(std::string_view data,U64 first,U64 second,SpendPlan& plan) {
         if ((end==data.npos)!=(i==1)) return false;
         auto line=data.substr(0,end);
         if (end!=data.npos) data.remove_prefix(end+1);
-        std::array<std::string_view,11> fields{};
-        size_t count=0;
-        for (;;) {
-            if (count==fields.size()) return false;
-            const auto comma=line.find(',');
-            fields[count++]=line.substr(0,comma);
-            if (comma==line.npos) break;
-            line.remove_prefix(comma+1);
-        }
-        auto& p=parsed.parents[i];
-        if (count<5 || (count-2)%3 || !parseId(fields[0],p.id) || p.id!=ids[i] ||
-            !spendInteger(fields[1],p.unspent)) return false;
-        int total=0;
-        for (size_t j=2;j<count;j+=3) {
-            SlotSpend t{};
-            const auto key=fields[j];
-            if (key.empty() || key.size()%2 || key.size()>510 ||
-                key.find_first_not_of("0123456789abcdef")!=key.npos ||
-                !spendInteger(fields[j+1],t.points) || !spendInteger(fields[j+2],t.add)) return false;
-            for (const auto& existing:p.trees) if (existing.key==key) return false;
-            total+=t.add;
-            t.key=key;
-            p.trees.push_back(std::move(t));
-        }
-        if (total>p.unspent) return false;
+        if (!parseParentSpend(line,ids[i],parsed.parents[i])) return false;
     }
     plan=std::move(parsed);
     return true;

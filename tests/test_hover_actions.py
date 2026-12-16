@@ -19,15 +19,15 @@ class HoverActionTests(unittest.TestCase):
     def test_all_actions_in_each_language_in_one_session(self):
         self.vm.execute("""
             local screens={
-                preview='tabPreview settings skills monsters guide recovery toggle all filter_all filter_upgrades filter_graduates facet_monsterRoute facet_material facet_newEntry facet_evolved',
+                preview='tabPreview settings skills monsters reserves guide recovery toggle all filter_all filter_upgrades filter_graduates facet_monsterRoute facet_material facet_newEntry facet_evolved',
                 settings='parents priorities minLevel maxPlus maxPointGap onlyTwoSkills protectFavorite protectTeam allowMaxPlus unlimited applySettings discovery enhancement diversity talents rank raise lower reset',
-                goals='goals route quotas locks copies target cleanup browseCleanup searchQuery clearQuery costFilter',
+                goals='goals route copies target cleanup browseCleanup searchQuery clearQuery costFilter',
                 route='reserve unreserve',
                 locks='unlock',
-                quotas='editQuota toggleQuotas facet_all facet_owned facet_reserved',
+                quotas='routeReserves quotas locks editQuota toggleQuotas facet_all facet_owned facet_reserved',
                 ['quota-123']='copies applyQuota defaultQuota quotas',
-                wanted='wanted routeReserves wantedEnabled enableWanted disableWanted toggleWantedLimits addWanted removeWanted facet_selected facet_unselected facet_collected rankFilter search planTree treeLock lineagePreview',
-                monsterSettings='monsterConsent hideMonsters allowMonsters',
+                wanted='wanted wantedEnabled enableWanted disableWanted toggleWantedLimits addWanted removeWanted facet_selected facet_unselected facet_collected rankFilter search planTree treeLock lineagePreview',
+                monsterSettings='monsterConsent hideMonsters allowMonsters toggleBuildTrain',
                 review='talents offspring skillDetail excludePair excludeReviewPair backToTotals confirmBatch costFilter',
                 recovery='resume discard',
                 running='stop',
@@ -62,7 +62,7 @@ class HoverActionTests(unittest.TestCase):
                     {wantedEnabled=true,wantedSpecies={},wantedIgnoreLimits=true})
                 assert(not model.fields and H.action('toggleWantedLimits','monsterSettings')==model.routeCaption,code)
                 assert(H.action('copies','goals')~=H.action('copies','quota-1'))
-                assert(H.action('quotas','goals')~=H.action('quotas','quota-1'))
+                assert(H.action('quotas','quotas')~=H.action('quotas','quota-1'))
                 assert(H.action('cleanup','goals'):find('X',1,true))
                 assert(H.action('talents','settings')~=H.action('talents','preview'))
                 assert(H.action('enableWanted')~=H.action('disableWanted'))

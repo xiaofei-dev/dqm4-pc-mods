@@ -7,7 +7,7 @@ function M.get(db,id,name)
     local report={screen="eligibility",title=title,sections={}}
     if info then
         for _,node in ipairs(info.rows) do
-            report.sections[#report.sections+1]={label=("%d SP   %s"):format(node.sp,node.name),
+            report.sections[#report.sections+1]={label=node.name,unlockSP=node.sp,
                 text=node.description,role=node.kind=="stat" and "ok" or "gold"}
         end
     else

@@ -1,4 +1,4 @@
--- Display only. Keys refer to the original member order of each preset.
+-- The recommendation is read-only. Keys refer to the original member order of each preset.
 -- Team guides: gamewith.jp/monsters4/594675, 563309 and 592203, game8.jp/dqm4/851704.
 -- Complete unspecified slots by role using gamewith.jp/monsters4/589620.
 -- Stat bonuses are for two upgrades (game-cap.com/dqm4/accessory-upgrade.html).
@@ -96,57 +96,22 @@ local bonuses={
     impulse={"atk","agi"}, fortitude={"hp","def"},
 }
 
--- Each row gives a crown and two craftable traits. A family bonus depends
--- on the boss, so the Magic Burst carry includes an example and a reminder.
-local burst={"magic",257,226,boss=true}
-local refill={"magic",203,225}
-local sharing={"magic",225,121} -- The Intellect talent already restores MP.
-local bossAttack={"strength",8,203}
-local bossHeal={"magic",203,78}
-local dragon={"strength",227,8}
-local attack={"strength",8,10}
-local speed={"impulse",8,10}
-local heal={"wisdom",203,78}
-local revive={"wisdom",203,17}
-local scout={"wisdom",249,98}
-local mage={"wisdom",122,96}
-local cover={"life",203,202}
-local buff={"agility",17,37}
-local teams={
-    daily={burst,refill,sharing,sharing},
-    sustain={burst,refill,refill,refill},
-    kandar={bossAttack,bossHeal},
-    rider={bossAttack,bossHeal},
-    argon={dragon,dragon,{"agility",17,203}},
-    ["break"]={attack,heal},
-    rush={speed,speed,speed,{"wisdom",17,37}},
-    debuff={attack,heal},
-    scout={scout,scout,scout,scout},
-    arena={mage,attack,cover,revive},
-    echo={{"wisdom",16,116},heal},
-    rebirth={attack,revive},
-    fast={{"agility",233,231},{"agility",233,230},{"agility",233,232},{"life",29,91}},
-    cover={{"strength",233,226},{"agility",266,29},{"magic",203,29}},
-    counter={{"strength",22,40},{"agility",266,95},{"life",37,91}},
-    reflect={mage,{"fortitude",17,78},buff},
-    duo={speed,speed,buff,cover},
-    stun={{"strength",265,8},heal},
-}
+local teams=require("team_catalog")
 
 function M.get(team,slot)
-    local spec=teams[team] and teams[team][slot]
+    local spec=teams[team] and teams[team].members[slot]
     if not spec then return end
     local code=locale.current()
     local extra=names[code]
     local innate=require("monster_traits_data").names[code]
     local stat=require("talent_unlocks").labels[code]
-    local crown,a,b=table.unpack(spec)
+    local crown,a,b=spec.crown,spec.traits[1],spec.traits[2]
     local keys=bonuses[crown]
     local bonus=stat[keys[1]].." +100"
     if keys[2] then bonus=stat[keys[1]].." +60 / "..stat[keys[2]].." +60" end
     local title=tr("推荐饰品","Suggested accessory").." · "..extra[crown].."++"
     local traits=(innate[a] or extra[a]).."  /  "..(innate[b] or extra[b])
-    local note=spec.boss and tr("以史莱姆系为例，打造前按首领系别选杀手。","Slimes are an example. Choose the family bonus for your boss before crafting.")
-    return {title=title,bonus=bonus,traits=traits,note=note}
+    local note=spec.bossTrait and tr("以史莱姆系为例，打造前按首领系别选杀手。","Slimes are an example. Choose the family bonus for your boss before crafting.")
+    return {title=title,bonus=bonus,traits=traits,note=note,crown=crown,plus=2,traitsIds={a,b}}
 end
 return M

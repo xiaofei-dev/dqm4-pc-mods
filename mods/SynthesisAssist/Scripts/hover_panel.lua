@@ -30,6 +30,30 @@ function M.resolve(model,source)
     if source.text and source.text~="" then return source end
 end
 
+-- Resting over empty space must not disable hints indefinitely. Check only
+-- scroll offsets while idle, never the complete widget list on every tick.
+local function offset(scroll) return scroll:GetScrollOffset() end
+local function changed(h,scroll)
+    if not scroll then return false end
+    local ok,value=pcall(offset,scroll)
+    if not ok or type(value)~="number" then return false end
+    local prior=h[scroll]
+    h[scroll]=value
+    return prior~=nil and math.abs(prior-value)>.01
+end
+local function trackScroll(ui,h,now)
+    h.sample=now
+    local moved=changed(h,ui.listScroll)
+    moved=changed(h,ui.reportScroll or ui.detailScroll) or moved
+    moved=changed(h,ui.summaryScroll) or moved
+    if ui.reviewScrolls then
+        for _,scroll in pairs(ui.reviewScrolls) do
+            if scroll~=ui.summaryScroll then moved=changed(h,scroll) or moved end
+        end
+    end
+    if moved then h.start,h.idle=now,nil end
+end
+
 -- Hover tests are done once after the pointer rests, then only for the
 -- current target. A scroll under a stationary pointer restarts the delay.
 function M.tick(ui,now,x,y,blocked,hovered)
@@ -51,6 +75,7 @@ function M.tick(ui,now,x,y,blocked,hovered)
         end
         return
     end
+    if h.idle and now-h.sample>=.1 then trackScroll(ui,h,now) end
     if now-h.start<delay or h.idle then return end
     for i=#ui.hintTargets,1,-1 do
         local t=ui.hintTargets[i]
@@ -62,7 +87,8 @@ function M.tick(ui,now,x,y,blocked,hovered)
             end
         end
     end
-    h.idle=true
+    trackScroll(ui,h,now)
+    h.idle=now-h.start>=delay
 end
 
 -- The pointer and viewport use UMG units. Keep a horizontal gap to protect

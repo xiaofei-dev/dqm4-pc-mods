@@ -48,15 +48,14 @@ class TalentTasks(unittest.TestCase):
             end
         """)
 
-    def test_build_reports_missing_eggs_and_training_at_the_same_time(self):
+    def test_build_reports_missing_eggs_before_training_the_body(self):
         self.vm.execute("""
-            build(1,d,final,"body")
+            attackBuild(1,final,"body")
             carry("bird","body").level=3
             for _,read in ipairs({refresh,workshop}) do
                 local list=read()
-                expect(list,d,1,"bird")
-                assert(#list.items==2)
-                local r=list.items[2]
+                assert(#list.items==1)
+                local r=list.items[1]
                 assert(r.mode=="talent" and r.count==1 and r.name=="觉醒术士")
                 assert(r.location:find("共斗") and r.location:find("3") and r.location:find("活动"))
                 assert(r.action=="新手术士 / 黑暗战士 / 龙之片鳞",r.action)
@@ -71,12 +70,17 @@ class TalentTasks(unittest.TestCase):
             assert(tree.first.state=="owned" and not tree.first.first and tree.first.caption=="已持有")
             assert(tree.second.state=="later" and tree.second.first.caption:find("共斗"))
             assert(not guide.detail(raw,db,novice).picture)
-            local r=refresh().items[2]
+            local r=refresh().items[1]
             assert(r.action=="黑暗战士 / 龙之片鳞")
             carry("knight",second).kind=g
-            local r=refresh().items[2]
-            assert(not r.location:find("共斗") and r.action:find("混沌术士") and r.action:find("黑骑士"))
-            carry("done",final,"body")
+            for _,read in ipairs({refresh,workshop}) do
+                local list=read()
+                expect(list,d,1,"bird")
+                assert(#list.items==2)
+                local r=list.items[2]
+                assert(not r.location:find("共斗") and r.action:find("混沌术士") and r.action:find("黑骑士"))
+            end
+            attackBody(carry("done",final,"body"))
             assert(not refresh())
         """)
 
@@ -94,6 +98,106 @@ class TalentTasks(unittest.TestCase):
                 local tip=guide.detail(raw,db,final,1,p.search.policy)
                 assert(tip.missing==2 and tip.steps==2)
             end
+        """)
+
+    def test_field_rechecks_manual_and_recovery_holds_for_talent_ingredients(self):
+        self.vm.execute("""
+            attackBuild(1,final,"body")
+            carry("bird","body")
+            carry("mage",first).kind=s
+            carry("knight",second).kind=g
+            local frozen={inspect=function() return {held={mage=true}} end}
+            for _,manual in ipairs({false,true}) do
+                local p,model=tasks.read(prefs,manual and frozen or locks,manual and locks or frozen,db,true)
+                assert(p.search.policy.blockedParents.mage and p.search.wantedRoute.blocked.mage)
+                tracker.remember(p,model,true)
+                local list=tracker.remaining(raw,true)
+                local r=list.items[#list.items]
+                assert(r.mode=="talent" and r.action=="新手术士 / 黑暗战士")
+                assert(r.reason:find("已保护") and r.reason:find("混沌术士"))
+            end
+            local list,p=refresh()
+            assert(not p.search.policy.blockedParents and not p.search.wantedRoute.blocked.mage)
+            assert(list.items[#list.items].action:find("混沌术士"))
+        """)
+
+    def test_protected_fusion_ingredients_are_excluded_without_losing_total_ownership(self):
+        self.vm.execute("""
+            attackBuild(1,final,"body")
+            carry("bird","body")
+            local holder=carry("mage",first)
+            holder.kind=s
+            carry("knight",second).kind=g
+            for _,flag in ipairs({"favorite","party","reserve"}) do
+                local setting=flag=="favorite" and "protectFavorite" or "protectTeam"
+                holder[flag],holder.protected=true,true
+                settings[setting]=true
+                for _,read in ipairs({refresh,workshop}) do
+                    local list=read()
+                    local r=list.items[#list.items]
+                    assert(r.mode=="talent" and r.action=="新手术士 / 黑暗战士")
+                    assert(r.reason:find("已保护") and r.reason:find("混沌术士"))
+                end
+                settings[setting]=false
+                local list=refresh()
+                local r=list.items[#list.items]
+                assert(not r.reason and r.action:find("混沌术士") and r.action:find("黑骑士"))
+                holder[flag],holder.protected=false,false
+                settings[setting]=true
+            end
+            settings.builds={}
+            holder.favorite,holder.protected=true,true
+            assert(not workshop(first))
+            assert(not guide.detail(raw,db,first,1,settings))
+            local more=guide.detail(raw,db,first,2,settings)
+            assert(more.steps==1 and more.reason:find("混沌术士"))
+        """)
+
+    def test_skill_picker_and_hud_share_the_protected_ingredient_warning(self):
+        self.vm.execute("""
+            local holder=carry("mage",first)
+            holder.favorite,holder.protected=true,true
+            carry("knight",second).kind=g
+            local function tip()
+                local m=require("goal_view").build({cursor=1,copies=1,items={{id=final,name="觉醒术士"}}},
+                    raw,db,{caps={}},nil,nil,nil,{},settings)
+                return m.goalSections(m.rows[1],1)[1]
+            end
+            for _,code in ipairs(L.option("").values) do
+                L.set(code)
+                local section=tip()
+                local list=workshop(final)
+                assert(section.missing==2 and section.reason==list.items[1].reason,code)
+                assert(section.picture.first.state=="later",code)
+                settings.protectFavorite=false
+                assert(tip().missing==0 and not tip().reason,code)
+                settings.protectFavorite=true
+            end
+            holder.favorite,holder.protected=false,false
+            build(1,d,first)
+            assert(tip().missing==2 and settings.buildLocks==nil)
+        """)
+
+    def test_workshop_ingredient_flag_changes_trigger_one_refresh_each(self):
+        self.vm.execute("""
+            installHUD()
+            local holder=carry("mage",first)
+            holder.kind=s
+            carry("knight",second).kind=g
+            local irrelevant=carry("other","body")
+            assert(workshop(final))
+            irrelevant.favorite=true
+            update()
+            assert(not display.items[1].reason and snapshots==0)
+            holder.favorite,holder.protected=true,true
+            update();update()
+            assert(display.items[1].reason:find("混沌术士") and snapshots==1)
+            holder.favorite,holder.party=false,true
+            update()
+            assert(snapshots==1)
+            holder.party,holder.protected=false,false
+            update();update()
+            assert(not display.items[1].reason and snapshots==2)
         """)
 
     def test_standalone_goal_tracks_hatching_rechecks_once_then_cleanup_clears_it(self):

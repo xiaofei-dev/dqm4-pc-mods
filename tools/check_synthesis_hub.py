@@ -25,6 +25,11 @@ LANGUAGES = {
     "ja": ("日本語", "言語", "設定"),
     "ko": ("한국어", "언어", "설정"),
 }
+AUTO = {
+    "en": "Auto (game)", "fr": "Auto (jeu)", "it": "Auto (gioco)", "de": "Auto (Spiel)",
+    "es": "Auto (juego)", "zh-Hans": "自动（跟随游戏）", "zh-Hant": "自動（跟隨遊戲）",
+    "ja": "自動（ゲーム）", "ko": "자동 (게임)",
+}
 
 
 def copy_scripts(source, destination):
@@ -117,7 +122,7 @@ class Session:
                     return true
                 end
             end
-        end""")(LANGUAGES[code][0])
+        end""")(AUTO[self.mod.eval("require('synth_locale').current()")] if code == "auto" else LANGUAGES[code][0])
         if not changed:
             raise AssertionError(f"Hub declined language change to {code}")
         self.tick()
@@ -129,7 +134,7 @@ class Session:
             assert(e.model and not e.error, e.error)
             local d = e.model.byId.language
             assert(#e.schema.tabs == 3 and e.schema.options[1].id == 'language')
-            assert(d.kind == 'list' and #d.values == 9 and d.default == 'en')
+            assert(d.kind == 'list' and #d.values == 10 and d.values[1] == 'auto' and d.default == 'auto')
             assert(e.model:get('language') == code and d.names[code] == name)
             assert(d.label == label and d.tab == tab and e.schema.tabs[1] == tab)
             assert(not e.model.byId.search)
@@ -207,7 +212,7 @@ def check():
     before = preferences()
     if len(before) != 2:
         raise AssertionError("Expected the two on-disk synthesis preference slots")
-    # Return to English last so switching to the default is exercised as well.
+    # Explicit English is a manual choice, even if the fallback display is English.
     session.hub.execute("""
         local e=entry()
         assert(e.model:get('historyKey')=='F5' and e.model:get('searchKey')=='F6')
@@ -231,6 +236,7 @@ def check():
         registry.changed(e,false)
     """)
     session.tick()
+    session.select("en")
     session.verify("en", False)
     active = False
     for code in [*list(LANGUAGES)[1:], "en"]:
@@ -277,22 +283,26 @@ def check():
 
 
 def check_follow():
-    def expect(session, code):
-        session.tick(180)  # Polling is game-thread paced; three seconds elapse without a wall-clock sleep.
-        name, label, tab = LANGUAGES[code]
-        session.hub.eval("""function(name, label, tab)
-            local e = entry()
-            local d = e.model.byId.language
-            local displayed = e.model:get('language')
-            assert(d.names[displayed] == name, 'Hub shows '..tostring(d.names[displayed])..' instead of '..name)
-            assert(d.label == label and d.tab == tab, 'Hub schema still uses the previous language')
-            assert(#d.values == 9, 'Wrong number of selectable languages')
-            assert(registry.loadData(e.id).values.language == displayed, 'Hub did not save its displayed choice')
-        end""")(name, label, tab)
-        assert session.mod.eval("require('synth_locale').current()") == code, f"Mod should show {code}"
+    def expect(session, code, choice="auto"):
+        # Three simulated game-thread polls, no wall-clock sleeps.
+        session.tick(180)
+        _, label, tab = LANGUAGES[code]
+        session.hub.eval("""function(choice, autoName, label, tab)
+            local e=entry()
+            local d=e.model.byId.language
+            assert(#d.values==10 and d.values[1]=='auto' and d.default=='auto')
+            assert(d.names.auto==autoName and d.label==label and d.tab==tab and #d.help>0)
+            assert(e.model:get('language')==choice, 'unexpected Hub mode: '..tostring(e.model:get('language')))
+            assert(registry.loadData(e.id).values.language==choice, 'the Hub did not save the mode')
+            assert(e.schema.tabAliases["设置"]==tab and e.schema.tabAliases["Scouting guide"]==e.schema.tabs[3])
+        end""")(choice, AUTO[code], label, tab)
+        assert session.mod.eval("require('synth_locale').current()") == code, f"Expected {code} for {choice}"
+        assert session.mod.eval("client.get('language')") == choice
 
-    # Use fresh per-mod settings for the first launch, retaining only on-disk files between Sessions.
-    session = Session(game="zh-Hans")
+    session = Session(game="ja", ready=False)
+    expect(session, "en")  # An engine splash-screen culture is not authoritative.
+    session.mod.globals().gameLanguage = "zh-Hans"
+    session.mod.globals().gameReady = True
     expect(session, "zh-Hans")
     session.hub.execute("""
         local e=entry()
@@ -300,68 +310,62 @@ def check_follow():
         registry.changed(e, false)
     """)
     session.select("fr")
-    expect(session, "fr")
-    session.hub.execute("unchangedModel = entry().model")
+    expect(session, "fr", "fr")
+    session.hub.execute("unchangedModel=entry().model")
     saved = PERSISTED.read_bytes()
-    session.mod.globals().gameLanguage = None
     session.mod.globals().mapTransition()
-    expect(session, "fr")
-    session.mod.globals().gameLanguage = "zh-Hans"
-    expect(session, "fr")
-    session.hub.execute("assert(entry().model == unchangedModel, 'Map change rebuilt an unchanged language menu')")
-    assert PERSISTED.read_bytes() == saved, "A stable game language rewrote the player's settings"
+    for game in [None, "zh-Hans", "fr", "it", "xx"]:
+        session.mod.globals().gameLanguage = game
+        expect(session, "fr", "fr")
+    session.hub.execute("assert(entry().model==unchangedModel, 'Manual mode unnecessarily rebuilt its menu')")
+    assert PERSISTED.read_bytes() == saved
 
-    buffered = Session(game="en", ready=False)
-    expect(buffered, "fr")  # The engine has a legal default before the saved game language is applied.
-    buffered.mod.globals().gameLanguage = "zh-Hans"
-    buffered.mod.globals().gameReady = True
-    expect(buffered, "fr")
-    assert buffered.boot_languages == {("fr", "Français")}, "A startup language replaced the manual override"
-    buffered = Session(game="en", ready=False)
-    expect(buffered, "fr")
-    assert buffered.boot_languages == {("fr", "Français")}
-    buffered.mod.globals().gameReady = True
-    expect(buffered, "en")
-    buffered.mod.globals().gameLanguage = "zh-Hans"
-    expect(buffered, "zh-Hans")
-    buffered.select("fr")
-    expect(buffered, "fr")
-
-    session = Session()  # Both Lua states restart before the game reports its first culture.
-    expect(session, "fr")
-    session.mod.globals().gameLanguage = "zh-Hans"
-    expect(session, "fr")
-    session.mod.globals().gameLanguage = "ja"
-    expect(session, "ja")
-    session.select("ko")
+    session = Session(game="en", ready=False)
+    expect(session, "fr", "fr")
+    assert session.boot_languages == {("fr", "Français")}
+    session.mod.globals().gameReady = True
+    expect(session, "fr", "fr")
+    session.select("auto")
+    expect(session, "en")
+    for code in LANGUAGES:
+        session.mod.globals().gameLanguage = code
+        expect(session, code)
+    session.mod.globals().gameLanguage = None
     expect(session, "ko")
-    # A game language switch made between two sessions also clears the prior override.
     session = Session(game="de")
     expect(session, "de")
-    session.mod.globals().gameLanguage = "zh-Hans"
-    expect(session, "zh-Hans")  # Returning to an old game language cannot revive its French override.
     session.hub.execute("""
         local e=entry()
-        assert(e.model:get('autoBackup') == false and e.model:get('hoverHints') == false)
+        assert(e.model:get('autoBackup')==false and e.model:get('hoverHints')==false)
         assert(e.model.state.active and registry.loadData(e.id).active)
     """)
-    for old_language, first_choice in (("es", "es"), ("en", "zh-Hant")):
-        session = Session(old_language=old_language, game="zh-Hant")
-        expect(session, first_choice)
-        session.mod.globals().gameLanguage = "it"
-        expect(session, "it")
-        session.hub.execute("assert(not entry().model.state.active and not registry.loadData(entry().id).active)")
-    # While the title screen is still initializing, an explicit choice of English
-    # is distinguishable from the old installation's untouched English default.
-    session = Session(old_language="fr")
-    session.select("en")
+    # Choosing exactly the current game language still pins it.
+    session.select("de")
     session.mod.globals().gameLanguage = "ja"
-    expect(session, "en")
-    for game in LANGUAGES:
-        session.mod.globals().gameLanguage = game
-        expect(session, game)
-    print("PASS: game language on first launch, manual override across map changes and cold starts, "
-          "temporary unavailable culture, in-game and between-session language changes, legacy choice migration.")
+    expect(session, "de", "de")
+    session = Session(game="zh-Hans")
+    expect(session, "de", "de")
+    # Startup reached the title in manual mode. The settings menu can outlive
+    # every widget and field component used to establish startup readiness.
+    session.mod.globals().gameReady = False
+    session.select("auto")
+    assert session.mod.eval("require('synth_locale').current()") == "zh-Hans"
+    expect(session, "zh-Hans")
+    session.mod.globals().gameLanguage = "it"
+    expect(session, "it")
+
+    # The initial schema must migrate a scoped value before Hub validation,
+    # including while the mod is inactive and no game culture is available.
+    for legacy, choice in [("zh-Hans/zh-Hans", "auto"), ("ja/ko", "ko"), ("fr/en", "en"),
+                           ("en", "en"), ("es", "es"), ("auto", "auto"), ("bad/token", "auto")]:
+        session = Session(old_language=legacy)
+        session.mod.globals().gameLanguage = "zh-Hant"
+        expect(session, "zh-Hant" if choice == "auto" else choice, choice)
+        session = Session(game="it")
+        expect(session, "it" if choice == "auto" else choice, choice)
+        session.hub.execute("assert(not entry().model.state.active and not registry.loadData(entry().id).active)")
+    print("PASS: Auto after startup, nine game languages, manual pins across game changes/restarts, "
+          "legacy scoped and bare choices, inactive Hub and unavailable culture.")
 
 
 def main():

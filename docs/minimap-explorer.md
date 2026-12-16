@@ -1,8 +1,8 @@
 # Minimap Explorer
 
-**Beta · 1.0.5 · Build 018.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
+**Beta · 1.0.9 · Build 022.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
 
-Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
+Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language and settings shared by both maps. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
 
 **General → Medal highlights** defaults to **Always on**. Both maps mark confirmed medals, pending rewards and live disguised chests alongside your other markers. You can still turn off **Mini medals** separately on either map.
 
@@ -16,6 +16,10 @@ Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **Gene
 | Wooden chests | Wooden chests that are ready to open, including those that have refilled. |
 | Gathering spots | Plants, ore and other available resources. |
 | Searchable objects | Bags, pots, barrels, bottles, dressers and bookshelves. |
+
+**General → Only show pots with items** is on by default for both maps. It keeps items, accessories, gold and mini medals. An interaction cursor alone cannot confirm loot. The filter checks the fixed reward or the current random roll. If placement data is missing, it looks for the game's active item glow. Turn the filter off to include empty and unconfirmed searchable pots. Searched pots stay hidden. Barrels, bags and other categories keep their existing settings.
+
+The mod checks the current room when several interiors share the town world. In postgame areas it also recognizes the original room's placement IDs. When you approach a searchable pot, the minimap checks the interaction prompt even while the area item list is still loading. Nearby pot and barrel icons move just outside the player arrow so they remain visible. The area map keeps their exact coordinates.
 
 If the same chest is loaded on two floors during a transition, each map checks its own floor before merging duplicate markers. When the game reports an opened chest while an older copy still appears on the field, both maps hide its marker for that scan. The next scan checks again so a refilled wooden chest or an unopened chest in another save can appear.
 
@@ -57,10 +61,12 @@ Use the game's normal controls to pan, zoom and switch floors. The temporary F7 
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.5.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.9.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
 3. Start the game and open **Minimap Explorer** in Mod Hub. Check the **Minimap** and **Area map** controls on the same page.
 
-The menu starts in English. Open **General → Language** and use the arrows to switch the menu and its status messages. Mod Hub remembers your choice for Minimap Explorer. Available languages are English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Each appears under its own name.
+Minimap Explorer uses the game's text language for its menu and status messages by default. Open **General → Language** and use the arrows or press left or right on the D-pad to change just this mod. Choose **Auto (game)** to follow the game's text language once it has loaded. A manual choice stays in effect across restarts and changes to the game language until you select Auto again.
+
+Choose English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese or Korean. Each language appears under its own name.
 
 ### Update or remove
 

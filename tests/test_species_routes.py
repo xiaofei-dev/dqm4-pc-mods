@@ -578,7 +578,7 @@ class SpeciesRouteTests(unittest.TestCase):
             assert(step.requiredSlots==4 and filter.quota[skill]==0 and filter.stock[skill]==4)
             local text=status.message(db,g,filter.policy,true)
             assert(text:find('熔岩魔神 / 冰河魔神',1,true) and text:find('自我牺牲',1,true)
-                and text:find('最多剩 3 份，需预留 4 份',1,true) and text:find('技能 / 技能预留',1,true)
+                and text:find('最多剩 3 份，需预留 4 份',1,true) and text:find('预留 / 技能预留',1,true)
                 and text:find('4 条预留技能',1,true),text)
             assert(status.brief(g,db)=='技能预留 · 自我牺牲')
             local field=require('wanted_view').scouting(raw,db,{wantedEnabled=true,wantedSpecies={target},moleDlc=false},plan,{})

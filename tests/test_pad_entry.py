@@ -83,7 +83,7 @@ class PadEntryTests(unittest.TestCase):
                 for i=1,n or 1 do ms=ms+16; tick() end
             end
             function gesture(key)
-                frame(0,8); frame(key,6); frame(0,8)
+                frame(0,8); frame(key,key==L3 and 64 or 6); frame(0,8)
             end
             function startAndRetrieve()
                 gesture(L3)
@@ -175,12 +175,13 @@ class PadEntryTests(unittest.TestCase):
             }
             for _,dt in ipairs({8,17,37,109}) do
                 for _,fault in ipairs(faults) do
-                    for gap=1,5 do
+                    local threshold=math.ceil(1000/dt)+1
+                    for _,gap in ipairs({1,math.floor(threshold/2),threshold-1,threshold}) do
                         frame(0,4)
-                        for i,key in ipairs({L3,L3,L3,L3,0}) do
+                        for i=1,threshold do
                             fault(i==gap)
                             ms=ms+dt-16
-                            frame(key)
+                            frame(L3)
                         end
                         fault(false)
                         frame(0,3)
@@ -196,7 +197,7 @@ class PadEntryTests(unittest.TestCase):
             local room=require('room_view')
             local generation=1
             room.identity=function(_,page) return page and 'page'..generation or 'room' end
-            frame(0,8); frame(L3,2); generation=2; frame(0,8)
+            frame(0,8); frame(L3,62); generation=2; frame(L3,8); frame(0,8)
             assert(starts==0 and snapshots==0)
             openPreview()
             gesture(Menu)
@@ -366,11 +367,15 @@ class PadEntryTests(unittest.TestCase):
             local search=require('pair_search')
             local step=search.step
             search.step=function() return false end
-            gesture(L3)
+            frame(0,8); frame(L3,62); frame(0,8)
+            assert(not ui and not meter and starts==0)
+            frame(L3,64)
+            assert(not ui and meter)
+            frame(L3,90); frame(0,8)
             assert(not ui and meter)
             gesture(B); gesture(A); gesture(Menu)
             assert(not ui and meter and #events==0)
-            gesture(L3)
+            frame(L3,4); frame(0,8)
             assert(not ui and not meter and text=='')
             gesture(L3)
             frame(L3,4)

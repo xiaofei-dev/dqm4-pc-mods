@@ -111,31 +111,50 @@ local function stun()
     return tr("60 级后能用全体攻击尝试麻痹多个敌人。","From level 60, group attacks can paralyse several enemies.")
 end
 
-local teams={
-    daily = {burst, seethe, metal, bonus},
-    sustain = {repeatBurst, time, refill, cleanse},
-    kandar = {skeleton, support},
-    rider = {wolf, support},
-    argon = {armour, machine, phoenix},
-    ["break"] = {pierce, heal},
-    rush = {finish, survive, twice, heal},
-    debuff = {drain, heal},
-    scout = {scout, scout, scout, scout},
-    arena = {zoma, twice, cover, partyHeal},
-    echo = {echo, heal},
-    rebirth = {finish, revive},
-    fast = {finish, survive, twice, cover},
-    cover = {pierce, first, second},
-    counter = {last, dance, cover},
-    reflect = {ice, reflect, wisdom},
-    duo = {survive, twice, attack, cover},
-    stun = {stun, heal},
+local roles={
+    burst=burst,
+    seethe=seethe,
+    metal=metal,
+    bonus=bonus,
+    repeatBurst=repeatBurst,
+    time=time,
+    refill=refill,
+    cleanse=cleanse,
+    skeleton=skeleton,
+    support=support,
+    wolf=wolf,
+    armour=armour,
+    machine=machine,
+    phoenix=phoenix,
+    pierce=pierce,
+    heal=heal,
+    finish=finish,
+    survive=survive,
+    twice=twice,
+    drain=drain,
+    scout=scout,
+    zoma=zoma,
+    cover=cover,
+    partyHeal=partyHeal,
+    echo=echo,
+    revive=revive,
+    first=first,
+    second=second,
+    last=last,
+    dance=dance,
+    ice=ice,
+    reflect=reflect,
+    wisdom=wisdom,
+    attack=attack,
+    stun=stun,
 }
 
+local teams=require("team_catalog")
 function M.reason(teamId,slot)
     local id=type(teamId)=="string" and teamId:match("^team%-(.+)$")
     local team=teams[id]
-    local reason=team and team[slot]
-    if reason then return reason() end
+    local role=team and team.members[slot] and team.members[slot].role
+    if type(role)=="table" then return role[require("synth_locale").current()] end
+    if role and roles[role] then return roles[role]() end
 end
 return M

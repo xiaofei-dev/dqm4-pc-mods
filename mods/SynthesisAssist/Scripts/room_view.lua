@@ -337,13 +337,33 @@ function M.canAct(scene,page)
     return stage ~= "outside" and stage ~= "no_screen" and stage ~= "unconfirmed"
         and stage ~= "overlap" and stage ~= "resident_info"
 end
-function M.identity(scene,includeParentPage)
+function M.planningKey(pc,session)
+    local live=scope(pc)
+    local instance=address(live.instance)
+    if session and instance and instance~=0 and current(live) then
+        return table.concat({"instance",instance,session},":")
+    end
+end
+
+function M.identity(scene,includeParentPage,planningSession)
     if not last or not rawequal(scene,last.scene) then return nil end
     if includeParentPage then
         if not same(last.scope.world,try(function() return last.scope.pc:GetWorld() end)) then return nil end
         local pc,world,root=address(last.scope.pc),address(last.scope.world),address(last.root)
         local page=root and address(rootWidget(last.root,screens[1]))
         if not pc or not world or not page then return nil end
+        -- The menu rebuilds root and page when returning from the field.
+        -- Only the value cache can span that change. Require a live menu
+        -- and native save generation. Navigation, held input and execution
+        -- still use the exact page or root identity on every call.
+        if planningSession then
+            if not current(last.scope) then return nil end
+            local instance=address(last.scope.instance)
+            -- The second key is only evidence for a *completed* value index
+            -- at a map boundary. Never use it to authorise input or execution.
+            local continuity=instance and instance~=0 and table.concat({"instance",instance,planningSession},":") or nil
+            return table.concat({"plan",pc,world,instance or "-",planningSession},":"),continuity
+        end
         return table.concat({pc,world,root,page},":")
     end
     if last.root then return "root:" .. tostring(address(last.root)) end

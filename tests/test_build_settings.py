@@ -47,6 +47,28 @@ class BuildSettingsTests(unittest.TestCase):
             assert(store:read().buildMaxPlus and store:read().builds[3].skills[1]=='b')
         """)
 
+    def test_seed_mode_is_saved_independently_and_propagated_to_policy(self):
+        self.vm.execute(r"""
+            local s=assert(store:read())
+            assert(s.buildTrain and s.buildSeedMode=='light')
+            s=assert(store:setBuilds({[3]=goal('b')},s.generation,db))
+            assert(not store:quota('@settings.buildSeedMode',1))
+            assert(not store:setSeedMode('unknown',s.generation))
+            assert(not store:setSeedMode('strict',s.generation-1))
+            assert(not store:setSeedMode('strict',nil))
+            assert(store:setSeedMode('light',s.generation).generation==s.generation)
+            for _,mode in ipairs({'ignore','strict','light'}) do
+                s=assert(store:setSeedMode(mode,s.generation))
+                s=assert(store:setBuildTrain(not s.buildTrain,s.generation))
+                local saved=assert(store:read())
+                assert(saved.generation==s.generation and saved.buildSeedMode==mode)
+                assert(saved.buildTrain==s.buildTrain and saved.builds[3].skills[1]=='b')
+                assert(saved.overrides['@settings.buildSeedMode']==nil)
+                local copied=assert(policy.copy(prefs.policy(saved,db,{},raw.registered)))
+                assert(copied.buildSeedMode==mode and copied.buildTrain==saved.buildTrain)
+            end
+        """)
+
     def test_old_roster_gets_cap_default_without_losing_sparse_build(self):
         self.vm.execute(r"""
             local body='DQMSET1 1 50 150 1 1\n1\t@settings.build.4.0.Dragon\n1\t@settings.build.4.1.a\n'
@@ -56,9 +78,26 @@ class BuildSettingsTests(unittest.TestCase):
             assert(file:write(body..('%08x\n'):format(n))); file:close()
             local saved=assert(store:read())
             assert(saved.buildMaxPlus and saved.builds[4].species=='Dragon')
+            assert(saved.buildTrain and saved.buildSeedMode=='light')
             assert(prefs.policy(saved,db,{},raw.registered).buildCaps[4].cap==100)
             assert(store:setBuildMaxPlus(false,saved.generation))
             assert(not store:read().buildMaxPlus and store:read().builds[4].skills[1]=='a')
+        """)
+
+    def test_old_training_opt_out_migrates_once_to_ignore(self):
+        self.vm.execute(r"""
+            local body='DQMSET1 1 50 150 1 1\n0\t@settings.buildTrain\n'
+            local n=2166136261
+            for i=1,#body do n=((n~body:byte(i))*16777619)&0xffffffff end
+            local f=assert(io.open(store.path..'.1','wb'))
+            assert(f:write(body..('%08x\n'):format(n))); f:close()
+            local s=assert(store:read())
+            assert(not s.buildTrain and s.buildSeedMode=='ignore')
+            s=assert(store:setBuildTrain(true,s.generation))
+            assert(store:read().buildTrain and store:read().buildSeedMode=='ignore')
+            s=assert(store:setSeedMode('light',s.generation))
+            assert(store:setBuildTrain(false,s.generation))
+            assert(not store:read().buildTrain and store:read().buildSeedMode=='light')
         """)
 
     def test_sparse_slots_repeats_filters_and_independent_edits(self):
@@ -123,7 +162,7 @@ class BuildSettingsTests(unittest.TestCase):
             fixture(b..a..species)
             local s=assert(store:read())
             assert(not s.builds[1] and table.concat(s.builds[4].skills)=='ab' and s.overrides.other==5)
-            for _,bad in ipairs({species, a, species..b, species..a..'1\t@settings.build.4.1.b\n',
+            for _,bad in ipairs({'3\t@settings.buildSeedMode\n',species, a, species..b, species..a..'1\t@settings.build.4.1.b\n',
                 species..a..'1\t@settings.build.4.2.a\n', species..a..'1\t@settings.build.4.0.Dragon\n',
                 '1\t@settings.build.5.0.Dragon\n', species..'2\t@settings.build.4.1.a\n'}) do
                 fixture(bad)

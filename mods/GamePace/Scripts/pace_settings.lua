@@ -11,9 +11,9 @@ local function slider(id, label, tab, maximum, step, default, gate, help)
 end
 
 function M.makeSchema()
-    local runTab, battleTab, scoutTab = t("跑步", "Running"), t("转场战斗", "Tempo"), t("野外驯服", "Scouting")
+    local runTab, battleTab, scoutTab = locale.tab("跑步", "Running"), locale.tab("转场战斗", "Tempo"), locale.tab("野外驯服", "Scouting")
     return locale.withLanguage({
-        protocol = 1, id = "GamePace", name = "Game Pace", version = "1.0.0", noPresets = true,
+        protocol = 1, id = "GamePace", name = "Game Pace", version = "1.0.3", noPresets = true,
         description = t("调节跑步、转场、战斗快档和野外驯服，可在投肉后继续移动。", "Adjust running, transitions, fast battle speed, and field scouting. Keep moving after throwing meat."),
         tabs = {runTab, battleTab, scoutTab},
         options = {
@@ -27,7 +27,7 @@ function M.makeSchema()
               help = t("控制遇敌开场、进出房屋和战斗快档。鲁拉传送在跑步页调节。", "Controls battle intros, doors and fast battles. Adjust Zoom on the Running tab.") },
             slider("encounter", t("遇敌开场", "Battle intro"), battleTab, 3, 0.1, 2, "tempoEnabled", t("调节碰到怪物后转入战斗的开场演出。", "Changes the intro speed when you encounter a monster.")),
             slider("doors", t("进出房屋", "Door transitions"), battleTab, 3, 0.1, 2, "tempoEnabled", t("调节普通门口的进出动作和淡入淡出。场景读取仍需等待。", "Speeds up entering and leaving ordinary doors, including fades. Loading still takes time.")),
-            slider("battle", t("战斗快档", "Fast battle speed"), battleTab, 4, 0.1, 2, "tempoEnabled", t("仅限单人战斗。开启游戏自带的快档后生效，倍率以普通战斗速度为基准。", "Solo battles only. Turn on the game's fast mode to apply this multiplier to normal battle speed.")),
+            slider("battle", t("战斗快档", "Fast battle speed"), battleTab, 4, 0.1, 2, "tempoEnabled", t("单人战斗快档按普通速度的倍数加速，持续到本地结算和在线大师摇奖结束。", "In solo battles, Fast uses this multiple of normal speed. Local results and the Online Master prize wheel stay fast until they close.")),
             { id = "scoutEnabled", label = t("启用驯服演出调速", "Adjust scouting speed"), tab = scoutTab, kind = "bool", default = true,
               help = t("调节投肉和判定演出的速度。投肉后能否移动由下方开关单独控制。", "Controls the throw and result animations. Movement after a hit has its own switch.") },
             slider("speed", t("驯服演出速度", "Scouting animation speed"), scoutTab, 4, 0.5, 2, "scoutEnabled", t("调节投肉和结果出现前的闪光判定演出。1× 为游戏原速。", "Changes the meat throw and the flashes before the result. 1× is the original speed.")),

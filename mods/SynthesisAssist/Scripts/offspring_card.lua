@@ -12,10 +12,7 @@ end
 local function beside(parent,widget,gap)
     if widget then return U.pad(U.vcenter(parent:AddChildToHorizontalBox(widget)),0,0,gap or 0,0) end
 end
-local function wrap(widget)
-    widget:SetAutoWrapText(true)
-    return widget
-end
+local wrap=require("panel_skin").wrap
 local function line(parent,gap,top)
     local row=U.construct("HorizontalBox")
     add(parent,row,gap,top)
@@ -65,7 +62,10 @@ end
 
 local function portrait(ui,d,row,kind,size,gap)
     local picture=ui.art.portrait(kind,size)
-    if not picture then return end
+    if not picture then
+        if kind then beside(row,U.sized(U.construct("Spacer"),size+6,size+6),gap) end
+        return
+    end
     local radius=math.floor(size*.2)+3
     local rim=ui.art.outline(d.surface("rule",1,1,radius+1),d.light and "dayframe" or "sky",.55)
     local inner=d.surface("even",2,2,radius)
@@ -96,8 +96,8 @@ local function header(ui,body,child,d,expanded,compact)
     local size=compact and 16 or 19
     if estimated(child.name,size)>budget then size=compact and 14 or 16 end
     local name=strong(ui,d,child.name,size,d.light and "title" or "gold")
-    local slot=beside(title,wrap(name),8)
-    if estimated(child.name,size)>budget then U.fill(slot) end
+    local slot=beside(title,name,8)
+    if estimated(child.name,size)>budget then wrap(name); U.fill(slot) end
     grade(ui,title,child.grade)
     if child.plus then beside(title,strong(ui,d,"+"..child.plus,14,"gold")) end
     local badge,glyph
@@ -123,8 +123,11 @@ local function section(ui,body,d,glyph,title,ending)
     local row=line(body,6,3)
     beside(row,d.glyph(glyph,16,"gold"),7)
     local tight=estimated(title,13)+estimated(ending or "",10)+55>space(ui)
-    local slot=beside(row,wrap(strong(ui,d,title,13,d.light and "title" or "gold")),9)
-    if tight then U.fill(slot)
+    -- Slate can put the last glyph of an auto-sized heading on a line of
+    -- its own. Only a fill slot has a reliable width for wrapped text.
+    local caption=strong(ui,d,title,13,d.light and "title" or "gold")
+    local slot=beside(row,caption,9)
+    if tight then wrap(caption); U.fill(slot)
     else U.fill(beside(row,rule(d),ending and 8 or 0)) end
     if ending then beside(row,strong(ui,d,ending,10,"hint")) end
 end
@@ -145,7 +148,8 @@ local function inherited(ui,body,d,parts,compact,expanded)
     local gap=expanded and 2 or (compact and 3 or (ui.height>=650 and 8 or 5))
     for _,part in ipairs(parts) do
         local row=skillRow(ui,body,part,gap,gap)
-        beside(row,ui.art.glyph(M.iconName(part.skill),expanded and 17 or 21),8)
+        local side=expanded and 17 or 21
+        beside(row,ui.art.glyph(M.iconName(part.skill),side) or U.sized(U.construct("Spacer"),side,side),8)
         local name=part.name or part.text
         local source
         if expanded and part.sources and #part.sources>(part.fusion and 1 or 0) then
@@ -238,8 +242,9 @@ local function parentRow(ui,body,d,item,name,spend,compact)
         -- All translations put the display name first. Leave the rest,
         -- including favourite/party tags and the full ID, untouched.
         if extra:sub(1,#name)==name then extra=extra:sub(#name+1):gsub("^%s+",""):gsub("^　","") end
-        local slot=beside(top,wrap(strong(ui,d,name,13,"title")),6)
-        if tight then U.fill(slot) end
+        local title=strong(ui,d,name,13,"title")
+        local slot=beside(top,title,6)
+        if tight then wrap(title); U.fill(slot) end
         grade(ui,top,item.grade)
         if not tight then U.spacer(top) end
     else
@@ -270,9 +275,12 @@ local function omitted(ui,body,d,parts,compact,expanded)
         else beside(row,U.sized(d.surface("rule",0,0,0),1,12),9) end
         local item=U.construct("HorizontalBox")
         local slot=beside(row,ui.skillHit and ui.skillHit(ui,item,part) or item,9)
-        if size>=space(ui)-15 then U.fill(slot) end
+        local wide=size>=space(ui)-15
+        if wide then U.fill(slot) end
         beside(item,d.glyph("minus",13,"warn"),4)
-        U.fill(beside(item,wrap(d.label(name,12,"hint").w)))
+        local title=d.label(name,12,"hint").w
+        local labelSlot=beside(item,title)
+        if wide then wrap(title); U.fill(labelSlot) end
         talentHint(ui,item,part)
         used=used+size+10
     end
@@ -297,7 +305,7 @@ local function note(ui,body,d,item)
     add(body,rule(d),4)
 end
 
-function M.mount(ui,contents,child,d,button,change)
+local function richCard(ui,contents,child,d,button,change)
     local state=ui.state
     if state.parentDetails~=child then state.parentDetails=nil end
     local expanded=state.parentDetails~=nil
@@ -308,6 +316,12 @@ function M.mount(ui,contents,child,d,button,change)
     local body=U.construct("VerticalBox")
     scroll:AddChild(body)
     header(ui,body,child,d,expanded,compact)
+    if child.estimate then
+        add(body,wrap(strong(ui,d,child.estimate,compact and 12 or 13,"value")),6)
+    end
+    if child.seedHint then
+        add(body,wrap(d.label(child.seedHint,compact and 11 or 12,"text").w),7)
+    end
     if expanded then
         -- Keep exact ownership, fusion/evolution sources and per-parent
         -- allocations accessible even when tooltips are disabled.
@@ -349,5 +363,44 @@ function M.mount(ui,contents,child,d,button,change)
     end,d.light and "parchment" or "quiet",false,buttonWidth,30,nil,
         {after=arrow,tint=d.light and "daygold" or "gold",strong=true,size=font})
     beside(foot,frame)
+end
+
+-- Use the original localized description of every section, including SP,
+-- parent IDs and warnings. A partial rich card must never remain clickable.
+local function textCard(ui,contents,child,d)
+    local scroll=U.construct("ScrollBox")
+    ui.detailScroll=scroll
+    ui.state.parentDetails=nil
+    U.fill(add(contents,scroll))
+    pf.row(ui,"details",scroll)
+    local function paragraph(value,title)
+        if value==nil or value=="" then return end
+        local text=tostring(value)
+        local ok,label=pcall(d.label,text,title and 14 or 13,title and "title" or "text")
+        if not ok then label=U.text(text,13,d.light and "background" or "text") end
+        scroll:AddChild(wrap(label.w))
+    end
+    paragraph(child.heading or child.name,true)
+    paragraph(child.parents)
+    paragraph(child.estimate)
+    paragraph(child.seedHint)
+    for _,item in ipairs(child.sections or {}) do
+        paragraph(item.label,true)
+        if item.text and item.text~="" then paragraph(item.text)
+        else
+            for _,part in ipairs(item.talents or {}) do paragraph(part.text or part.name) end
+        end
+    end
+    paragraph(tr("合成前投入 %d SP","%d SP planned"):format(child.cost or 0),true)
+end
+
+function M.mount(ui,contents,child,d,button,change)
+    local panel=U.construct("VerticalBox")
+    local ok,err=require("detail_region").attempt(ui,richCard,panel,child,d,button,change)
+    if ok then U.fill(add(contents,panel))
+    else
+        print("[SynthesisAssist] Offspring text fallback: "..tostring(err).."\n")
+        textCard(ui,contents,child,d)
+    end
 end
 return M

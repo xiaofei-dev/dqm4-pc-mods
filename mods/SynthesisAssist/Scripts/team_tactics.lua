@@ -1,10 +1,10 @@
--- Member names follow the slot order in build_teams.lua.
+-- Member names follow the slot order in team_catalog.lua.
 local locale=require("synth_locale")
 local tr=locale.t
 local function move(code)
     return require("talent_unlocks").labels[locale.current()][code][1]
 end
-return {
+local tips={
     daily=function(m,talent)
         return tr("日常刷蛋，争取首轮打完。%s和%s先强化全队，%s用「%s」，%s最后放「%s」（%s 100 SP）。自动战斗时，主攻手只开这一招。","For daily egg runs, aim to finish in one round. Buff everyone with %s and %s. Have %s use %s, then %s cast %s (100 SP in %s). On auto, enable only that spell for the caster.")
             :format(m[3],m[4],m[2],move("a47"),m[1],move("a216"),talent)
@@ -43,3 +43,21 @@ return {
         return tr("适合打反击。%s用舞蹈让敌人停动，%s负责掩护。L 型%s开场猛攻，若以 1 HP 撑过致命一击，后续伤害更高。","For a comeback, have %s try to stop foes with a dance while %s provides cover. Attack from the start with L-size %s. Surviving a lethal hit at 1 HP boosts its damage."):format(m[2],m[3],m[1])
     end,
 }
+local titles={
+    ["daily"]=function() return tr("玛达恩特速刷","Magic Burst speed farm") end,
+    ["sustain"]=function() return tr("玛达恩特续航","Sustained Magic Burst") end,
+    ["break"]=function() return tr("双大破掩护","Double L breakthrough") end,
+    ["rush"]=function() return tr("四小速攻","Four S rush") end,
+    ["debuff"]=function() return tr("全体削攻","Attack debuffs") end,
+    ["scout"]=function() return tr("野外驯服","Field scouting") end,
+    ["fast"]=function() return tr("四小速控","Fast disruption") end,
+    ["cover"]=function() return tr("双掩护","Double cover") end,
+    ["counter"]=function() return tr("残血反击","Last stand") end,
+}
+
+local copy={}
+for id,tip in pairs(tips) do copy[id]={tip=tip,title=titles[id]} end
+for _,source in ipairs({require("team_mages"),(require("team_alternatives"))}) do
+    for id,entry in pairs(source) do copy[id]=entry end
+end
+return copy

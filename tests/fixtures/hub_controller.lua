@@ -62,7 +62,8 @@ local function checkTabs()
     assert(schema.options[1].id=="language" and schema.options[1].global)
     assert(schema.tabs[1]==require("ui_locale").t("通用","General"))
     for _,opt in ipairs(schema.options) do
-        local general=opt.id=="language" or (schema.id=="MinimapExplorer" and opt.id=="medalDisplay")
+        local general=opt.id=="language" or (schema.id=="MinimapExplorer" and
+            (opt.id=="medalDisplay" or opt.id=="mapLootPotsOnly"))
         assert((opt.tab==schema.tabs[1])==general,opt.id)
     end
 end
@@ -72,7 +73,7 @@ if schema.id=="MinimapExplorer" then
     -- Loading an earlier menu must keep existing values. Newly split
     -- categories have independent defaults and survive a cold restart.
     local legacy=newModel(schema,{tab="Area map",values={zoom=1.8,mapIconSize=2.75,chests=false,gather=true,mapChests=false}})
-    assert(legacy.state.tab==(schema.tabs[3]=="Area map" and schema.tabs[3] or schema.tabs[1]))
+    assert(legacy.state.tab==((hasTabAliases or schema.tabs[3]=="Area map") and schema.tabs[3] or schema.tabs[1]))
     assert(math.abs(legacy:get("zoom")-1.8)<1e-6 and legacy:get("mapIconSize")==2.75)
     assert(not legacy:get("chests") and legacy:get("gather") and not legacy:get("mapChests"))
     for _,id in ipairs({"medals","wood","containers","mapMedals","mapWood","mapContainers","mapGather"}) do
@@ -86,8 +87,11 @@ if schema.id=="MinimapExplorer" then
     end
     assert(legacy:get("medalDisplay")=="always")
     legacy:set("medalDisplay","focus")
+    assert(legacy:get("mapLootPotsOnly")==true)
+    legacy:set("mapLootPotsOnly",false)
     local restored=newModel(schema,legacy:dump())
     assert(restored:get("medalDisplay")=="focus")
+    assert(restored:get("mapLootPotsOnly")==false and restored:payload().values.mapLootPotsOnly==false)
     for i,id in ipairs(ids) do
         local area="map"..id:sub(1,1):upper()..id:sub(2)
         assert(restored:get(id)==(i%2==0) and restored:get(area)==(i%2==1),id)
@@ -119,6 +123,9 @@ end
 local menu=require("mh.menu")
 local pad=require("mh.pad")
 menu.hub={id="ModHub",model={state={},get=function(_,id) return id=="menu.size" and 1 or 115 end}}
+if package.preload["mh.display_language"] then
+    require("mh.display_language").attach(menu.hub.model)
+end
 menu.playerController=function() return native end
 menu.clock=function() return clock end
 local function frame(mask)

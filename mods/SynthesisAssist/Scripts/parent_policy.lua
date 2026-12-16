@@ -3,14 +3,25 @@ local tr = require("synth_locale").t
 -- never creates extra permission to consume another original carrier.
 local M={}
 local buildRoster=require("build_roster")
+local rework=require("build_rework")
+local peak=require("build_peak")
 local priorities=require("synthesis_priorities")
+-- Field forecasts and recovery may start from raw preferences. Apply the
+-- same gate as the workshop, without modifying the user's editable roster.
+local function buildsEnabled(p)
+    return p and p.buildsEnabled~=false and p.monsterConsent~=false
+end
+function M.activeBuilds(p)
+    if buildsEnabled(p) then return p.builds or {} end
+    return {}
+end
 -- Rebind to a full live snapshot even on resume. Never persist individual
 -- IDs in shared preferences or derive completion from filtered parents.
 function M.bindBuilds(p,monsters,raw)
-    local previous=p.buildMaxPlus and p.buildAnchors
-    p.buildAnchors=nil
+    local previous=p.buildAnchors
+    p.buildAnchors,p.buildBodies,p.buildAdjustments=nil,nil,nil
     if raw then p.buildAncestry=nil end
-    if not (p.builds and next(p.builds)) then
+    if not next(M.activeBuilds(p)) then
         p.buildLocks={}
         return {}
     end
@@ -36,29 +47,148 @@ function M.bindBuilds(p,monsters,raw)
             end
         end
     end
-    local pending={}
+    local pending,candidates={},{}
+    -- Only compare alternate bodies for a contested, unfinished slot.
+    -- A higher current score can be a dead end, while a second copy and
+    -- a prepared complementary partner can reach the cap in one birth.
+    -- This is a preference only. The game offer and F9 still gate use.
+    local assigned,partners=nil,{}
+    local function canFinish(m,slot)
+        local spec,target=p.builds[slot],p.buildCaps[slot]
+        local need=peak.complement(spec,m,p.buildFamilies)
+        if not need or (m.level or 0)<(p.minLevel or 10) then return end
+        local pool=partners[slot]
+        if not pool then
+            pool={}
+            partners[slot]=pool
+            for _,other in ipairs(monsters) do
+                if (not assigned[other.id] or assigned[other.id]==slot)
+                    and not (p.buildAncestry and p.buildAncestry[other.id]) and M.eligible(other,ordinary) then
+                    local mask=peak.branch(spec,other,p.buildFamilies)
+                    if mask then
+                        pool[mask]=pool[mask] or {}
+                        table.insert(pool[mask],other)
+                    end
+                end
+            end
+        end
+        -- Binding also runs synchronously during batch rechecks. Bound
+        -- comparisons of duplicate bodies here. The actual offer search
+        -- still rates every valid mate for the retained body.
+        local compare=candidates[slot]*#monsters<=4096
+        local best,primary
+        for part,group in pairs(pool) do
+            if peak.fits(need,part) then
+                for _,mate in ipairs(group) do
+                    local _,_,after=priorities.enhancement(m,mate,target.rank)
+                    if after==target.cap and (peak.predict(spec,m,mate,p.buildFamilies) or -1)>=peak.goalScore(spec,p.buildFamilies) then
+                        local _,gap=M.numericLimits(m,mate,ordinary)
+                        if gap==false then
+                            if not compare then return true end
+                            local quality,focus=peak.quality(spec,m,mate,p,slot)
+                            if not best or quality>best or quality==best and focus>primary then
+                                best,primary=quality,focus
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best~=nil,best,primary
+    end
     local function cost(m)
         if p.buildCarriers and p.buildAncestry and p.buildAncestry[m.id] and M.flags(m,ordinary) then return 3 end
         if M.eligible(m,ordinary) then return 2 end
         if route and M.eligible(m,route) then return 1 end
         return 0
     end
-    local finished,locked=buildRoster.match(p.builds,monsters,function(m,slot)
+    local function preference(m,slot)
+        local c=peak.check(p,slot,m)
+        -- A completed individual can still satisfy a matching plan, including
+        -- one that needs a book or training. Never turn it into a breeding
+        -- anchor just because the user edited the slot or switched teams.
+        if rework.matches(p.builds[slot],m) then
+            pending[m.id]=pending[m.id] or {}
+            pending[m.id][slot]=true
+            return 0,c
+        end
+        if m.completed and c and not c.met then return nil end
+        if c then
+            if c.met then
+                local edits=(c.nature and 0 or 1)+(c.size and 0 or 1)
+                -- Keep a matching protected copy. For otherwise equal new
+                -- matches, prefer the one needing fewer ordinary seeds.
+                local held=p.buildLocks and p.buildLocks[m.id]==slot
+                local seeds=p.buildSeedMode~="ignore" and require("build_growth").trainingCost(m,p,slot)
+                local tie=held and 0 or .01+(seeds and seeds/(seeds+100) or 1)*.001
+                return edits*10+(m.favorite and -1 or cost(m))+tie,c
+            end
+            pending[m.id]=pending[m.id] or {}
+            pending[m.id][slot]=true
+            if not c.known then return 180000,c end
+            local guarded=not M.flags(m,ordinary) or p.buildAncestry and p.buildAncestry[m.id]
+                or not M.validTrees(m.skills,p.onlyTwoSkills)
+            local ready=peak.branch(p.builds[slot],m,p.buildFamilies)
+            local penalty=guarded and 500 or 0
+            if p.buildMaxPlus then
+                if guarded or not c.direct then penalty=40000
+                elseif not assigned then candidates[slot]=(candidates[slot] or 0)+1
+                elseif candidates[slot]>1 then
+                    local finish,quality,focus=canFinish(m,slot)
+                    if finish then
+                        penalty=quality==-math.huge and -30000 or -40000
+                        -- A completed cross has the same target pedigree
+                        -- and plus cap regardless of the body's old score.
+                        if quality and quality>-math.huge then
+                            return 60000-quality-focus/(focus+1000),c
+                        end
+                    end
+                end
+            end
+            -- A future child will take its own book and size adjustment.
+            -- Prefer a stronger foundation for equally advanced branches.
+            local base=peak.foundation(m,p.buildFamilies)
+            return 100000+(c.score>=c.goal and 0 or ready and 10000 or 20000)+(c.goal-c.score)*1000
+                +(c.cap-m.plus)*4+penalty-base/(base+1000),c
+        end
         local target=p.buildMaxPlus and p.buildCaps and p.buildCaps[slot]
+        if m.completed then
+            if target and (not m.plus or m.plus<target.cap) then return nil end
+            return -2
+        end
         if not target or not m.plus or m.plus>=target.cap then
             -- An existing favorite already fills this slot. Reordering the
             -- roster must not gradually star each equivalent spare.
             return m.favorite and -1 or cost(m)
         end
-        pending[m.id]=true
+        pending[m.id]=pending[m.id] or {}
+        pending[m.id][slot]=true
         if p.buildCarriers and p.buildAncestry and p.buildAncestry[m.id] then return 2000+target.cap-m.plus end
         -- Keep a fully enhanced match first. Otherwise prefer a usable
         -- body to a protected one, then the closest to its own rank cap.
         local protected=not M.flags(m,ordinary) or not M.validTrees(m.skills,p.onlyTwoSkills)
         return (protected and 1000 or 10)+(target.cap-m.plus)*4+cost(m)
-    end,previous)
+    end
+    -- The first pass defines which partners the second pass can consider.
+    -- Using the previous *final* assignment here changes that pool when
+    -- F9 rebinds identical slots. Break ties by UID for this pass, then
+    -- prefer the existing slot only among equally good final solutions.
+    local finished,locked=buildRoster.match(p.builds,monsters,preference)
+    for slot,count in pairs(candidates) do
+        local uid=finished[slot]
+        if count>1 and uid and pending[uid] and pending[uid][slot] then
+            assigned=locked
+            finished,locked=buildRoster.match(p.builds,monsters,preference,previous)
+            break
+        end
+    end
+    if previous and not assigned then
+        -- A single viable candidate or a legacy build needs no partner
+        -- comparison. Preserve surviving slots across a verified birth.
+        finished,locked=buildRoster.match(p.builds,monsters,preference,previous)
+    end
     for uid,slot in pairs(locked) do
-        if pending[uid] then
+        if pending[uid] and pending[uid][slot] then
             -- Once the requested talents are together, this individual can
             -- only move forward on its own slot, never become an X donor.
             p.buildAnchors=p.buildAnchors or {}
@@ -67,6 +197,17 @@ function M.bindBuilds(p,monsters,raw)
         end
     end
     p.buildLocks=locked
+    if p.buildAnchors then p.buildBodies={} end
+    for _,m in ipairs(monsters) do
+        local slot=p.buildAnchors and p.buildAnchors[m.id]
+        if slot then p.buildBodies[slot]=m end
+        local done=locked[m.id]
+        local c=done and peak.check(p,done,m)
+        if c and not c.strict then
+            p.buildAdjustments=p.buildAdjustments or {}
+            p.buildAdjustments[m.id]=done
+        end
+    end
     return finished
 end
 -- The executable cap is 100 only for the explicitly enabled top setting.
@@ -90,10 +231,14 @@ function M.copy(p)
         (p.protectMaxPlus~=nil and type(p.protectMaxPlus)~="boolean") or
         (p.protectFavorite~=nil and type(p.protectFavorite)~="boolean") or
         (p.builds~=nil and type(p.builds)~="table") or
+        (p.buildsEnabled~=nil and type(p.buildsEnabled)~="boolean") or
         (p.buildMaxPlus~=nil and type(p.buildMaxPlus)~="boolean") or
+        (p.buildTrain~=nil and type(p.buildTrain)~="boolean") or
+        (p.buildSeedMode~=nil and not require("build_seed_mode").code[p.buildSeedMode]) or
         (p.buildCaps~=nil and type(p.buildCaps)~="table") or
         (p.buildAnchors~=nil and type(p.buildAnchors)~="table") or
         (p.buildLocks~=nil and type(p.buildLocks)~="table") or
+        (p.blockedParents~=nil and type(p.blockedParents)~="table") or
         (p.thresholds~=nil and type(p.thresholds)~="table") then return nil,tr("亲本保护设置无效", "Invalid parent protection settings.") end
     max=M.effectiveMax(p)
     local result={minLevel=minLevel,maxPlus=max,maxPointGap=gap,onlyTwoSkills=p.onlyTwoSkills==true,protectTeam=p.protectTeam~=false,
@@ -101,16 +246,30 @@ function M.copy(p)
         thresholds={},wantedSpecies=not p.onlyTwoSkills and p.wantedSpecies or {},
         wantedIgnoreLimits=p.wantedIgnoreLimits==true and not p.onlyTwoSkills}
     result.treeLocks,result.xGoals,result.coopRare={},{},{}
-    result.builds,result.buildLocks=buildRoster.copy(p.builds or {}),{}
+    if p.blockedParents then
+        result.blockedParents={}
+        for uid,held in pairs(p.blockedParents) do
+            if held then result.blockedParents[uid]=true end
+        end
+    end
+    result.builds,result.buildLocks=buildRoster.copy(M.activeBuilds(p)),{}
     result.buildMaxPlus=p.buildMaxPlus==true
-    if result.buildMaxPlus then
+    result.buildTrain=p.buildTrain==true
+    result.buildSeedMode=p.buildSeedMode
+    if buildsEnabled(p) then
+        result.buildFamilies=p.buildFamilies
+        result.buildBodies=p.buildBodies
+        result.buildCarriers=p.buildCarriers
+        for uid,slot in pairs(p.buildLocks or {}) do result.buildLocks[uid]=slot end
+    end
+    if buildsEnabled(p) and (result.buildMaxPlus or p.buildCaps) then
         if p.buildCaps then
             result.buildCaps={}
             for slot,target in pairs(p.buildCaps) do
                 local rank=type(target)=="table" and target.rank
                 local cap=priorities.cap(rank)
                 if not cap then return nil,tr("亲本保护设置无效", "Invalid parent protection settings.") end
-                result.buildCaps[slot]={rank=rank,cap=cap}
+                result.buildCaps[slot]={rank=rank,cap=cap,key=target.key}
             end
         end
         if p.buildAnchors then
@@ -123,9 +282,15 @@ function M.copy(p)
             end
         end
     end
-    result.buildCarriers=p.buildCarriers
     if not result.builds then return nil,tr("毕业怪物或技能无效。","Invalid monster or talents for this build.") end
-    for uid,slot in pairs(p.buildLocks or {}) do result.buildLocks[uid]=slot end
+    if type(p.buildAdjustments)=="table" then
+        for uid,slot in pairs(p.buildAdjustments) do
+            if result.buildLocks[uid]==slot then
+                result.buildAdjustments=result.buildAdjustments or {}
+                result.buildAdjustments[uid]=slot
+            end
+        end
+    end
     result.family,result.families,result.custom=p.family,p.families,p.custom
     for _,goal in ipairs(result.wantedSpecies) do
         if type(p.xGoals)=="table" and p.xGoals[goal]==true then result.xGoals[goal]=true end
@@ -226,11 +391,14 @@ function M.pinFamilies(held,p,quota,required,targets,innate)
     return true
 end
 function M.flags(m,p)
+    local retry=m.completed and p.buildAnchor==m.id and rework.anchor(p,m)
+    if m.completed and not retry then return false end
+    if p.blockedParents and p.blockedParents[m.id] then return false end
     if p.buildLocks and p.buildLocks[m.id] then return false end
     if p.buildAnchors and p.buildAnchors[m.id] and
         (p.buildAnchor~=m.id or (p.buildAncestry and p.buildAncestry[m.id])) then return false end
     if m.protected~=false and not (m.protected==true and (m.party or m.reserve or m.favorite)) then return false end
-    return not (p.protectTeam and (m.party or m.reserve)) and not (p.protectFavorite and m.favorite)
+    return not (p.protectTeam and (m.party or m.reserve)) and not (p.protectFavorite and m.favorite and not retry)
 end
 -- Use this wider policy for finding and explaining rare recipes. Only forRow
 -- can authorize executing one, and only for a currently selected target.
@@ -275,13 +443,40 @@ local function anchorFor(p,row)
     if p.buildAnchors[row.a]==slot then return row.a end
     if p.buildAnchors[row.b]==slot then return row.b end
 end
+-- The only exception to the completion lock is the exact, named body
+-- of a final build row. The partner never inherits this permission.
+function M.reworkParent(p,row,a,b)
+    if not a or not b or a.id~=row.a or b.id~=row.b or a.completed and b.completed then return end
+    local m=a.completed and a or b.completed and b
+    if m and rework.anchor(p,m) and anchorFor(p,row)==m.id and m.kind==row.species then return m.id end
+end
 function M.validBuildGain(p,row,a,b)
+    if ((a and a.completed) or (b and b.completed)) and not M.reworkParent(p,row,a,b) then return false end
+    local goal=row.buildSlot and p.builds and p.builds[row.buildSlot]
+    if goal and goal.rework and row.buildFinal and not M.reworkParent(p,row,a,b) then return false end
     if (p.buildLocks or {})[row.a] or (p.buildLocks or {})[row.b] then return false end
+    -- A different recipe earlier in this batch may already have finished
+    -- the slot. Its queued pair must not spend two unrelated parents.
+    if row.buildSlot then
+        for _,slot in pairs(p.buildLocks or {}) do
+            if slot==row.buildSlot then return false end
+        end
+    end
     if not p.buildAnchors then return true end
     local left,right=p.buildAnchors[row.a],p.buildAnchors[row.b]
     if not left and not right then
         if row.buildSlot then
-            for _,slot in pairs(p.buildAnchors) do if slot==row.buildSlot then return false end end
+            for _,slot in pairs(p.buildAnchors) do
+                if slot==row.buildSlot then
+                    local body=p.buildBodies and p.buildBodies[slot]
+                    if row.buildFinal and M.isBuild(p,row) then
+                        for _,id in ipairs(p.builds[slot].skills) do if not row.buildRequired[id] then return false end end
+                        return peak.replacement(p,slot,body,a,b)
+                    end
+                    return not row.buildFinal and M.isBuild(p,row) and body and M.anchorEligible(body,p)
+                        and peak.partner(p,slot,body,a,b,row.species) or false
+                end
+            end
         end
         return true
     end
@@ -291,10 +486,14 @@ function M.validBuildGain(p,row,a,b)
     if not target or anchorFor(p,row)~=anchor.id or anchor.kind~=row.species
         or (p.buildAncestry and p.buildAncestry[anchor.id]) then return false end
     local _,_,after=priorities.enhancement(a,b,target.rank)
-    return after~=nil and after>anchor.plus
+    return peak.gain(p,left or right,anchor,left and b or a,after)
 end
 function M.anchorEligible(m,p)
-    return p.buildAnchors and p.buildAnchors[m.id] and M.eligible(m,setmetatable({buildAnchor=m.id},{__index=p}))
+    local slot=p.buildAnchors and p.buildAnchors[m.id]
+    if not slot or not p.buildMaxPlus then return false end
+    local c=peak.check(p,slot,m)
+    if c and not (c.breed and c.direct) then return false end
+    return M.eligible(m,setmetatable({buildAnchor=m.id},{__index=p}))
 end
 function M.forRow(p,row)
     if M.isBuild(p,row) then return setmetatable({buildUse=true,buildAnchor=anchorFor(p,row)},{__index=p}) end
@@ -309,9 +508,19 @@ function M.forRow(p,row)
     end
     return p
 end
+local function ownBuildParent(m,p)
+    if p.buildAnchor==nil or p.buildAnchor~=m.id then return false end
+    if m.plus<100 then return true end
+    -- Ordinary +100 protection stays in force for every donor. Only a
+    -- verified X build may breed itself at cap to finish its lineage.
+    -- validBuildGain checks the exact offer and retained talents again.
+    local slot=p.buildMaxPlus and p.buildAnchors and p.buildAnchors[m.id]
+    local c=slot and m.plus==100 and peak.check(p,slot,m)
+    return c and c.known and c.direct and c.cap==100 and (c.reworking or c.score<c.goal) or false
+end
 function M.structural(m,p)
     return m and math.type(m.level)=="integer" and m.level>=(p.minLevel or 10) and math.type(m.plus)=="integer"
-        and m.plus>=0 and (m.plus<=M.effectiveMax(p) or (p.buildAnchor~=nil and m.id==p.buildAnchor and m.plus<100))
+        and m.plus>=0 and (m.plus<=M.effectiveMax(p) or ownBuildParent(m,p))
         and M.validTrees(m.skills,p.onlyTwoSkills)
 end
 function M.eligible(m,p,quota)
@@ -328,6 +537,7 @@ function M.explain(monsters,p,blocked)
         if math.type(m.level)=="integer" and m.level>=c.minLevel then c.atLevel=c.atLevel+1 end
         local reason
         if math.type(m.level)~="integer" or math.type(m.plus)~="integer" or m.plus<0 then reason="other"
+        elseif m.completed then reason="locked"
         elseif m.level<c.minLevel then reason="level"
         elseif p.protectTeam and (m.party or m.reserve) then reason="team"
         elseif p.protectFavorite and m.favorite then reason="favorite"

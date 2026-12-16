@@ -13,8 +13,7 @@ local stickPress,stickRelease=16000,9500
 local triggerPress,triggerRelease=110,45
 local firstRepeat,repeatDelay=340,95
 local maxGap,bounce=420,70
-local maxOpenHold=1200
-local fieldToggleHold,maxFieldHold=800,3000
+local openHold,maxCancelHold=1000,1200
 
 local function loadAdapter()
     local file=package.searchpath("pad_input",package.path)
@@ -100,7 +99,7 @@ end
 
 function Pad:step(s,mode)
     self.keyboardReady=nil
-    if (mode~="closed" and mode~="panel" and mode~="run") or not active(s) then
+    if (mode~="closed" and mode~="cancel" and mode~="panel" and mode~="run") or not active(s) then
         return self:reset()
     end
     local ms,mask=s.ms,s.mask
@@ -116,16 +115,15 @@ function Pad:step(s,mode)
         self.armed=neutral
         return
     end
-    -- A held shortcut cannot survive a long transition even when samples
-    -- keep arriving. Check the release frame as well as the held frames.
-    if self.thumbStart and ms-self.thumbStart>(self.fieldStart and maxFieldHold or maxOpenHold) then
+    -- A running search still accepts a separate L3 tap. Entering cancel
+    -- mode disarms the hold that started the search until a neutral sample.
+    if mode=="cancel" and self.thumbStart and ms-self.thumbStart>maxCancelHold then
         return self:reset()
     end
     if neutral then
-        local event=self.thumbStart and "open" or (not self.repeatAt and self.pending)
+        local event=mode=="cancel" and self.thumbStart and "cancel" or (not self.repeatAt and self.pending)
         local origin=self.origin
-        self.origin=nil
-        self.thumbStart=nil
+        self.origin,self.thumbStart,self.fieldStart=nil,nil,nil
         self.pending,self.repeatAt=nil,nil
         if event then
             self.previous,self.releasedAt=event,ms
@@ -139,11 +137,16 @@ function Pad:step(s,mode)
     -- press of the remaining button. Require a full return to neutral.
     if (mask~=0 and (left or right or lt or rt)) or (left and right) or
         ((left or right) and (lt or rt)) or (lt and rt) then return self:reset() end
-    if mode=="closed" then
-        -- Only commit a solo L3 on release. A camera click (R3), Mod Hub
-        -- shortcut (RB + L3) or other input cancels the entire press.
+    if mode=="closed" or mode=="cancel" then
+        -- Require a positive, solo L3 sample at the threshold. A delayed
+        -- release cannot prove that the stick was held for the full second.
         if mask~=L3 then return self:reset() end
         self.thumbStart=self.thumbStart or ms
+        if mode=="closed" and ms-self.thumbStart>=openHold then
+            local origin=self.origin
+            self.armed,self.thumbStart,self.origin=false,nil,nil
+            return "open",origin
+        end
         return
     end
 
@@ -185,9 +188,8 @@ function Pad:trackingRelease()
     return self.thumbStart~=nil or (self.pending~=nil and not self.repeatAt)
 end
 
--- Call after step on each held and release sample in a verified field.
--- Only a plain owner/world key survives between frames. Measure from the
--- first verified L3 sample to release so a hold cannot also refresh.
+-- Call after step on each held sample in a verified field. Require the
+-- same owner/world from the first L3 sample through the threshold.
 function Pad:field(s,identity,event,origin)
     local start=origin or self.origin
     if self.mode~="closed" or type(identity)~="string" or identity==""
@@ -197,8 +199,8 @@ function Pad:field(s,identity,event,origin)
     if event then
         local down=self.fieldStart
         self:reset()
-        if event=="open" and origin==identity and down then
-            return s.ms-down>=fieldToggleHold and "toggle" or "refresh"
+        if event=="open" and origin==identity and down and s.ms-down>=openHold then
+            return "toggle"
         end
         return
     end

@@ -54,7 +54,7 @@ class RepeatScanTests(unittest.TestCase):
                 s.filterCounts=require('parent_policy').explain(raw.monsters,filter.policy,locks)
                 s.preparePreview=scopes.new
                 s.moleDlc=moleDlc
-                return s,search.reuse(s,cache,room)
+                return s,search.reuse(s,cache,room,continuity)
             end
             function run(hit)
                 local n,p=queries,previews

@@ -14,7 +14,6 @@ class MinimapMedals(unittest.TestCase):
             local noop=function() end
             print=noop
             package.loaded['modhub.client']={register=noop,onApply=function(f) apply=f end,status=noop,tick=noop}
-            package.loaded.ui_locale={set=noop,t=function(_,en) return en end,withLanguage=function(x) return x end}
             local world={IsValid=function() return true end,GetAddress=function() return 101 end}
             package.loaded.minimap_view={refresh=function() return {world=world,sheetKey='wm001_field_00'} end}
             package.loaded.fullmap_view={}
@@ -44,9 +43,9 @@ class MinimapMedals(unittest.TestCase):
             RegisterLoadMapPreHook=noop
             LoopInGameThreadWithDelay=function(ms,f) if ms==50 then update=f end end
             dofile(scripts..'/main.lua')
-            function scan(chests,gather)
+            function scan(chests,gather,lootOnly)
                 result=nil
-                apply({chests=chests,gather=gather,zoom=1.8,mapChests=false},true)
+                apply({chests=chests,gather=gather,zoom=1.8,mapChests=false,mapLootPotsOnly=lootOnly},true)
                 update()
                 assert(result,'missing draw')
                 local seen={}
@@ -81,7 +80,8 @@ class MinimapMedals(unittest.TestCase):
             rolls.crate={taken=true}
             rolls.pot={taken=false,raw=2}
             rolls.bag={taken=true}
-            local r=scan(true,true)
+            assert(not scan(true,true).pot,"raw slot alone is not confirmed loot")
+            local r=scan(true,true,false)
             assert(not r.bag and not r.crate and r.pot=='pot')
             rolls.pot.taken=true
             assert(not next(scan(false,true)))

@@ -6,17 +6,23 @@ local policy=require("parent_policy")
 local tr=require("synth_locale").t
 local M={}
 
+local function bindParents(raw,p,route,locks)
+    p.blockedParents=next(locks) and locks or nil
+    policy.bindBuilds(p,raw.monsters,raw)
+    route.blocked={}
+    local cap=policy.effectiveMax(p.wantedIgnoreLimits and policy.routePolicy(p) or p)
+    for _,m in ipairs(raw.monsters) do
+        if m.completed or locks[m.id] or p.buildLocks[m.id] or (p.buildAnchors or {})[m.id] or m.plus>cap then route.blocked[m.id]=true end
+    end
+end
+
 function M.forecast(raw,db,settings,locks)
     local p=assert(policy.copy(settings))
     if settings.wantedEnabled==false then p.wantedSpecies={} end
     local targets=grammar.bindGoals(p,db,raw.registered)
     require("build_roster").setCaps(p,db)
-    policy.bindBuilds(p,raw.monsters,raw)
-    local route={goals={},rows={},held={},blocked={},scoutPolicy=p,field=true,generation=settings.generation}
-    local cap=policy.effectiveMax(p.wantedIgnoreLimits and policy.routePolicy(p) or p)
-    for _,m in ipairs(raw.monsters) do
-        if locks[m.id] or p.buildLocks[m.id] or (p.buildAnchors or {})[m.id] or m.plus>cap then route.blocked[m.id]=true end
-    end
+    local route={goals={},rows={},held={},scoutPolicy=p,field=true,generation=settings.generation}
+    bindParents(raw,p,route,locks)
     -- Use a ready adult before a young copy of the same species. Keep
     -- independent copies available to other branches of a four-parent goal.
     table.sort(raw.monsters,function(a,b)
@@ -66,20 +72,20 @@ function M.sections(raw,db,targets,route,moleDlc,claims)
     -- build claims back into those Monsterpedia-only planner operations.
     if route.field or route.trackBuilds then
         require("scout_builds").append(raw,db,route.buildPolicy or route.scoutPolicy,
-            route,route.rows,claims,sections,moleDlc)
+            route,route.rows,claims,sections,moleDlc,route.checkedBuilds)
     end
     require("scout_talents").append(raw,db,route.buildPolicy or route.scoutPolicy,
         route.talentGoal,claims,sections,moleDlc)
     return sections
 end
 
-function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal)
+function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal,inventory)
     local settings=assert(prefs:read())
-    local builds=next(settings.builds or {})
+    local builds=next(policy.activeBuilds(settings))
     if not talentGoal and not builds and (not settings.wantedEnabled or settings.onlyTwoSkills or not settings.wantedSpecies[1]) then
         return nil,tr("请先在「怪物」页选择图鉴目标或保存毕业方案。","Choose a Monsterpedia goal or save a build on the Monsters tab first.")
     end
-    local raw=assert(require("roster").taskSnapshot())
+    local raw=assert(inventory or require("roster").taskSnapshot())
     if talentGoal and talentGoal.session~=raw.pairSession then talentGoal=nil end
     db=db or require("catalog").speciesOnly()
     local locks={}
@@ -90,7 +96,7 @@ function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal)
     for uid in pairs(assert(reserve:inspect(raw)).held) do locks[uid]=true end
     local history=assert(journal:inspect(raw,search.policy))
     for uid in pairs(history.held or {}) do locks[uid]=true end
-    for uid in pairs(locks) do search.wantedRoute.blocked[uid]=true end
+    if next(locks) then bindParents(raw,search.policy,search.wantedRoute,locks) end
     -- Check the live inventory first, before expanding a *different* recipe
     -- from its root. Only a checked workshop ledger can take this fast path.
     if checkWorkshop then

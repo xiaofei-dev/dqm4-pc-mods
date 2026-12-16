@@ -173,6 +173,22 @@ class ScoutOverlayTests(unittest.TestCase):
             assert(hud.close(pc) and hud.close() and not shown())
         """)
 
+    def test_family_action_appears_once_on_hud_and_in_task_report(self):
+        self.vm.execute("""
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local action=L.t('按系别捕获','Scout by family')
+                local report={items={{name='Dragon',count=1,family=true,mode='required',
+                    action=action,location=action,reason='Goal 7/7'}}}
+                assert(hud.show(pc,report))
+                local shown=texts()
+                local first=assert(shown:find(action,1,true),shown)
+                assert(not shown:find(action,first+1,true) and shown:find('Goal 7/7',1,true),shown)
+                local tasks=require('field_planner').status(report)
+                assert(tasks.sections[1].text==action..' · Goal 7/7',tasks.sections[1].text)
+            end
+        """)
+
     def test_field_scan_status_is_passive_and_never_becomes_a_monster_row(self):
         self.vm.execute("""
             local portraits=require('monster_portraits')
@@ -320,6 +336,29 @@ class ScoutOverlayTests(unittest.TestCase):
             assert(hud.show(pc,{items={}}) and not shown())
         """)
 
+    def test_individual_goals_show_current_and_target_level_without_a_counter(self):
+        self.vm.execute("""
+            local m={items={
+                {name='小丑史莱姆',kind='k1',uid='32cc9',mode='build',location='毕业要求',count=1,
+                    action='练到 100 级',reason='Lv.38'},
+                {name='金属史莱姆',kind='k2',uid='32a1a',mode='training',count=1,
+                    action='练到 100 级',reason='Lv.90'},
+                {name='金属史莱姆',kind='k2',uid='42c00',mode='training',count=1,
+                    action='≈ Lv.87',reason='Lv.41'}}}
+            for _,size in ipairs({{1280,720,1},{1920,1080,1},{3840,2160,2}}) do
+                vw,vh,dpi=table.unpack(size)
+                for _,level in ipairs({38,39}) do
+                    m.items[1].reason="Lv."..level
+                    assert(hud.show(pc,m))
+                    local s=texts()
+                    assert(s:find("小丑史莱姆|练到 100 级 · Lv."..level,1,true),s)
+                    assert(s:find("金属史莱姆|练到 100 级 · Lv.90",1,true),s)
+                    assert(s:find("金属史莱姆|≈ Lv.87 · Lv.41",1,true),s)
+                    assert(not s:find("× 1") and not s:find("32cc9") and not s:find("PgDn"),s)
+                end
+            end
+        """)
+
     def test_group_by_rank_area_training_and_keep_action_and_reason(self):
         self.vm.execute("""
             local m={items={
@@ -411,6 +450,17 @@ class ScoutOverlayTests(unittest.TestCase):
                 {name='练习',kind='k1',mode='training',action='练到 30 级',count=1}}}
             assert(hud.show(pc,m) and icons()=='001,001')
             local original=shown()
+            -- A late texture must not shift the task name or action column.
+            local indents={}
+            local function offsets(node,row)
+                if node.kind=='HorizontalBox' then row=node end
+                if node.kind=='TextBlock' and row and row.Slot.Padding then
+                    indents[node.Text]=row.Slot.Padding.Left
+                end
+                for _,child in ipairs(node.children) do offsets(child,row) end
+            end
+            offsets(original.WidgetTree.RootWidget)
+            assert(indents['机器']==0 and indents['缺图']==24 and indents['任意物质系']==8)
             local size=original.WidgetTree.RootWidget.children[1].Slot.Size
             local labels=texts()
             assert(labels:find('机器|× 1') and labels:find('缺图|× 2') and labels:find('任意物质系|× 3'))

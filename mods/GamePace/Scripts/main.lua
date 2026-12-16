@@ -14,8 +14,7 @@ end
 
 local locale = require("ui_locale")
 local config = require("pace_settings")
-local hubPath = package.searchpath("modhub.client", package.path)
-local hubDir = hubPath and hubPath:gsub("\\", "/"):match("^(.*[/])Scripts/modhub/client%.lua$")
+local hubDir = require("language_follow").hubRoot()
 local inherited = config.inheritedSchema(hubDir)
 hub.register(inherited or config.schema)
 
@@ -55,10 +54,10 @@ local function configure(on)
     set(movementControl, on and values.moveWhileScouting == true)
     set(scoutControl, on and values.scoutEnabled and values.speed or 1)
 end
-hub.onApply(function(newValues, enabled)
+hub.onApply(function(newValues, enabled, changedKeys, first)
     values, active = newValues, enabled
     configure(active)
-    local changed = locale.set(newValues.language)
+    local changed = locale.apply(newValues.language, changedKeys, first)
     if changed then config.schema = config.makeSchema() end
     if changed or inherited then
         inherited = nil
@@ -113,6 +112,11 @@ local function tick()
         local ok, err = pcall(hub.tick)
         local connected = ok and hub.connected()
         if not ok then report("Mod Hub", err) end
+        -- Wait for inherited values to be accepted before replacing the schema.
+        if connected and not inherited and locale.poll() then
+            config.schema = config.makeSchema()
+            hub.register(config.schema)
+        end
         if connected ~= online then
             online = connected
             configure(online and active)
@@ -132,4 +136,4 @@ if EngineTickAvailable then
 else
     LoopInGameThreadWithDelay(10, tick)
 end
-print("[GamePace] 1.0.0 build 008 loaded.\n")
+print("[GamePace] 1.0.3 build 011 loaded.\n")

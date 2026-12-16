@@ -35,8 +35,24 @@ local function plan(row)
     end
     local p=row.policy
     local prefix=""
+    local approved=""
+    if row.approvedFavoriteA or row.approvedFavoriteB then
+        -- Keep the native favorite mask exact. Authorize just the reviewed
+        -- rebuild anchor without changing the user's protection settings.
+        if p and p.protectFavorite and row.reworkParent and p.buildAnchor==row.reworkParent
+            and row.buildFinal and p.builds and p.builds[row.buildSlot] and p.builds[row.buildSlot].rework
+            and ((row.approvedFavoriteA==row.reworkParent and not row.approvedFavoriteB)
+                or (row.approvedFavoriteB==row.reworkParent and not row.approvedFavoriteA)) then
+            p=setmetatable({protectFavorite=false},{__index=p})
+        end
+        if not p or p.protectFavorite~=false or (row.approvedFavoriteA and row.approvedFavoriteA~=row.a)
+            or (row.approvedFavoriteB and row.approvedFavoriteB~=row.b) then
+            return nil,tr("配对或亲本状态已变化", "A pairing or parent has changed.")
+        end
+        approved=(row.approvedFavoriteA and "1" or "0")..(row.approvedFavoriteB and "1" or "0")
+    end
     if p and (p.maxPlus~=0 or not p.protectTeam or not p.protectFavorite or not p.onlyTwoSkills) then
-        prefix=("@%d:%d%d%d/"):format(require("parent_policy").effectiveMax(p),p.protectTeam and 1 or 0,p.protectFavorite and 1 or 0,p.onlyTwoSkills and 1 or 0)
+        prefix=("@%d:%d%d%d%s/"):format(require("parent_policy").effectiveMax(p),p.protectTeam and 1 or 0,p.protectFavorite and 1 or 0,p.onlyTwoSkills and 1 or 0,approved)
     end
     return prefix..table.concat(parts,",")
 end

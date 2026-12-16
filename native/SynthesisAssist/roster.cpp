@@ -143,7 +143,7 @@ bool readFailed(ReadIssue* issue, const char* fieldName, Values... values) {
 
 using LevelFor = int (*)(Ptr,Ptr,int);
 bool member(std::string& out, Ptr addr, U64 key, const Team& team, TextFor kind, TextFor skill,
-            Ptr base, LevelFor getLevel, ReadIssue* issue=nullptr) {
+            Ptr base, LevelFor getLevel, ReadIssue* issue=nullptr,bool withBaseStats=false) {
     if (issue) { issue->member=key; issue->slot=0; }
     unsigned char row[0xd0];
     if (!copy(addr,row,sizeof(row))) return readFailed(issue,"roster.member.read");
@@ -185,6 +185,24 @@ bool member(std::string& out, Ptr addr, U64 key, const Team& team, TextFor kind,
         out+=':'; num(out,points);
     }
     out+='\n';
+    // The +80h getter on this roster type returns object+8 (0453AEB0).
+    // 05667A1D takes these six values *before* the optional cap clamp
+    // (046A3810), skill bonuses and equipment. Order from 0456B9C0:
+    // max HP, max MP, attack, defence, agility, wisdom. These are current
+    // growth values, not caps. Keep the favorite proof's exact M line intact.
+    if (withBaseStats && base && field<Ptr>(row,0)==base+0x98b9de8) {
+        int values[6];
+        bool valid=true;
+        for (size_t i=0;i<6;++i) {
+            values[i]=decoded(8+i*8);
+            if (values[i]<1 || values[i]>9999) valid=false;
+        }
+        if (valid) {
+            out+="V\t"; num(out,key,16);
+            for (int value : values) { out+='\t'; num(out,value); }
+            out+='\n';
+        }
+    }
     if (issue) { issue->member=0; issue->slot=0; }
     return true;
 }
@@ -194,7 +212,40 @@ bool member(std::string& out, Ptr addr, U64 key, const Team& team, TextFor kind,
 struct ParentProof {
     std::array<Ptr,4> refs{};
     U64 generation=0;
+    std::string traits;
 };
+
+// The character serializer at RVA 05667CE0 (image() above) uses the size
+// enum at +58h/+5Ch and the personality enum at +D8h. The original enum
+// tables at 0456B8D0 / 0456C050 are S,L and 13 personalities respectively.
+// No native stat calculation, cached UI values or equipment are consulted.
+std::string liveBuildTraits(Ptr object,const std::array<Ptr,4>& refs) {
+    int sizes[2], nature;
+    if (!read(object+0x58,sizes) || !read(object+0xd8,nature)) return {};
+    int size=sizes[0]^sizes[1];
+    std::string traits=size==0 ? "S\t" : size==1 ? "L\t" : "-\t";
+    if (nature>=0 && nature<13) num(traits,nature);
+    else traits+='-';
+
+    // RVA 0566D9D0 prefers the first non-null alternative. RVA 05670D00
+    // indexes 2 parents, then 4 grandparents, at +8h in 60h-byte slots.
+    // Only the first 2Eh bytes are the NUL-terminated species enum key
+    // (056719E0, 05667F42). Do not read the nickname or deeper generations.
+    const Ptr pedigree=refs[2] ? refs[2] : refs[3];
+    if (!pedigree) return traits+"\t0"; // confirmed founder
+    std::string slots;
+    for (size_t i=0;i<6;++i) {
+        unsigned char key[0x2e];
+        if (pedigree>UINTPTR_MAX-(8+i*0x60) ||
+            !copy(pedigree+8+i*0x60,key,sizeof(key))) return traits+"\t-";
+        auto end=static_cast<const unsigned char*>(std::memchr(key,0,sizeof(key)));
+        if (!end || (end!=key && !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
+                reinterpret_cast<const char*>(key),static_cast<int>(end-key),nullptr,0))) return traits+"\t-";
+        slots+='\t';
+        hexText(slots,key,end-key);
+    }
+    return traits+"\t6"+slots;
+}
 struct RosterProof {
     Ptr save=0, sentinel=0;
     U64 generation=0;
@@ -206,9 +257,13 @@ void appendProof(std::string& wire,RosterProof& current,RosterProof& previous,U6
     wire+="S\t"; num(wire,current.generation,16); wire+='\n';
     for (auto& [uid,p] : current.parents) {
         auto prior=previous.parents.find(uid);
-        p.generation=same && prior!=previous.parents.end() && prior->second.refs==p.refs
+        p.generation=same && prior!=previous.parents.end() && prior->second.refs==p.refs &&
+            prior->second.traits==p.traits
             ? prior->second.generation : ++next;
         wire+="I\t"; num(wire,uid,16); wire+='\t'; num(wire,p.generation,16); wire+='\n';
+        if (!p.traits.empty()) {
+            wire+="B\t"; num(wire,uid,16); wire+='\t'; wire+=p.traits; wire+='\n';
+        }
     }
     previous=std::move(current);
 }
@@ -244,18 +299,68 @@ bool walkRoster(Ptr save, ReadIssue* issue, RosterProof* proof, Visitor visit) {
     return seen.size()==count || readFailed(issue,"roster.tree.incomplete",seen.size(),count);
 }
 
-bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,ReadIssue* issue=nullptr,RosterProof* proof=nullptr) {
+// Same build as image(). The character serializer (05708C24) binds
+// _accessory_unique_id to +D0h, initialized to zero at 05654053. Resolve
+// only that individual key in the active save's _accessories tree
+// (05C54128, 05C523D6, 05C4848D), never an inventory match by type.
+// Omit the optional E line on a failed read. It is display data only and
+// must not change M lines, parent identity, or the lightweight field poll.
+void appendAccessory(std::string& out, Ptr save, Ptr object, U64 uid) {
+    U64 key;
+    if (!read(object+0xd0,key)) return;
+    if (!key) {
+        out+="E\t"; num(out,uid,16); out+="\tnone\n";
+        return;
+    }
+    Ptr head, node;
+    size_t count;
+    unsigned char nil;
+    if (!read(save+0x780,head) || !read(save+0x788,count) || !count || count>maxRows ||
+        !read(head+0x19,nil) || nil!=1 || !read(head+8,node)) return;
+    // Red-black tree height is below 32 for maxRows. A malformed cycle
+    // cannot turn a missing accessory into an unbounded scan.
+    for (size_t depth=0;node!=head && depth<count && depth<32;++depth) {
+        unsigned char entry[0x30];
+        if (!copy(node,entry,sizeof(entry)) || entry[0x19]!=0) return;
+        const U64 candidate=field<U64>(entry,0x20);
+        if (candidate!=key) {
+            node=field<Ptr>(entry,key<candidate ? 0 : 0x10);
+            continue;
+        }
+        // 0563FE90 stores _unique_id, _id and two optional added traits.
+        // 05865AB0/05865AD3 independently check the presence bytes.
+        unsigned char gear[0x19];
+        if (!copy(field<Ptr>(entry,0x28),gear,sizeof(gear)) || field<U64>(gear,0)!=key) return;
+        const int id=field<int>(gear,8);
+        const unsigned first=gear[0x10],second=gear[0x18];
+        if (id<0 || id>65 || first>1 || second>first) return;
+        const int a=field<int>(gear,0xc), b=field<int>(gear,0x14);
+        if ((first && (a<0 || a>120)) || (second && (b<0 || b>120 || a==b))) return;
+        out+="E\t"; num(out,uid,16); out+='\t'; num(out,id);
+        if (first) { out+='\t'; num(out,a); }
+        if (second) { out+='\t'; num(out,b); }
+        out+='\n';
+        return;
+    }
+}
+
+bool monsters(std::string& out, Ptr save, TextFor kind, TextFor skill, Ptr base,LevelFor getLevel,
+              ReadIssue* issue=nullptr,RosterProof* proof=nullptr,bool withAccessories=false) {
     Team team{};
     if (!read(save+0x10,team)) return readFailed(issue,"roster.party_slots");
     return walkRoster(save,issue,proof,[&](Ptr object,U64 uid) {
-        if (!member(out,object,uid,team,kind,skill,base,getLevel,issue)) return false;
+        if (!member(out,object,uid,team,kind,skill,base,getLevel,issue,proof!=nullptr)) return false;
         if (proof) {
             ParentProof parent;
             parent.refs[0]=object;
+            Ptr vtable=0;
+            const bool knownObject=base && read(object,vtable) && vtable==base+0x98b9de8;
+            if (withAccessories && knownObject) appendAccessory(out,save,object,uid);
             Ptr alternatives[2];
             if (read(object+0x118,parent.refs[1]) && read(parent.refs[1],alternatives)) {
                 parent.refs[2]=alternatives[0]; parent.refs[3]=alternatives[1];
-                proof->parents.emplace(uid,parent);
+                if (knownObject) parent.traits=liveBuildTraits(object,parent.refs);
+                proof->parents.emplace(uid,std::move(parent));
             }
         }
         return true;
@@ -293,6 +398,10 @@ bool bestiary(std::string& out, Ptr save, TextFor kind,ReadIssue* issue=nullptr)
 }
 
 #include "build_favorites.hpp"
+#if !defined(ROSTER_FIXTURE) || defined(ROSTER_TEST_ONLY)
+#include "completed_points.hpp"
+#include "training_items.hpp"
+#endif
 
 // Process-local enum names are immutable. Keep copied strings only. Never
 // retain pointers to game-owned strings, a save or individual objects here.
@@ -388,6 +497,7 @@ void appendScoutSession(std::string& wire,RosterProof& current,RosterProof& prev
 namespace RC::Unreal { __declspec(dllimport) bool IsInGameThread(); }
 namespace {
 #include "mating_options.hpp"
+#include "training_progress.inl"
 }
 
 extern "C" __declspec(dllexport) int synthesis_mating_options(lua_State* state) {
@@ -413,6 +523,30 @@ static Ptr activeSave(Ptr base,const char*& error) {
 static RosterProof lastRoster;
 static U64 nextGeneration=0;
 
+extern "C" __declspec(dllexport) int roster_completed_points(lua_State* state) {
+    RC::LuaMadeSimple::Lua lua(state);
+    const Ptr base=image();
+    Ptr table=0;
+    SpendingMethods methods{};
+    const char* error="completed skill allocation unavailable";
+    if (base && RC::Unreal::IsInGameThread() && lua.is_string(1) && spendingMethods(base,methods,table)) {
+        auto currentSave=[&]() {
+            const char* ignored=nullptr;
+            return activeSave(base,ignored);
+        };
+        error=completedPoints(lua.get_string(1),lastRoster,currentSave,base,pairLevel,
+            reinterpret_cast<TextFor>(base+0x4644d90),reinterpret_cast<TextFor>(base+0x46492c0),
+            table,methods);
+        if (!error) {
+            lua.set_bool(true);
+            return 1;
+        }
+    }
+    lua.set_nil();
+    lua.set_string(std::string_view(error));
+    return 2;
+}
+
 extern "C" __declspec(dllexport) int roster_favorite_build(lua_State* state) {
     RC::LuaMadeSimple::Lua lua(state);
     const Ptr base=image();
@@ -428,6 +562,60 @@ extern "C" __declspec(dllexport) int roster_favorite_build(lua_State* state) {
     lua.set_nil();
     lua.set_string("build favorite could not be verified");
     return 2;
+}
+
+// One member proof for a stock read. An explicit suffix is required to
+// consume one item. No pointer or client-supplied quantity crosses the ABI.
+static std::string trainingRequest(Ptr base,std::string_view request,bool use) {
+    const auto split=request.find('\n');
+    if (!base || split==request.npos || request.size()>4096) return "unavailable";
+    auto currentSave=[&]() {
+        const char* ignored=nullptr;
+        return activeSave(base,ignored);
+    };
+    Ptr live=0;
+    if (!verifiedBuildMember(request.substr(0,split+1),lastRoster,currentSave,base,pairLevel,
+        reinterpret_cast<TextFor>(base+0x4644d90),reinterpret_cast<TextFor>(base+0x46492c0),live))
+        return "stale";
+    const Ptr save=lastRoster.save;
+    request.remove_prefix(split+1);
+    if (!use) {
+        if (!request.empty()) return "invalid";
+        std::string counts=trainingPostgame(save) ? "1" : "0";
+        for (int id=training::first;id<=training::last;++id) {
+            if (!training::supported(id)) continue;
+            const int count=training::stock(save+0x700,id);
+            if (count<0) return "unavailable";
+            counts+='\t';
+            num(counts,count);
+        }
+        if (currentSave()!=save) return "stale";
+        return counts;
+    }
+    int id=0,expected=0;
+    const auto end=request.data()+request.size();
+    const auto item=std::from_chars(request.data(),end,id);
+    if (item.ec!=std::errc{} || item.ptr==end || *item.ptr!='\t' || !training::supported(id)) return "invalid";
+    const auto value=std::from_chars(item.ptr+1,end,expected);
+    if (value.ec!=std::errc{} || value.ptr!=end || expected<0) return "invalid";
+    training::Methods methods{};
+    if (!training::methodsFor(base,id,methods)) return "unavailable";
+    return training::useOne(save,currentSave,live,id,expected,methods);
+}
+
+static int trainingLua(lua_State* state,bool use) {
+    RC::LuaMadeSimple::Lua lua(state);
+    std::string response="unavailable";
+    if (RC::Unreal::IsInGameThread() && lua.is_string(1))
+        response=trainingRequest(image(),lua.get_string(1),use);
+    lua.set_string(std::string_view(response));
+    return 1;
+}
+extern "C" __declspec(dllexport) int roster_training_items(lua_State* state) {
+    return trainingLua(state,false);
+}
+extern "C" __declspec(dllexport) int roster_use_training_item(lua_State* state) {
+    return trainingLua(state,true);
 }
 
 extern "C" __declspec(dllexport) int roster_scout_snapshot(lua_State* state) {
@@ -467,7 +655,9 @@ extern "C" __declspec(dllexport) int roster_snapshot(lua_State* state) {
     if (!error) {
         auto kind=reinterpret_cast<TextFor>(base+0x4644d90);
         auto skill=reinterpret_cast<TextFor>(base+0x46492c0);
-        if (!monsters(wire,save,kind,skill,base,pairLevel,&issue,&current) ||
+        // Older scripts parse only the original rows. They pass no argument.
+        const bool withAccessories=lua.is_string(1) && lua.get_string(1)=="accessories";
+        if (!monsters(wire,save,kind,skill,base,pairLevel,&issue,&current,withAccessories) ||
             !bestiary(wire,save,kind,&issue)) error=issue.message.c_str();
     }
     if (error) { lastRoster={}; lua.set_nil(); lua.set_string(std::string_view(error)); return 2; }

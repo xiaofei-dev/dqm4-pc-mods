@@ -40,7 +40,9 @@ end
 function FindAllOf(name)
     queryCount[name]=(queryCount[name] or 0)+1
     local result={}
-    for _,obj in ipairs(live) do if obj:IsA(class[name]) then result[#result+1]=obj end end
+    for _,obj in ipairs(live) do
+        if obj:IsA(class[name]) and not (obj.exactOnly and obj.kind~=name) then result[#result+1]=obj end
+    end
     return result
 end
 function RegisterCustomProperty(spec)
@@ -75,6 +77,75 @@ local function actor(kind)
 end
 local function markers(chests,gather)
     return M.snapshot(world,chests~=false,gather~=false)
+end
+-- The town owns several distinct indoor sheets. A post-story room may
+-- reuse the original placement key. Exercise registry and direct discovery.
+do
+    local names=require("field_map_names")
+    local db=package.loaded.fullmap_chests
+    local oldArea=db.areaFor
+    db.areaFor=function(c) return names[c.mapId] end
+    local town=object("World",{name="PL_wm000_Town_After",Levels=array({room})})
+    local ctx={fieldWorld=town,sheetKey="wm000_Town_Bar_After",mapId=72,isMinimap=true}
+    local function scan() return M.snapshot(world,false,true,ctx) end
+    local function potAt(id)
+        local p=actor("FieldPotObject")
+        p.world=town
+        p.MinimapExplorerPlacementId=names[id].."!jar"
+        info[p.MinimapExplorerPlacementId]={symbol="ツボ",item="seed"}
+        return p
+    end
+    local bar,shop,stale=potAt(14),potAt(15),potAt(14)
+    stale.world=object("World",{name=town.name})
+    stale.outer=object("Level",{bIsVisible=true})
+    live={bar,shop,stale}
+    entries={bar,shop,stale}
+    M.reset()
+    local rows=scan()
+    assert(#rows==1 and rows[1].placementId==names[14].."!jar","postgame bar must retain the original loot key")
+    entries={}
+    mapLevel.bIsVisible=false
+    assert(#scan()==1,"a missing room registry must not hide a live pot")
+    bar.MinimapExplorerExamineState=1
+    assert(#scan()==0,"a searched pot cannot be restored by the original placement")
+    bar.MinimapExplorerExamineState=0
+    room.bIsVisible=false
+    assert(#scan()==0)
+    room.bIsVisible=true
+    ctx.sheetKey,ctx.mapId="wm000_Town_Shop_After",73
+    assert(#scan()==1 and scan()[1].placementId==names[15].."!jar")
+    ctx.sheetKey,ctx.mapId="wm000_Town_Bar_After",72
+    bar.MinimapExplorerPlacementId=nil
+    player._object_access=object("ObjectAccess",{_colliding_access_actor_list=array({bar})})
+    room.path="Level /Game/PL_wm000_Town_Bar_After.PersistentLevel"
+    M.reset()
+    assert(#scan()==1,"the current room overrides its shared parent")
+    room.path="Level /Game/PL_wm000_Town_Shop_After.PersistentLevel"
+    M.reset()
+    assert(#scan()==0,"the shared parent cannot admit a different room")
+    room.path=nil
+    M.reset()
+    assert(#scan()==1,"allow a local overlapping pot on the shared town level")
+    player._object_access=nil
+    assert(#scan()==0,"no interaction evidence for an unregistered decoration")
+    mapLevel.bIsVisible=true
+    entries={bar}
+    assert(#scan()==1,"registered keyless pot")
+    entries={}
+    local farm=potAt(20)
+    town.name="PL_wm000_Farm_After"
+    ctx.sheetKey,ctx.mapId="wm000_Farm_After",78
+    live={farm,shop}
+    M.reset()
+    assert(#scan()==1 and scan()[1].placementId==names[20].."!jar")
+    town.name="PL_wm001_Field_00_After"
+    ctx.sheetKey,ctx.mapId="wm001_Field_00_After",62
+    live={potAt(0),farm}
+    M.reset()
+    assert(#scan()==1 and scan()[1].placementId==names[0].."!jar")
+    db.areaFor=oldArea
+    live={}
+    M.reset()
 end
 entries[13], entries[99] = actor("FieldTresureBoxObject"), actor("FieldContactGetObject")
 assert(#markers()==2)
@@ -364,6 +435,67 @@ assert(#markers(false,true)==5) -- game respawned the gathering spot
 for id,sprite in pairs({["鉱石"]="ore",["ビン"]="bottle",["袋"]="bag",["ツボ"]="pot"}) do
     info["area!leaf"].symbol=id
     assert(byId(markers())["area!leaf"].sprite==sprite)
+end
+-- A stall can stream in before its pots reach the item registry. Exercise
+-- both kinds of native discovery while other registered items are present.
+do
+    local fieldPot,contact=actor("FieldPotObject"),actor("FieldContactGetObject")
+    fieldPot.exactOnly=true
+    key(fieldPot,"stall","ツボ",false,"herb")
+    key(contact,"contact-pot","ツボ",true,nil)
+    local prompt=object("NiagaraComponent",{active=true,visible=true})
+    function prompt:IsActive() return self.active end
+    function prompt:IsVisible() return self.visible end
+    local indicated=actor("FieldPotObject")
+    indicated._access_actor_component=object("AccessActorComponent",{_cursor_icon=prompt})
+    local pending=actor("FieldPotObject")
+    local access=object("AccessActorComponent")
+    function access:GetOwner() return pending end
+    local overlapping=array({access,fieldPot,pot,noteBook})
+    player._object_access=object("ObjectAccess",{_colliding_access_actor_list=overlapping})
+    live={fieldPot,contact,indicated,noLoot,pot}
+    M.reset()
+    local function scan() return markers(false,true) end
+    local function has(row) return byId(scan())["actor/"..row.id] end
+    local rows=scan()
+    assert(byId(rows)["area!contact-pot"],"a partial registry must not suppress a contact pot")
+    assert(byId(rows)["area!stall"] and has(indicated) and has(pending) and not has(noLoot))
+    assert(not has(indicated).potGlow and not has(pending).potGlow)
+    assert(#rows==8,"registry, prompt, overlap and class scans must not duplicate a pot")
+    assert(#M.snapshot(world,false,false)==0)
+    local q=queryCount.FieldPotObject
+    overlapping[1]=pending
+    assert(has(pending) and queryCount.FieldPotObject==q)
+    pending.MinimapExplorerExamineState=1
+    assert(not has(pending))
+    pending.MinimapExplorerExamineState=0
+    pending.bHidden=true
+    assert(not has(pending))
+    pending.bHidden=false
+    pending.collision=false
+    assert(not has(pending))
+    pending.collision=true
+    pending.world=object("World")
+    assert(not has(pending))
+    pending.world=nil
+    player._object_access=nil
+    prompt.active=false
+    assert(not has(pending) and not has(indicated))
+    assert(byId(scan())["area!stall"],"a concrete pot must survive when the base enumeration omits it")
+    prompt.active,prompt.visible=true,false
+    assert(not has(indicated))
+    prompt.visible=true
+    indicated._access_actor_component._in_item_icon=prompt
+    indicated._access_actor_component._cursor_icon=nil
+    assert(has(indicated).potGlow)
+    indicated.MinimapExplorerExamineState=10
+    assert(not has(indicated))
+    fieldPot.MinimapExplorerPlacementId="foreign!stall"
+    info["foreign!stall"]=info["area!stall"]
+    package.loaded.fullmap_chests.areaFor=function() return "area" end
+    M.reset()
+    assert(not byId(M.snapshot(world,false,true,{sheetKey="wm005_field_00"}))["foreign!stall"])
+    package.loaded.fullmap_chests.areaFor=function() end
 end
 -- Missing registry, then a streamed-out level and a new world snapshot.
 mapLevel.bIsVisible=false

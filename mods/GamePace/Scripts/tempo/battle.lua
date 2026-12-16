@@ -1,4 +1,5 @@
 local M = {}
+local rewards = require("battle_rewards")
 
 local hudClass = "/Game/2D/UI/Battle/Command/W_BattleTop.W_BattleTop_C"
 local speedTable = "/Game/DataTable/Parameter/Config/DT_ConfigBattleSpeed.DT_ConfigBattleSpeed"
@@ -34,6 +35,7 @@ end
 local function finish()
     session, nextPoll = nil, nil
     restore()
+    rewards.stop()
 end
 
 function M.reset()
@@ -41,6 +43,7 @@ function M.reset()
     hud, newHud, recheckHud, encounter, field = nil, nil, nil, nil, nil
     hudWasShown, nextVisibilityPoll = false, 0
     finish()
+    rewards.reset()
 end
 
 local function readRates()
@@ -108,12 +111,59 @@ local function begin(source, now, fromEncounter, reusedHud)
     report(reusedHud and "battle entry observed (reused HUD)" or "battle entry observed")
 end
 
+-- The native Fast setting is a selection signal, not a clock we own.
+-- Leave unusual rates and another mod's secondary clock alone.
+local function apply(settings, desired, multiplier, stage)
+    local secondary = settings.DemoPlayTimeDilation
+    if owned and not near(secondary, owned.written) then owned = nil end
+    if not owned and not near(secondary, 1) then return false end
+    if near(desired, 1) then
+        restore()
+    elseif not near(secondary, desired) then
+        local previous = owned and owned.previous or secondary
+        settings.DemoPlayTimeDilation = desired
+        owned = {settings = settings, previous = previous, written = desired}
+        report(("%s applied: %gx (native %g, secondary %g)"):format(stage, multiplier, settings.TimeDilation, desired))
+    end
+    return true
+end
+
+local function presentation(now, multiplier, kind, widget)
+    -- This deadline is only a window for noticing a delayed screen. During
+    -- every gap both clocks are released, even if the next screen never opens.
+    session.showing = kind ~= nil
+    if not kind then
+        restore()
+        rewards.stop()
+        if now >= session.waitUntil then return finish() end
+        nextPoll = now + 0.1
+        return
+    end
+    if session.stage ~= kind then report("battle presentation: " .. kind) end
+    session.stage = kind
+    session.reachedWheel = kind == "roulette" or kind == "prize"
+    session.waitUntil = now + (session.reachedWheel and 2 or 15)
+    local settings = session.settings
+    local native = settings.TimeDilation
+    if multiplier <= 1 or not (near(native, 1) or math.abs(native - rates.normal) <= 0.01001
+        or math.abs(native - rates.fast) <= 0.01001) then
+        restore()
+        return rewards.stop()
+    end
+    if apply(settings, multiplier / native, multiplier, kind) then
+        rewards.animate(kind, widget, multiplier)
+    else
+        rewards.stop()
+    end
+end
+
 local function sample(multiplier, now)
     if newHud then
         local candidate = newHud
         newHud = nil
         -- RF_ClassDefaultObject | RF_ArchetypeObject.
-        if valid(candidate) and not candidate:HasAnyFlags(0x30) then
+        if valid(candidate) and not candidate:HasAnyFlags(0x30)
+            and (not visible(hud) or visible(candidate)) then
             if session and candidate ~= hud then session.usingHud = false end
             hud = candidate
             if not session and not encounter and (not recheckHud or visible(hud)) then
@@ -142,9 +192,15 @@ local function sample(multiplier, now)
     nextPoll = now + 0.05
 
     local shown = visible(hud)
+    if session.waitUntil and shown and not hudWasShown then
+        begin(hud, now, false, true)
+    end
+    -- Some battles put the stock clock back to Normal just before hiding
+    -- the command HUD. This grace period never grants speed without a screen.
+    if session.normalSince and now - session.normalSince > 0.6 then session.fast = false end
     hudWasShown = shown
     local inFieldBattle = false
-    if valid(session.manager) then
+    if not session.waitUntil and valid(session.manager) then
         local state = session.manager._level_field_state
         if valid(state) then
             local address = state:GetAddress()
@@ -155,14 +211,15 @@ local function sample(multiplier, now)
             inFieldBattle = session.stateName == "LevelFieldState_Battle"
         end
     end
-    if session.sawFieldBattle and not inFieldBattle then return finish() end
+    local leftBattle = session.sawFieldBattle and not inFieldBattle
     if inFieldBattle then session.sawFieldBattle = true end
-    if not shown and not inFieldBattle then
-        if session.shown or now >= session.deadline then finish() end
-        return
+    if not session.waitUntil and (leftBattle or (not shown and not inFieldBattle)) then
+        if not leftBattle and not session.shown and now < session.deadline then return end
+        if not session.fast then return finish() end
+        session.waitUntil = now + 15
     end
     session.shown = shown
-    if not session.settings or (shown and not session.usingHud) then
+    if not session.waitUntil and (not session.settings or (shown and not session.usingHud)) then
         local settings, world = worldSettings(shown and hud or session.source)
         if settings then
             if owned and (not valid(owned.settings) or settings:GetAddress() ~= owned.settings:GetAddress()) then
@@ -191,22 +248,24 @@ local function sample(multiplier, now)
     -- writing TimeDilation. Leave that field alone so Normal and Fast stay
     -- distinguishable, even when the requested wheel multiplier is 1x.
     local fast = math.abs(native - rates.fast) <= 0.01001
+    if session.fast or session.waitUntil then
+        if session.waitUntil and not session.showing and now >= session.waitUntil then return finish() end
+        local kind, widget = rewards.current(session.world, now, session.reachedWheel)
+        if kind or session.waitUntil then
+            return presentation(now, multiplier, kind, widget)
+        end
+    end
     if not fast then
+        if math.abs(native - rates.normal) <= 0.01001 then session.normalSince = session.normalSince or now end
         restore()
         return
     end
-
-    local secondary = settings.DemoPlayTimeDilation
-    if owned and not near(secondary, owned.written) then owned = nil end
-    if not owned and not near(secondary, 1) then return end
-    local desired = rates.normal * multiplier / native
-    if near(desired, 1) then return restore() end
-    if not near(secondary, desired) then
-        local previous = owned and owned.previous or secondary
-        settings.DemoPlayTimeDilation = desired
-        owned = {settings = settings, previous = previous, written = desired}
-        report(("battle Fast applied: %gx Normal (native %g, secondary %g)"):format(multiplier, native, desired))
+    session.normalSince = nil
+    if not session.armed then
+        session.armed = true
+        rewards.arm()
     end
+    session.fast = apply(settings, rates.normal * multiplier / native, multiplier, "battle Fast")
 end
 
 function M.tick(multiplier)
@@ -221,6 +280,7 @@ function M.tick(multiplier)
             listening = true
             local ok, err = pcall(NotifyOnNewObject, hudClass, function(widget) newHud = widget end)
             if not ok then report("battle widget notification unavailable: " .. tostring(err)) end
+            rewards.listen()
         else
             -- The user can re-enable the feature in a world with a pooled HUD.
             newHud, recheckHud = newHud or hud, true

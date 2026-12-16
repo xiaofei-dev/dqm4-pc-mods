@@ -109,7 +109,7 @@ local function inventory(raw,goal,route,selected,claims)
     end
     local function bind(uid,slot,scheduled)
         local m=byId[uid]
-        if not m or others[uid] or (route.blocked or {})[uid] then return end
+        if not m or m.completed or others[uid] or (route.blocked or {})[uid] then return end
         if (policy.protectTeam~=false and (m.party or m.reserve))
             or (policy.protectFavorite~=false and m.favorite) then return end
         local claim=owners[uid]
@@ -224,7 +224,7 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
         if step.rightUid then fixed[step.rightUid]=true end
     end
     for _,r in ipairs(c.offers) do fixed[r.a],fixed[r.b]=true,true end
-    local available=0
+    local available,previewSpent=0,0
     for _,m in ipairs(raw.monsters or {}) do
         local slot=c.materials[m.id]
         if slot and not fixed[m.id] then
@@ -248,8 +248,9 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
         local carrier=g.carriers[slot]
         if not m or used[uid] then return end
         local met=carrier and M.lineageSlot(c,uid)==slot
-        if not (c.materials[uid] or c.preview and met) then return end
+        if not (c.materials[uid] or c.preview and (met or m.kind==slot)) then return end
         used[uid]=true
+        if c.preview then previewSpent=previewSpent+1 end
         if c.materials[uid] and not fixed[uid] then available=available-1 end
         local locked=options.locked and options.locked[uid] or route.treeLocksByUid and route.treeLocksByUid[uid]
         local held=locked or (route.held or {})[uid] or (route.taskSlots or {})[uid]
@@ -271,6 +272,14 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
     local function take(slot)
         for _,uid in ipairs(assigned[slot] or {}) do
             if not used[uid] then return live(uid,slot) end
+        end
+        -- A reference recipe still consumes physical copies. One owned
+        -- intermediate cannot close two branches or serve twice as a
+        -- grandparent carrier. These credits never create actual locks.
+        if c.preview then
+            for _,uid in ipairs(c.reference.slots[slot] or {}) do
+                if not used[uid] then return live(uid,slot) end
+            end
         end
     end
     local function selected(r,slot)
@@ -303,10 +312,11 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
     for _,r in ipairs((claims.recipes or {})[owner] or {}) do
         recipes[r.node.id]=r.node
     end
-    local defaults,seen,memo=nil,{},{}
+    local defaults,seen,memo=c.preview and c.reference.defaults,{},{}
     local function default(slot)
         if not defaults then
             defaults=(g.outputs and g.rank and paths.routes(c)) or {}
+            if c.preview then c.reference.defaults=defaults end
         end
         return defaults[slot]
     end
@@ -319,11 +329,11 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
     local function project(slot,n,source)
         if not slot or seen[slot] then return entry(slot,"unknown") end
         local key=source or slot
-        local unassigned=available==0
+        local unassigned,before=available==0,previewSpent
         if unassigned and memo[key] then return memo[key] end
         if n>64 or work>8192 then c.truncated=true;return entry(slot,"unknown") end
         work=work+1
-        if not (source and source.a) then
+        if (slot~=goal or options.build) and not (source and source.a) then
             local item=take(slot)
             if item then return item end
         end
@@ -332,10 +342,7 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
         local preferred=recipes[slot] or source
         local rule=slot==goal and plan.recipe
         local result
-        if c.preview and (c.stock[slot] or 0)>0 then
-            result=entry(slot,"owned")
-            result.owned=c.stock[slot]
-        elseif not rule and not (preferred and preferred.a) and paths.source(c,slot) then
+        if not rule and not (preferred and preferred.a) and paths.source(c,slot) then
             result=entry(slot,c.preview and "reference" or "scout")
         else
             local node=preferred or not rule and default(slot)
@@ -350,7 +357,7 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
             else result=entry(slot,"unknown") end
             seen[slot]=nil
         end
-        if unassigned then memo[key]=result end
+        if unassigned and before==previewSpent then memo[key]=result end
         return result
     end
     local steps=plan.branches or {}
@@ -396,10 +403,17 @@ local function reconstruct(c,raw,goal,route,plan,root,owner,claims,options)
     end
     if c.preview then
         local recipe,ids=M.reference(c,goal)
-        if recipe then
+        -- Match the recipe shown in the catalogue, including for species
+        -- also found in the field. A build may instead recruit that species.
+        if not recipe and not options.build then recipe=(g.rules[goal] or {})[1] end
+        if recipe and recipe[1] and recipe[2] then
             local item=entry(goal,"reference")
-            item.first=live(ids[1],recipe[1]) or project(recipe[1],2)
-            item.second=live(ids[2],recipe[2]) or project(recipe[2],2)
+            -- Preassign both sides before a missing sibling can use the
+            -- other carrier as an ordinary species in its own recipe.
+            local first,second=live(ids and ids[1],recipe[1]),live(ids and ids[2],recipe[2])
+            seen[goal]=true
+            item.first=first or project(recipe[1],2)
+            item.second=second or project(recipe[2],2)
             return item
         end
     end
@@ -424,10 +438,11 @@ local function enumerate(root)
         return byKey[key]
     end
     root=visit(root)
-    local steps=0
+    local steps,incomplete=0,false
     root.amount=1
     for i=#order,1,-1 do
         local node=order[i]
+        if node.state=="unknown" then incomplete=true end
         if node.first then
             node.first.amount=node.first.amount+node.amount
             node.second.amount=node.second.amount+node.amount
@@ -444,7 +459,7 @@ local function enumerate(root)
             end
         end
     end
-    return list,steps
+    return list,steps,incomplete
 end
 
 local function pages(c,root)
@@ -492,8 +507,9 @@ local function pages(c,root)
         end
         return text
     end
-    local branches,steps=enumerate(root)
-    local result={rows={},materials=c.materials,count=0,steps=steps,truncated=c.truncated}
+    local branches,steps,incomplete=enumerate(root)
+    local result={rows={},materials=c.materials,count=0,steps=steps,truncated=c.truncated,incomplete=incomplete}
+    if c.countOnly then return result end
     for _ in pairs(result.materials) do result.count=result.count+1 end
     for _,node in ipairs(branches) do
         local grade=(c.graph.rank or {})[node.kind]
@@ -531,6 +547,7 @@ function M.build(raw,db,goal,route,selected,claims,options)
     end
     claims=claims or route.scoutClaims or {}
     local tree,materials=checkedTrees(raw,goal,route,selected,claims)
+    tree.countOnly=options.countOnly
     local tr=require("synth_locale").t
     local g=graph.build(db)
     if not (g.carriers and g.rules) then
@@ -548,6 +565,29 @@ function M.build(raw,db,goal,route,selected,claims,options)
                 c.kindByUid[uid]=m.kind
                 c.stock[m.kind]=(c.stock[m.kind] or 0)+1
             end
+        end
+        if c.preview then
+            -- The optional cache lives on a single roster snapshot. Reuse
+            -- only the index and grammar, never the credits of another row.
+            c.reference=options.reference or {}
+            if not c.reference.slots then
+                local slots={}
+                local function index(slot,uid)
+                    local ids=slots[slot] or {}
+                    ids[#ids+1]=uid
+                    slots[slot]=ids
+                end
+                for uid,kind in pairs(c.kindByUid) do
+                    index(kind,uid)
+                    local carrier=M.lineageSlot(c,uid)
+                    if carrier then index(carrier,uid) end
+                end
+                for _,ids in pairs(slots) do
+                    table.sort(ids,function(a,b) return tostring(a)<tostring(b) end)
+                end
+                c.reference.slots=slots
+            end
+            c.lineages=c.reference.slots
         end
         local node=reconstruct(c,raw,c.goal,route,c.plan,c.root,c.owner,claims,options)
         if c.truncated then tree.truncated=true end

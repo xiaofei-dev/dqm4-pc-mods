@@ -7,6 +7,22 @@ struct FinalChoice {
     std::vector<std::string> skillHex;
     unsigned maxPlus=0;
     bool protectTeam=true,protectFavorite=true,onlyTwoSkills=true;
+    // Snapshot in requested UID order. No per-parent bits means no consent.
+    unsigned favoriteMask=0;
+
+    bool readPolicy(std::string_view flags) {
+        if ((flags.size()!=2 && flags.size()!=3 && flags.size()!=5) ||
+            flags.find_first_not_of("01")!=flags.npos) return false;
+        protectTeam=flags[0]=='1';
+        protectFavorite=flags[1]=='1';
+        onlyTwoSkills=flags.size()==2 || flags[2]=='1';
+        favoriteMask=0;
+        if (flags.size()==5) {
+            if (protectFavorite || flags.substr(3)=="00") return false;
+            favoriteMask=(flags[3]=='1'?1u:0u) | (flags[4]=='1'?2u:0u);
+        }
+        return true;
+    }
 };
 struct MatingReceipt { Ptr control=0, child=0; U64 childId=0; Ptr childOwner=0; };
 
@@ -15,32 +31,26 @@ template<class T> bool finalField(Ptr address,T expected) {
     return read(address,actual) && actual==expected;
 }
 
-const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice& choice) {
-    U64 requested[2]{choice.first,choice.second};
+bool permittedPlus(Ptr object,const FinalChoice& choice) {
+    uint32_t encoded[2]{};
+    return read(object+0xc0,encoded) && (encoded[0]^encoded[1])<=choice.maxPlus;
+}
+
+// Revalidate the same two individuals before allocating SP, selecting either
+// parent, choosing inherited skills, and submitting the final confirmation.
+const char* checkPlannedParents(Ptr base,Ptr save,const FinalChoice& choice,Ptr (&parents)[2]) {
+    const U64 requested[2]{choice.first,choice.second};
     Team active{};
-    Ptr vector[3]{};
     if (!requested[0] || !requested[1] || requested[0]==requested[1] ||
-        !read(save+0x10,active) || !read(selection,vector) || !vector[0] ||
-        vector[1]-vector[0]!=0x20 || vector[2]<vector[1]) return "invalid parent selection";
-    U64 selected[2]{};
-    const auto permittedPlus=[&](Ptr object) {
-        uint32_t encoded[2]{};
-        return read(object+0xc0,encoded) && (encoded[0]^encoded[1])<=choice.maxPlus;
-    };
-    for (int i=0;i<2;++i) {
-        Ptr display=0;
-        if (!read(vector[0]+i*0x10,display) || !finalField(display,base+0x98b9de8) ||
-            !read(display+0x70,selected[i]) || !selected[i]) return "unrecognized selected parent";
-        if (!permittedPlus(display)) return "displayed parent exceeds the approved enhancement limit";
-    }
-    if (!((selected[0]==requested[0] && selected[1]==requested[1]) ||
-          (selected[0]==requested[1] && selected[1]==requested[0]))) return "selected parent IDs differ";
-    for (U64 id:requested) {
-        Ptr parent=pairMember(save,id);
+        (choice.protectFavorite && choice.favoriteMask) || choice.favoriteMask>3 ||
+        !read(save+0x10,active)) return "invalid parent selection";
+    for (unsigned index=0;index<2;++index) {
+        const U64 id=requested[index];
+        const Ptr parent=parents[index]=pairMember(save,id);
         uint8_t favorite=0;
-        if (!finalField(parent,base+0x98b9de8) || !read(parent+0xc8,favorite) || favorite>1 ||
-            (choice.protectFavorite && favorite)) return "parent no longer eligible";
-        if (!permittedPlus(parent)) return "roster parent exceeds the approved enhancement limit";
+        if (!finalField(parent,base+0x98b9de8) || !read(parent+0xc8,favorite) ||
+            favorite!=((choice.favoriteMask>>index)&1u)) return "parent no longer eligible";
+        if (!permittedPlus(parent,choice)) return "roster parent exceeds the approved enhancement limit";
         for (auto& team:active.slots) for (auto member:team) if (choice.protectTeam && member==id) return "parent is on a team";
         int occupied=0, keys[3]{};
         for (int i=0;i<3;++i) {
@@ -54,6 +64,24 @@ const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice&
         }
         if (!occupied || (choice.onlyTwoSkills && occupied!=2)) return "parent talent count differs from the approved filter";
     }
+    return nullptr;
+}
+
+const char* checkFinalParents(Ptr base,Ptr save,Ptr selection,const FinalChoice& choice) {
+    Ptr parents[2]{};
+    if (auto error=checkPlannedParents(base,save,choice,parents)) return error;
+    Ptr vector[3]{};
+    if (!read(selection,vector) || !vector[0] || vector[1]-vector[0]!=0x20 ||
+        vector[2]<vector[1]) return "invalid parent selection";
+    U64 selected[2]{};
+    for (int i=0;i<2;++i) {
+        Ptr display=0;
+        if (!read(vector[0]+i*0x10,display) || !finalField(display,base+0x98b9de8) ||
+            !read(display+0x70,selected[i]) || !selected[i]) return "unrecognized selected parent";
+        if (!permittedPlus(display,choice)) return "displayed parent exceeds the approved enhancement limit";
+    }
+    if (!((selected[0]==choice.first && selected[1]==choice.second) ||
+          (selected[0]==choice.second && selected[1]==choice.first))) return "selected parent IDs differ";
     return nullptr;
 }
 

@@ -126,11 +126,15 @@ class MonsterBuildTests(unittest.TestCase):
             assert(count(rows)==1 and rows[1].buildFinal and rows[1].buildRequired.high)
             local partial=scan({base,b},{goal('D','a','b','other')})
             assert(partial[1].buildFinal)
-            local middle=scan({base,b},{goal('D','a','b','rare')})
+            -- A young donor is available in a future batch. This is not
+            -- a skill which needs to be acquired outside the paddock.
+            local rare=mon('rare','Z','rare')
+            rare.level=1
+            local middle=scan({base,b,rare},{goal('D','a','b','rare')})
             assert(count(middle)==1 and not middle[1].buildFinal)
             local child=mon('baby','D','a','b','c')
             child.level=1
-            local waiting,s=scan({child,a,b},{goal('D','a','b','rare')},{minLevel=27})
+            local waiting,s=scan({child,a,b,rare},{goal('D','a','b','rare')},{minLevel=27})
             assert(count(waiting)==0 and s.buildReport[1].detail:find('27'))
             assert(s.buildReport[1].status=='Training')
         """)
@@ -258,7 +262,8 @@ class MonsterBuildTests(unittest.TestCase):
                 local rows,s=scan({a},{goalD},{},dex)
                 local waiting=s.buildReport[1]
                 assert(#rows==0 and waiting.held[a.id])
-                assert(waiting.status==(dex.D and 'Missing' or 'Uncollected'))
+                assert(waiting.status=='Need talent' and waiting.missingSkills[1]=='b')
+                assert(waiting.detail:find(dex.D and 'Missing' or 'Uncollected'))
                 assert(waiting.detail:find('Name D') and waiting.detail:find('Talents needed'))
                 rows=scan({a,b},{goalD},{},dex)
                 assert(#rows==1 and rows[1].buildSlot==1 and not rows[1].buildFinal)
@@ -341,8 +346,23 @@ class MonsterBuildTests(unittest.TestCase):
             end
             local scope=s.preparedScope
             local change=require('selection_scope').change
+            local function review()
+                local m=require('workshop_ui').preview({search=s,rows=scope.rows,scope=scope,actionable=true})
+                assert(m.screen=='preview' and #m.rows==2)
+                local any=0
+                for _,row in ipairs(m.rows) do
+                    if row.selected then
+                        assert(row.estimate==require('synthesis_count').label(1,false,true),tostring(row.estimate))
+                        any=any+1
+                    else assert(not row.estimate) end
+                end
+                return any
+            end
+            assert(review()==2)
             assert(change(scope,'builds') and scope.buildOnly and #scope.rows==1)
+            assert(review()==1)
             assert(scope.rows[1].buildSlot==2 and change(scope,'all') and not scope.buildOnly)
+            assert(review()==2)
             local cached,replay=scan({a,b,c,d},builds,p)
             assert(hit and #cached==2 and count(cached)==1 and replay.buildReport[1].status==s.buildReport[1].status)
 
@@ -432,7 +452,7 @@ class MonsterBuildTests(unittest.TestCase):
         self.vm.execute("""
             local base=mon('base','D','a')
             local _,s=scan({base},{goal('D','b')})
-            assert(s.buildReport[1].status=='Waiting for materials')
+            assert(s.buildReport[1].status=='Need talent' and s.buildReport[1].missingSkills[1]=='b')
             local _,blocked=scan({base,b},{goal('D','a','b')},{minLevel=10,onlyTwoSkills=true})
             local report=blocked.buildReport[1]
             assert(report.status=='Check parents',report.status)

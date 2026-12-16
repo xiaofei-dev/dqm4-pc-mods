@@ -36,12 +36,18 @@ local function signature(s)
     for i,m in ipairs(s.raw.monsters) do
         -- Even screened-out carriers contribute to species and talent stock.
         -- Wanted routes also consider trainable parents below the level floor.
-        local data={id=m.id,kind=m.kind,individual=m.pairIdentity,eligible=eligible[m.id],allowed=s.input.roster[i].allowed,skills={}}
+        local data={id=m.id,kind=m.kind,individual=m.pairIdentity,completed=m.completed,
+            eligible=eligible[m.id],allowed=s.input.roster[i].allowed,skills={}}
         if eligible[m.id] or #s.wanted>0 or s.goal or builds then
             data.level,data.plus=m.level,m.plus
             data.free,data.effective=m.unspent,s.byId[m.id].unspent
             data.team,data.reserve,data.favorite,data.protected=m.party,m.reserve,m.favorite,m.protected
             data.skills=m.skills
+            if builds then
+                data.buildIdentity,data.baseStats=m.buildIdentity,m.baseStats
+                data.size,data.personality=m.size,m.personality
+                data.parents,data.grandparents=m.parents,m.grandparents
+            end
         else
             for i,skill in ipairs(m.skills) do data.skills[i]=skill.id end
         end
@@ -63,13 +69,23 @@ local function copy(value,seen)
 end
 
 function M.clear(cache)
-    cache.last,cache.variants,cache.matches=nil,nil,nil
+    cache.last,cache.variants,cache.matches,cache.travel=nil,nil,nil,nil
 end
 
-function M.lookup(s,cache,roomKey)
+-- A map transition drops all live search/UI state. Quarantine just the
+-- completed index until a new, visible room proves the same native roster.
+function M.afterTravel(cache)
+    cache.serial=(cache.serial or 0)+1
+    local bank=cache.variants
+    if not bank or not bank.continuity or bank.size==0 then return {} end
+    return {serial=cache.serial,variants=bank,matches=cache.matches,edges=cache.edges,travel=true}
+end
+
+function M.lookup(s,cache,roomKey,continuity)
     cache.serial=(cache.serial or 0)+1
     -- F5 verifies saved individual pairs against the game every time.
     if s.resume or s.onlyPairs or not roomKey or (s.raw.nativeRoster and not s.raw.pairSession) then
+        s.reuseReason=(s.resume or s.onlyPairs) and "restricted" or "unverified"
         M.clear(cache)
         cache.edges=nil
         return false
@@ -84,13 +100,40 @@ function M.lookup(s,cache,roomKey)
     end
     local scope,key,routeKey=signature(s)
     local bank=cache.variants
-    if not complete or not bank or bank.room~=roomKey or bank.db~=s.db or bank.index~=s.index or bank.scope~=scope
-        or bank.children~=s.children or bank.childrenBatch~=s.childrenBatch or bank.readSkills~=s.readSkills then
+    local travel=cache.travel
+    cache.travel=nil
+    if not (s.raw.nativeRoster or s.planningOnly) or not s.raw.pairSession then continuity=nil end
+    if continuity then
+        for _,m in ipairs(s.raw.monsters) do
+            if not m.pairIdentity then continuity=nil;break end
+        end
+    end
+    local reason
+    if not complete then reason="partial-identity"
+    elseif not bank then reason=cache.edges and "fresh-plan" or "cold"
+    elseif travel and (not continuity or bank.continuity~=continuity) then reason="travel-session"
+    elseif not travel and bank.room~=roomKey then reason="session"
+    elseif bank.db~=s.db or bank.index~=s.index or bank.children~=s.children or
+        bank.childrenBatch~=s.childrenBatch or bank.readSkills~=s.readSkills then reason="database"
+    elseif bank.scope~=scope then reason=travel and "travel-roster" or "roster" end
+    if travel then
+        if reason then
+            cache.matches,cache.edges=nil,nil
+        else
+            for _,name in ipairs({"matches","edges"}) do
+                local part=cache[name]
+                if part and part.room==bank.room then part.room=roomKey else cache[name]=nil end
+            end
+            bank.room=roomKey
+        end
+    end
+    if reason then
         cache.last,cache.variants=nil,nil
-        bank={scope=scope,room=roomKey,db=s.db,index=s.index,children=s.children,
+        bank={scope=scope,room=roomKey,continuity=continuity,db=s.db,index=s.index,children=s.children,
             childrenBatch=s.childrenBatch,readSkills=s.readSkills,entries={},size=0}
     end
     local saved=bank.entries[key]
+    s.reuseReason=reason or (saved and (travel and "travel-hit" or "hit") or "rules")
     if not saved then
         cache.last=nil
         if complete then

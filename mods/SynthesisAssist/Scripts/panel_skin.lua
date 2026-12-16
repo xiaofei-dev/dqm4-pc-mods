@@ -1,6 +1,21 @@
 -- Full-bleed glass washes. Slate draws the rim and corners in logical units.
 -- A Box brush can collapse to its centre UVs on the game's reflected brushes.
 local M={}
+-- Some UE4SS builds expose only the reflected UTextLayoutWidget property.
+-- A missing optional layout setter must never abort a detail refresh.
+function M.wrap(widget)
+    if not pcall(function() widget:SetAutoWrapText(true) end) then
+        pcall(function() widget.AutoWrapText=true end)
+    end
+    -- Allow long unbroken names to wrap inside the sheet. Only paragraph
+    -- text uses this path. Preserve the height of single-line controls.
+    pcall(function() widget:SetWrappingPolicy(1) end)
+    pcall(function()
+        widget:SetApplyLineHeightToBottomLine(false)
+        widget:SetLineHeightPercentage(1.08)
+    end)
+    return widget
+end
 local window
 local reported={}
 local white={R=1,G=1,B=1,A=1}

@@ -2,8 +2,36 @@
 -- not reconstruct the search edit, list, scroll offset or input shield.
 local M={}
 function M.mark(ui)
-    return {buttons=#ui.group.buttons,focus=#ui.group.focus,fields=#ui.group.fields,rows=#ui.nav.rows,
+    return {buttons=#ui.group.buttons,focus=#ui.group.focus,fields=#ui.group.fields,rows=ui.nav and #ui.nav.rows or 0,
         hints=#(ui.hintTargets or {})}
+end
+
+-- Build a rich card off the visible tree. On a missing widget method, remove
+-- all controls registered by that card before attaching its text fallback.
+-- The list, its selected row and the modal input owner must stay unchanged.
+function M.attempt(ui,render,...)
+    local mark=M.mark(ui)
+    local nav,index,scroll=ui.nav,ui.skillIndex,ui.detailScroll
+    local row,padScroll,hint=nav and nav.row,nav and nav.scroll,nav and nav.hint
+    local ok,err=pcall(render,ui,...)
+    if not ok then
+        local function truncate(list,count)
+            for i=#list,count+1,-1 do list[i]=nil end
+        end
+        truncate(ui.group.buttons,mark.buttons)
+        truncate(ui.group.focus,mark.focus)
+        truncate(ui.group.fields,mark.fields)
+        if ui.hintTargets then truncate(ui.hintTargets,mark.hints) end
+        if nav then
+            for i=#nav.rows,mark.rows+1,-1 do
+                nav.keys[nav.rows[i].key]=nil
+                nav.rows[i]=nil
+            end
+            nav.row,nav.scroll,nav.hint=row,padScroll,hint
+        end
+        ui.nav,ui.skillIndex,ui.detailScroll=nav,index,scroll
+    end
+    return ok,err
 end
 
 local function replace(list,first,last,items)

@@ -76,6 +76,14 @@ local function hold(lease,obj,get,set,target)
     assert(get(obj)==target,tr("游戏未接受输入隔离", "The game did not release input to the mod."))
 end
 
+-- A planning window owns only the UI focus. Never suspend a mating widget,
+-- change the pawn, or acquire the workshop's input targets outside the room.
+function M.acquirePlan(pc)
+    assert(M.retry())
+    flush(pc)
+    return {pc=pc,undo={},path="plan"}
+end
+
 function M.acquire(pc,explicitRoot)
     assert(M.retry(),tr("上一页的输入仍在恢复", "Still restoring input from the previous screen."))
     local lease={pc=pc,undo={},path="mating-level"}

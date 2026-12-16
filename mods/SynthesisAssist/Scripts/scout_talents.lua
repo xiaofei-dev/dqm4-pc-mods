@@ -48,30 +48,86 @@ local function name(db,k)
     return db.skills and db.skills[k] and db.skills[k].name or k
 end
 
--- Use exact talent IDs. A lower tier can help produce a missing higher
--- one, but sharing a reserve counter does not make them interchangeable.
-local function inventory(raw,db,policy)
-    local stock={}
-    for _,m in ipairs(raw.monsters or {}) do
-        if not policy or not ((policy.buildLocks or {})[m.id] or (policy.buildAnchors or {})[m.id]) then
+local function guarded(m,p)
+    return not not (p.protectFavorite~=false and m.favorite
+        or p.protectTeam~=false and (m.party or m.reserve))
+end
+
+-- The field's lightweight snapshot has flags, but no talent trees.
+-- Remember only carriers relevant to this goal or these builds. A party
+-- reorder or a flag ignored by the current settings needs no full read.
+function M.watch(raw,db,policy,goal,needs)
+    local keys,watch,exact,bodies={},{},{},{}
+    local function visit(k)
+        if not k or keys[k] then return end
+        keys[k]=true
+        for _,source in ipairs(recipes[k] or {}) do visit(source) end
+    end
+    for _,b in pairs(policy.builds or {}) do
+        if b.species then bodies[b.species]=true end
+        for _,id in ipairs(b.skills) do exact[id]=true;visit(key(db,id)) end
+    end
+    for id in pairs(needs or {}) do exact[id]=true end
+    if goal then visit(key(db,goal.target)) end
+    if not (next(keys) or next(bodies) or next(exact)) then return end
+    for _,m in ipairs(raw.monsters) do
+        -- A spare can have the same species as the proposed donor without
+        -- its talent. A different species may carry it as a secondary tree.
+        local species=db.species[m.kind]
+        if bodies[m.kind] or (species and exact[species.innate]) then
+            watch[m.id]=guarded(m,policy)
+        else
             for _,t in ipairs(m.skills or {}) do
-                local k=key(db,type(t)=="table" and t.id or t)
-                if k then stock[k]=(stock[k] or 0)+1 end
+                local id=type(t)=="table" and t.id or t
+                if exact[id] or keys[key(db,id)] then
+                    watch[m.id]=guarded(m,policy)
+                    break
+                end
             end
         end
     end
-    return stock
+    if next(watch) then return watch end
+end
+
+function M.changed(watch,m,policy)
+    return watch and watch[m.id]~=nil and (m.favorite~=nil or m.party~=nil or m.reserve~=nil)
+        and watch[m.id]~=guarded(m,policy)
+end
+
+-- Use exact talent IDs. A lower tier can help produce a missing higher
+-- one, but sharing a reserve counter does not make them interchangeable.
+local function inventory(raw,db,policy,donor)
+    local stock,protected,completed={},{},0
+    for _,m in ipairs(raw.monsters or {}) do
+        -- A protected monster contributes to total ownership, but its
+        -- talents cannot supply another build or a missing fusion.
+        local held=m.completed or policy and ((policy.buildLocks or {})[m.id] or (policy.buildAnchors or {})[m.id]
+            or (policy.blockedParents or {})[m.id]
+            or guarded(m,policy)
+            or m.protected and not (m.favorite or m.party or m.reserve))
+        local pool=held and protected or stock
+        for _,t in ipairs(m.skills or {}) do
+            local k=key(db,type(t)=="table" and t.id or t)
+            if k then pool[k]=(pool[k] or 0)+1 end
+            if donor and donor==k and m.completed then completed=completed+1 end
+        end
+    end
+    return stock,protected,completed
 end
 
 -- Stop at owned intermediates. Shared base talents can be kept when
 -- learning a fusion. Name each missing source once rather than implying a
 -- fixed egg yield, or sending the player for a second copy unnecessarily.
-local function describe(db,stock,target,n)
+local function describe(db,stock,target,n,protected)
     if n<=0 then return end
     local words=messages[locale.current()]
     local missing,lines,seen,shared,steps={},{},{},{},0
+    local blocked,listed={},{}
     local function visit(k,amount)
         local node={name=name(db,k)}
+        if amount>0 and protected[k] and not listed[k] then
+            blocked[#blocked+1],listed[k]=node.name,true
+        end
         if sources[k] then
             if seen[k]~=nil then shared[#shared+1]=node.name end
             if amount>0 and not seen[k] then missing[#missing+1]=node.name end
@@ -102,15 +158,22 @@ local function describe(db,stock,target,n)
         table.insert(lines,1,action)
     end
     if shared[1] then lines[#lines+1]=shared[1].." · "..words[4] end
+    local reason
+    if blocked[1] then
+        reason=tr("已保护","Protected parent").." · "..table.concat(blocked," / ")
+        lines[#lines+1]=reason
+    end
     return {label=label,action=action,text=table.concat(lines,"\n"),missing=#missing,steps=steps,
-        picture=picture.first and picture or nil}
+        reason=reason,picture=picture.first and picture or nil}
 end
 
-function M.detail(raw,db,id,copies,policy)
+function M.detail(raw,db,id,copies,policy,forBuild)
     local k=key(db,id)
     if not k then return end
-    local stock=inventory(raw,db,policy)
-    return describe(db,stock,k,(copies or 1)-(stock[k] or 0))
+    -- A completed copy counts towards an ownership goal. For a new build,
+    -- the very same talent needs another carrier or its own recipe.
+    local stock,protected,completed=inventory(raw,db,policy,forBuild and k)
+    return describe(db,stock,k,(copies or 1)-(stock[k] or 0)-(protected[k] or 0)+completed,protected)
 end
 
 -- Retain only the requested quantity and identity for this play session.
@@ -131,6 +194,63 @@ local function owned(raw,id)
     return n
 end
 
+-- Keep one task for a co-op final, including its full recipe and the
+-- ingredients still missing. Other talents request just the absent leaves
+-- of the selected route, never all alternatives or a second body.
+function M.waiting(db,ids,leaves,claims)
+    claims.buildNeeds=claims.buildNeeds or {}
+    claims.buildTalentCounts=claims.buildTalentCounts or {}
+    claims.external=claims.external or {}
+    local covered={}
+    local function include(k)
+        if covered[k] then return end
+        covered[k]=true
+        for _,part in ipairs(recipes[k] or {}) do include(part) end
+    end
+    local function request(id)
+        claims.buildNeeds[id]=true
+        claims.buildTalentCounts[id]=(claims.buildTalentCounts[id] or 0)+1
+    end
+    for _,id in ipairs(ids) do
+        local k=key(db,id)
+        if k then include(k);request(id) end
+    end
+    for _,id in ipairs(leaves or ids) do
+        local k=key(db,id)
+        if not covered[k] then
+            request(id)
+            if not k then claims.external[id]=(claims.external[id] or 0)+1 end
+        end
+    end
+end
+
+local function addExternal(items,raw,db,demand,moleDlc)
+    local donors=require("build_donors")
+    local ids,context={}
+    for id in pairs(demand) do ids[#ids+1]=id end
+    table.sort(ids)
+    for _,id in ipairs(ids) do
+        local title=donors.title(db,id)
+        local kind=donors.sources(db,id,raw,moleDlc,context)[1]
+        local row
+        if kind then
+            context=context or require("wanted_view").guidanceContext(raw,db,nil,nil,nil,moleDlc)
+            row=require("route_advice").replacements(context,{{id=kind,n=demand[id]}})[1]
+        end
+        if row then
+            row.reason=title
+            row.brief=title.." · "..row.brief
+            row.text=title.." · "..row.text
+        else
+            local source=donors.unknown()
+            local text=title.." · "..source
+            row={kind="\0talent:"..id,mode="talent",count=demand[id],name=title,
+                action=source,location=tr("技能目标","Talent goal"),brief=text,text=text}
+        end
+        items[#items+1]=row
+    end
+end
+
 function M.append(raw,db,policy,goal,claims,sections,moleDlc)
     if not goal and not claims.buildTalentCounts then return end
     local wanted,items={},{}
@@ -143,7 +263,8 @@ function M.append(raw,db,policy,goal,claims,sections,moleDlc)
         -- A standalone goal is a total owned quantity, not an extra copy
         -- on top of every concurrent build which wants the same talent.
         if k then
-            local have=inventory(raw,db)[k] or 0
+            local stock,protected=inventory(raw,db)
+            local have=(stock[k] or 0)+(protected[k] or 0)
             if goal.copies>have then wanted[k]=math.max(wanted[k] or 0,goal.copies-have) end
         else
             local gap=goal.copies-owned(raw,goal.target)-((claims.buildTalentCounts or {})[goal.target] or 0)
@@ -157,20 +278,23 @@ function M.append(raw,db,policy,goal,claims,sections,moleDlc)
         end
     end
     if next(wanted) then
-        local keys,stock={},inventory(raw,db,policy)
+        local keys,stock,protected={},inventory(raw,db,policy)
         for k in pairs(wanted) do keys[#keys+1]=k end
         table.sort(keys)
         for _,k in ipairs(keys) do
-            local tip=describe(db,stock,k,wanted[k])
+            local tip=describe(db,stock,k,wanted[k],protected)
             local title=name(db,k)
             local brief=title.." · "..tip.action
             items[#items+1]={kind="\0talent:"..k,mode="talent",count=wanted[k],name=title,
-                action=tip.action,location=tip.label,brief=brief,text=title.." · "..tip.label.."\n"..tip.text}
+                action=tip.action,location=tip.label,reason=tip.reason,brief=brief,text=title.." · "..tip.label.."\n"..tip.text}
         end
     end
+    if claims.external then addExternal(items,raw,db,claims.external,moleDlc) end
     if items[1] then
         claims.trackTalents=true
-        sections[#sections+1]={label=tr("技能目标","Talent goal"),role="gold",scouting=true,talentTasks=true,members=items}
+        local pos=#sections+1
+        if claims.external and sections[pos-1] and sections[pos-1].buildTasks then pos=pos-1 end
+        table.insert(sections,pos,{label=tr("技能目标","Talent goal"),role="gold",scouting=true,talentTasks=true,members=items})
     end
 end
 return M

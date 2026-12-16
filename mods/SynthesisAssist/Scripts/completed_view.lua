@@ -1,0 +1,112 @@
+-- One card per ranch individual. Comparing a preset never edits the four
+-- build slots, spends an item, or changes the saved target of a completed build.
+local M={}
+local locale=require("synth_locale")
+local copy={
+    ["zh-Hans"]={"已完成","从牧场添加","加入已完成并锁定","移出已完成","助手已锁定 · 已设为喜爱","助手已锁定 · 回选亲页补设喜爱","未锁定 · 加入后持续保护","自动匹配","手动选择","上一方案","下一方案","自定义","移出后解除助手的完成锁，保留游戏喜爱。其他预留和保护规则仍然有效。","点击「从牧场添加」，选择已有怪物。完成锁按个体保留，换队或重扫不会解除。","无法核对已完成记录，已暂停合成。","搜索怪物、昵称、技能或 ID"},
+    ["zh-Hant"]={"已完成","從牧場加入","加入已完成並鎖定","移出已完成","助手已鎖定 · 已設為最愛","助手已鎖定 · 回選親頁補設最愛","尚未鎖定 · 加入後持續保護","自動配對","手動選擇","上一方案","下一方案","自訂","移出後解除助手的完成鎖，保留遊戲最愛。其他預留與保護規則仍然有效。","從牧場加入已有怪物。完成鎖依個體保留，換隊或重掃不會解除。","無法核對已完成紀錄，已暫停合成。","搜尋怪物、暱稱、技能或 ID"},
+    en={"Completed","Add from paddock","Add and lock","Remove from completed","Locked · Favourite set","Locked · Favourite pending in synthesis","Unlocked · Add for lasting protection","Auto match","Manual","Prev. build","Next build","Custom","Remove only this completed lock. The game favourite, other reserves and protection rules stay in effect.","Add an owned monster from the paddock. Changing teams and rescanning keep each individual locked.","Could not verify completed locks. Synthesis paused.","Search monster, nickname, talent or ID"},
+    ja={"完成済み","牧場から追加","追加してロック","完成済みから外す","保護中 · お気に入り登録済み","保護中 · 親選択画面でお気に入り登録","未保護 · 追加すると継続保護","自動選択","手動選択","前の構成","次の構成","カスタム","この個体の完成ロックのみ解除します。お気に入り、ほかの確保と保護設定は維持します。","牧場から仲間を追加できます。チーム変更や再検索後も個体ごとの保護を維持します。","完成記録を確認できないため、配合を停止しました。","名前、愛称、スキル、IDを検索"},
+    ko={"완성","목장에서 추가","추가 및 잠금","완성 목록에서 제거","잠김 · 즐겨찾기 등록됨","잠김 · 부모 선택 시 즐겨찾기 등록","미잠금 · 추가하면 계속 보호","자동 선택","직접 선택","이전 구성","다음 구성","사용자 지정","이 개체의 완성 잠금만 해제합니다. 즐겨찾기와 다른 예약 및 보호 설정은 유지됩니다.","목장의 동료를 추가하세요. 팀 변경이나 재검색 후에도 개체별 잠금이 유지됩니다.","완성 기록 확인 실패로 배합을 중지했습니다.","몬스터, 별명, 스킬 또는 ID 검색"},
+    de={"Fertig","Aus dem Gehege","Hinzufügen und sperren","Sperre entfernen","Gesperrt · Favorit","Gesperrt · Favorit bei Elternwahl","Offen · Zum Schutz hinzufügen","Automatisch","Manuell","Plan zurück","Plan weiter","Eigener Plan","Nur diese Sperre entfernen. Favorit, andere Reservierungen und Schutzregeln bleiben bestehen.","Monster aus dem Gehege hinzufügen. Teamwechsel und neue Suchen behalten die Sperren bei.","Sperren nicht prüfbar. Synthese pausiert.","Monster, Spitzname, Talent oder ID"},
+    fr={"Terminés","Ajouter du parc","Ajouter et verrouiller","Retirer des terminés","Protégé · Favori","Protégé · Favori au choix des parents","Libre · Ajouter pour protéger","Auto","Manuel","Plan préc.","Plan suivant","Personnalisé","Seul ce verrou sera retiré. Le favori du jeu, les autres réserves et les protections restent en place.","Ajoutez un monstre du parc. Les verrous persistent après un changement d’équipe ou une recherche.","Verrous non vérifiés. Synthèse suspendue.","Monstre, surnom, talent ou ID"},
+    es={"Completados","Añadir del prado","Añadir y bloquear","Quitar de completados","Protegido · Favorito","Protegido · Favorito al elegir padres","Libre · Añade para proteger","Automático","Manual","Plan anterior","Plan siguiente","Personalizado","Solo se quita este bloqueo. El favorito del juego, otras reservas y protecciones se mantienen.","Añade un monstruo del prado. Cambiar de equipo o buscar de nuevo mantiene los bloqueos.","No se verificaron los bloqueos. Síntesis pausada.","Monstruo, apodo, talento o ID"},
+    it={"Completati","Aggiungi dal recinto","Aggiungi e blocca","Togli dai completati","Protetto · Preferito","Protetto · Preferito alla scelta dei genitori","Libero · Aggiungi per proteggere","Automatico","Manuale","Piano prec.","Piano succ.","Personalizzato","Rimuovi solo questo blocco. Il preferito, le altre riserve e le protezioni restano attivi.","Aggiungi un mostro dal recinto. I blocchi restano anche cambiando squadra o ripetendo la ricerca.","Verifica blocchi fallita. Sintesi sospesa.","Mostro, soprannome, talento o ID"},
+}
+function M.words() return copy[locale.current()] or copy.en end
+
+local compare=require("completed_compare")
+local rework=require("build_rework")
+
+function M.model(raw,records,db,builds,focus)
+    local l=M.words()
+    local rows,n={},0
+    for _,m in ipairs(raw.monsters) do
+        local entry=db.species[m.kind]
+        local name=entry and entry.name or m.kind
+        local label=name.."   Lv."..(m.level or "–").."   ·   #"..m.id
+        local nickname=m.nickname or ""
+        local keys={nickname,m.kind}
+        for _,s in ipairs(m.skills or {}) do
+            local id=s.id or s
+            keys[#keys+1]=db.skills[id] and db.skills[id].name or id
+        end
+        if m.completed then n=n+1 end
+        local slot=rework.slot(builds,m)
+        rows[#rows+1]={id=m.id,portraitKind=m.kind,label=label,displayLabel=name,member=m,
+            reworkSlot=slot,reworkLabel=slot and (rework.label().." #"..slot) or nil,
+            heading=nickname~="" and nickname~=name and (nickname.." · "..label) or label,
+            keywords=table.concat(keys," "),facets={[m.completed and "done" or "add"]=true}}
+    end
+    local model={screen="completed",title=l[1],queryable=true,searchHint=l[16],rows=rows,
+        facets={{id="done",label=l[1].."  "..n},{id="add",label=l[2].."  "..(#rows-n)}},
+        defaultFacet="done",selectedId=focus,emptyText=l[14],
+        actions={{id="back",label=locale.t("返回预览","Back to preview")}}}
+    -- Only resolve visible badges. A paddock can have hundreds of entries.
+    -- Never build the entire report or read inventory to render a list row.
+    function model.ensureComparison(row)
+        if row.reference then return end
+        local m=row.member
+        local options,i,manual=compare.reference(m,db,builds,records[m.id],l[12])
+        local option=options[i]
+        row.reference=option
+        row.teamStatus=m.completed and compare.status(m,option,db) or nil
+        row.estimate=m.completed and (m.favorite and l[5] or l[6]) or l[7]
+        if row.reworkLabel then row.estimate=row.reworkLabel.."  ·  "..row.estimate end
+        row.remaining=m.completed and 0 or nil
+        row.comparison=option.custom and not manual and l[12]
+            or ((manual and l[9] or l[8]).."  ·  "..option.label.."   "..i.."/"..#options)
+        if m.completed then
+            row.detailActions={{id="completedRemove",label=l[4],destructive=true,disabled=row.reworkSlot~=nil,
+                confirmTitle=l[4],confirmText=row.heading.."\n\n"..l[13],confirmLabel=l[4],cancelLabel=locale.t("返回","Back")}}
+            if #options>1 or manual then
+                row.compareChoices={{id="completedPrev",label=l[10],disabled=#options<2},
+                    {id="completedAuto",label=l[8],active=not manual},
+                    {id="completedNext",label=l[11],disabled=#options<2}}
+            end
+        else
+            row.detailActions={{id="completedAdd",label=l[3]}}
+        end
+    end
+    function model.ensureDetails(row)
+        if row.sections then return end
+        model.ensureComparison(row)
+        local m,option=row.member,row.reference
+        row.sections=compare.detail(m,option,db,row.teamStatus)
+        local saved=m.completed and records[m.id] and records[m.id].build
+        if saved and saved.focus then
+            if model.checkSupplies then
+                m.trainingNotice=require("training_items").hint(raw,m,saved)
+            end
+            -- Inventory hints describe the archived training target. A comparison
+            -- can ask for a different book or size without changing that target.
+            if m.trainingNotice then
+                local other=not option.build or option.build.focus~=saved.focus or option.build.size~=saved.size
+                local label=other and compare.archiveTitle(saved) or require("training_text").words().open
+                table.insert(row.sections,other and #row.sections+1 or 1,{label=label,text=m.trainingNotice})
+            end
+        end
+    end
+    return model
+end
+
+function M.change(store,raw,records,m,action,db,builds,log)
+    if action=="completedAdd" and not m.completed then
+        return require("build_favorites").manual(raw,m,log,store)
+    end
+    if not m.completed then return nil,"stale completed action" end
+    if action=="completedRemove" then
+        if rework.slot(builds,m) then return nil,rework.label() end
+        return store:remove(m)
+    end
+    if action=="completedAuto" then return store:choose(m,nil) end
+    if action=="completedPrev" or action=="completedNext" then
+        local options,i=compare.reference(m,db,builds,records[m.id],M.words()[12])
+        if #options>1 then
+            local delta=action=="completedNext" and 1 or -1
+            return store:choose(m,options[(i-1+delta)%#options+1].id)
+        end
+    end
+    return nil,"invalid comparison"
+end
+return M

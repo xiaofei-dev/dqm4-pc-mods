@@ -1,5 +1,6 @@
 -- Positions come only from game actors, spawners and previously observed coordinates.
 local mapNames = require("field_map_names")
+local potLoot = require("pot_loot")
 local sources = require("field_sources")
 local checks = require("medal_checks")
 local positionCache=require("field_chest_cache").new()
@@ -43,17 +44,22 @@ local function readPlacements(target, info, data, mode)
         if mode == "fixed" then
             local symbol = str(row.symbol)
             local item=str(row.item)
-            local medal=medalNames[item] or medalNames[str(row.kind)]
-            info[key] = {symbol=symbol, item=item, dynamic=false, chest=chestSymbols[symbol], medal=medal}
+            local kind=str(row.kind)
+            local medal=(medalNames[item] or medalNames[kind]) and
+                (not potLoot.symbol(symbol) or type(row.num)~="number" or row.num>0)
+            info[key] = {symbol=symbol, item=item, dynamic=false, chest=chestSymbols[symbol], medal=medal,
+                hasItem=potLoot.hasItem(kind,item,row.num)}
             if not chestSymbols[symbol] and not medal then return end
         else
             local itemCount, medalIndices, chestIndices, mimicIndices = 0, {}, {}, {}
+            local itemIndices,potIndices={},{}
             local mimicTargets,mimicChests,untypedMimics={},{},{}
             local symbol,item,allChests,ordinal=nil,nil,true,0
             for _, s in ipairs(slots) do
                 if (row["probability_" .. s] or 0) > 0 then
                     local thisSymbol, thisItem = str(row["symbol_" .. s]), str(row["item_" .. s])
                     local spawnKind=str(row["spawn_kind_"..s])
+                    if potLoot.symbol(thisSymbol) then potIndices[ordinal]=true end
                     if symbol == nil then symbol = thisSymbol elseif symbol ~= thisSymbol then symbol = false end
                     if item == nil then item = thisItem elseif item ~= thisItem then item = false end
                     -- The game's compiled list appends only positive-weight raw
@@ -68,6 +74,7 @@ local function readPlacements(target, info, data, mode)
                         if chestSymbols[thisSymbol] then mimicChests[ordinal]=true
                         elseif thisSymbol=="" then untypedMimics[ordinal]=true end
                     else
+                        itemIndices[ordinal]=potLoot.hasItem(spawnKind,thisItem,row["max_num_"..s])
                         if chestSymbols[thisSymbol] then chestIndices[ordinal]=true else allChests=false end
                         if medalNames[thisItem] or medalNames[spawnKind] then
                             medalIndices[ordinal]=true
@@ -80,7 +87,8 @@ local function readPlacements(target, info, data, mode)
             if itemCount>0 and allChests then
                 for index in pairs(untypedMimics) do mimicChests[index]=true end
             end
-            info[key] = {symbol=symbol or nil, item=item or nil, dynamic=true,
+            info[key] = {symbol=symbol or nil, item=item or nil, dynamic=true, itemIndices=itemIndices,
+                potIndices=next(potIndices) and potIndices or nil,
                 chest=allChests and (itemCount>0 or next(mimicChests)~=nil),
                 medalIndices=next(medalIndices) and medalIndices or nil,
                 mimicIndices=next(mimicIndices) and mimicIndices or nil,

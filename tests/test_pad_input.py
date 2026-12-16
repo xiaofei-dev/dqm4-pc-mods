@@ -36,6 +36,13 @@ class PadInputTests(unittest.TestCase):
                 assert(tick()==event,'expected '..event..' at '..ms)
                 idle()
             end
+            function openOnce()
+                idle(L3)
+                for _=1,3 do idle(L3,nil,333) end
+                assert(tick(L3,nil,1)=='open')
+                for _=1,10 do idle(L3,nil,250) end
+                idle()
+            end
         """)
 
     def test_dll_loaded_once_from_active_module_directory_no_implicit_self_argument(self):
@@ -203,19 +210,31 @@ class PadInputTests(unittest.TestCase):
             assert(tick()=='accept')
         """)
 
-    def test_open_expires_even_when_held_samples_keep_arriving(self):
+    def test_open_needs_a_full_second_and_never_repeats_before_neutral(self):
         self.vm.execute("""
             mode='closed'
-            idle(); idle(L3)
-            for _=1,11 do idle(L3,nil,100) end
-            idle(0,nil,101)
-            idle(); idle(L3)
-            for _=1,17 do idle(L3,nil,100) end
-            idle()
-            idle(L3); assert(tick()=='open')
+            idle(); idle(L3); idle()
+            idle(L3); idle(L3,nil,333); idle(L3,nil,333); idle(0,nil,333)
+            idle(L3); idle(L3,nil,333); idle(L3,nil,333); idle(0,nil,334)
+            openOnce(); openOnce()
         """)
 
-    def test_open_requires_solo_l3_from_neutral_to_release(self):
+    def test_cancel_requires_a_fresh_click_and_cannot_leak_into_open(self):
+        self.vm.execute("""
+            mode='closed'; idle(); idle(L3)
+            for _=1,4 do idle(L3,nil,200) end
+            assert(tick(L3,nil,200)=='open')
+            mode='cancel'
+            for _=1,6 do idle(L3,nil,200) end
+            idle(); tap(L3,'cancel')
+            idle(L3); idle(L3|RB); idle(L3); idle()
+            idle(L3); for _=1,7 do idle(L3,nil,200) end; idle()
+            idle(L3); mode='closed'
+            for _=1,6 do idle(L3,nil,200) end
+            idle(); openOnce()
+        """)
+
+    def test_open_requires_solo_l3_from_neutral_to_threshold(self):
         self.vm.execute("""
             mode='closed'
             idle(L3); idle()
@@ -226,10 +245,9 @@ class PadInputTests(unittest.TestCase):
             idle(R3); idle(L3|R3); idle(L3); idle()
             idle(L3); idle(0,{lt=200}); idle()
             idle(L3); idle(L3,{ry=21000}); idle()
-            idle(L3)
-            for _=1,5 do idle(L3,nil,200) end
-            assert(tick(0,nil,200)=='open')
-            idle(); idle(); tap(L3,'open')
+            idle(L3); for _=1,4 do idle(L3,nil,200) end
+            idle(L3|RB,nil,200); idle(L3,nil,200); idle()
+            openOnce()
         """)
 
     def field_gestures(self):
@@ -248,27 +266,20 @@ class PadInputTests(unittest.TestCase):
             end
         """)
 
-    def test_field_clicks_refresh_or_toggle_once_on_release(self):
+    def test_field_requires_the_same_full_second_and_does_not_toggle_on_release(self):
         self.field_gestures()
         self.vm.execute("""
             -- Already held on entry. Wait for a fresh gesture.
             hold(5,200); assert(not field())
             assert(not field(L3)); assert(not field(L3,90))
-            assert(field(0,70)=='refresh')
+            assert(not field(0,70))
             assert(not field()); assert(not field())
-            -- 799 ms refreshes. At 800 ms the only action is a toggle.
-            assert(not field(L3)); hold(7,100)
-            assert(field(0,99)=='refresh')
-            assert(not field()); assert(not field(L3))
-            hold(3,200); assert(field(0,200)=='toggle')
-            assert(not field()); assert(not field(L3))
-            hold(14,200); assert(field(0,200)=='toggle')
-            assert(not field()); assert(not field(L3))
-            hold(14,200); assert(not field(0,201))
-            for _=1,6 do assert(not field()) end
-            -- The workshop still times out at 1.2 seconds.
-            idle(L3); for _=1,6 do idle(L3,nil,200) end
-            idle(0,nil,1); idle(); tap(L3,'open')
+            assert(not field(L3)); hold(9,100); assert(not field(0,99))
+            assert(not field(L3)); hold(3,333)
+            assert(field(L3,1)=='toggle')
+            hold(18,200); assert(not field())
+            assert(not field(L3)); hold(4,205); assert(field(L3,205)=='toggle')
+            assert(not field())
         """)
 
     def test_field_gesture_rejects_changed_context_button_or_controller(self):
@@ -292,7 +303,7 @@ class PadInputTests(unittest.TestCase):
                 function() return pad:step(sample(L3),'run') end,
                 function() return pad:step(sample(L3),'panel') end
             }) do
-                pad:reset(); field(); hold(3,110)
+                pad:reset(); field(); hold(4,328)
                 assert(not fault())
                 assert(not field())
                 assert(not pad.origin and not pad.fieldStart)
@@ -301,12 +312,12 @@ class PadInputTests(unittest.TestCase):
             field(); idle(L3); pad.origin='room:1'
             assert(not field(L3)); assert(not field())
             field(); idle(L3); pad.origin='room:1'; assert(not field())
-            -- Expired holds, R3 alone, and the Mod Hub combo do nothing.
-            field(); hold(18,200); assert(not field())
+            -- A gap in polling, R3 alone, and the Mod Hub combo do nothing.
+            field(); hold(3,300); assert(not field(L3,421)); hold(6,200); assert(not field())
             field(); assert(not field(R3)); assert(not field())
             field(); assert(not field(RB|L3)); assert(not field(L3)); assert(not field())
             field(); hold(2,110); assert(not field(R3)); assert(not field(0,241))
-            field(); hold(2,110); assert(field()=='refresh')
+            field(); hold(5,200); assert(field(L3,200)=='toggle')
         """)
 
     def test_mod_hub_and_multi_button_gestures_cannot_confirm_on_partial_release(self):
@@ -374,7 +385,7 @@ class PadInputTests(unittest.TestCase):
             idle(A); slot=1; idle(A); idle(); tap(A,'accept')
             assert(tick(2)=='down'); idle(2,nil,900); idle(2,nil,100); idle()
             mode='closed'; idle(); idle(L3); idle(0,{foreground=false}); idle()
-            idle(L3); assert(tick()=='open')
+            openOnce()
         """)
 
 

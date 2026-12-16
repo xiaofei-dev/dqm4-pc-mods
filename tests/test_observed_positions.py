@@ -68,6 +68,40 @@ class ObservedPositions(unittest.TestCase):
             end
         """)
 
+    def test_pot_rewards_use_quantity_and_verified_compacted_slots(self):
+        self.lua.execute("""
+            local area=names[14]
+            fake(area,'wm000_Town_Bar')
+            local function fixedPot(id,kind,item,num)
+                fixed[#fixed+1]={field_map_id=area,id=id,symbol='ツボ',kind=kind,item=item,num=num}
+            end
+            fixedPot('growth','アイテム','seed',1)
+            fixedPot('coin','ゴールド','',50)
+            fixedPot('accessory','アクセサリー','ring',1)
+            fixedPot('empty','アイテム','',1)
+            fixedPot('none','アイテム','None',1)
+            fixedPot('zero','アイテム','seed',0)
+            fixedPot('hint','ヒントオブジェクト','sign',1)
+            random[1]={field_map_id=area,id='roll',
+                probability_one=1,symbol_one='ツボ',item_one='seed',max_num_one=1,
+                probability_three=1,symbol_three='ツボ',item_three='',max_num_three=0,
+                probability_four=1,symbol_four='ツボ',item_four='enemy',spawn_kind_four='擬態',
+                probability_six=1,symbol_six='ツボ',spawn_kind_six='ゴールド',max_num_six=3}
+            reload()
+            local loot=require('pot_loot')
+            local function info(id) return assert(C.collectibleInfo(area..'!'..id)) end
+            for _,id in ipairs({'growth','coin','accessory','pot'}) do
+                assert(loot.confirmed(info(id)),id)
+            end
+            for _,id in ipairs({'empty','zero','none','hint'}) do
+                assert(not loot.confirmed(info(id)),id)
+            end
+            local roll=info('roll')
+            assert(loot.confirmed(roll,0,0) and loot.confirmed(roll,3,3))
+            assert(not loot.confirmed(roll,nil,0) and not loot.confirmed(roll,1,1))
+            assert(not loot.confirmed(roll,2,2) and not loot.confirmed(roll,9,9))
+        """)
+
     def test_all_observations_need_matching_native_placements_and_uncollected_flags(self):
         self.lua.execute(r"""
             local seen,sheets,points={},{},{}

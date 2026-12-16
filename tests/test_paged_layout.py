@@ -20,7 +20,9 @@ class PagedLayoutTests(unittest.TestCase):
                     skillCostFilter=screen=='quotas' or screen=='goals'}
                 if screen=='wanted' or screen=='routeReserves' then
                     model=require('workshop_ui').workspace(model)
-                    assert(#model.subtabs==4 and model.subtabs[1].id=='routeReserves')
+                    assert(#model.tabs==5 and model.tabs[screen=='wanted' and 4 or 5].active)
+                    assert(#model.subtabs==(screen=='wanted' and 4 or 3))
+                    assert(model.subtabs[1].id==screen and model.subtabs[1].active)
                 end
                 for i=1,n do model.rows[i]={id=i,label='Item '..i} end
                 return P.bind(nil,model,function() error('paging must not dispatch an action') end)
@@ -76,6 +78,26 @@ class PagedLayoutTests(unittest.TestCase):
                     assert(s.pageCapacity*pitch<=size[3],screen)
                     roundTrip(s)
                 end
+            end
+        """)
+
+    def test_editors_keep_measured_capacity_when_filter_is_empty(self):
+        self.vm.execute("""
+            for _,key in ipairs({'buildSpecies','buildSkills'}) do
+                local s=make('builds',237)
+                s.model.key=key
+                P.fitRows(s,560,920)
+                assert(P.fixedPager(s.model))
+                P.measurePairs(s,560,920,231,true)
+                assert(s.pageCapacity==7)
+                local measurement=s.measuredList
+                P.filter(s,'no matching monster')
+                assert(#P.page(s)==0)
+                P.filter(s,'')
+                assert(s.measuredList==measurement and #P.page(s)==7)
+                roundTrip(s)
+                P.fitRows(s,640,920)
+                assert(not s.measuredList)
             end
         """)
 

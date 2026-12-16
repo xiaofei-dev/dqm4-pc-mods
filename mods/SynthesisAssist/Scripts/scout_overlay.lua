@@ -86,6 +86,7 @@ local function grouped(items)
             end
             local family=item.mole and mode~="training" and line(item.familyName) or ""
             local action,reason=line(item.action),line(item.reason)
+            if action==place then action="" end
             local detail=action..(action~="" and reason~="" and " · " or "")..reason
             -- A family constraint is a placeholder, never a named species.
             local kind=not item.family and type(item.kind)=="string" and item.kind~="None"
@@ -94,7 +95,11 @@ local function grouped(items)
             g.familyWidth=math.min(116,math.max(g.familyWidth,measure(family,10)))
             -- The tracker assigns each task a stable number for this scan.
             local token=math.tointeger(item.order) or table.concat({key,mode,kind,name},"\1")
-            g[#g+1]={name=name,amount=mode=="talent" and count==1 and "" or "× "..count,
+            -- An individual task needs space for both the current and target
+            -- levels. Only group tasks need a separate quantity column.
+            local single=count==1 and (mode=="build" or mode=="training" and item.uid)
+            g[#g+1]={name=name,amount=(single or mode=="talent" and count==1) and "" or "× "..count,
+                countWidth=single and 0 or COUNT,
                 family=family,detail=detail,mode=mode,kind=kind,extra=extra,token=token}
         end
     end
@@ -147,14 +152,14 @@ local function snapshot(model,capacity)
         return p
     end
     local page=nextPage()
-    local column,space=0,WIDTH-INDENT-COUNT-4
+    local column,space=0,WIDTH-INDENT-4
     -- Decide what fits per monster. A long party warning must not move
     -- every other action on that floor below its quantity. Share a small
     -- shortfall between the name and action using their existing ScaleBoxes.
     for _,g in ipairs(groups) do
         for _,r in ipairs(g) do
             local name,detail=measure(r.name,12),measure(r.detail,10)
-            local room=space-r.extra-g.familyWidth
+            local room=space-r.extra-g.familyWidth-r.countWidth
             local fit=math.min(1,room/(name+detail))
             r.compact=fit>=.85
             if r.compact then
@@ -176,7 +181,7 @@ local function snapshot(model,capacity)
         for _,r in ipairs(g) do
             -- Align actions when space permits without changing line breaks.
             if r.detailWidth>0 then r.detailWidth=math.max(r.detailWidth,math.min(column,r.spare)) end
-            r.names=r.compact and {r.name} or wrap(r.name,available-r.detailWidth-r.extra,12,2)
+            r.names=r.compact and {r.name} or wrap(r.name,available-r.detailWidth-r.extra-r.countWidth,12,2)
             r.families=wrap(r.family,g.familyWidth-4,10,r.family:find(" ",1,true) and 2 or 1)
             r.notes=r.detailWidth==0 and wrap(r.detail,WIDTH-INDENT-4,10,2) or {}
             r.mainHeight=NAME*math.max(#r.names,#r.families)
@@ -264,13 +269,15 @@ local function draw(data)
         end
         local row=U.construct("HorizontalBox")
         local icon=r.kind~="" and portrait(r.kind,PORTRAIT)
-        U.pad(stack:AddChild(row),icon and 0 or INDENT,r.labels and #r.labels==0 and GAP or 0,0,0)
+        -- Match the space reserved when wrapping this name, even if its
+        -- texture is still unavailable when the next page is painted.
+        U.pad(stack:AddChild(row),icon and 0 or INDENT+r.extra,r.labels and #r.labels==0 and GAP or 0,0,0)
         if icon then U.pad(row:AddChild(icon),0,0,ICON_GAP,r.mainHeight-PORTRAIT) end
         U.fill(U.pad(row:AddChild(lines(r.names,12,white)),0,0,4,0))
         if r.familyWidth>0 then row:AddChild(U.sized(lines(r.families,10,sky),r.familyWidth,r.mainHeight)) end
         local tone=actionColors[r.mode] or sky
         if r.detailWidth>0 then row:AddChild(text(r.detail,10,tone,NAME,r.detailWidth)) end
-        U.pad(row:AddChild(text(r.amount,12,white,NAME,COUNT,true)),0,0,0,r.mainHeight-NAME)
+        if r.countWidth>0 then U.pad(row:AddChild(text(r.amount,12,white,NAME,r.countWidth,true)),0,0,0,r.mainHeight-NAME) end
         for _,v in ipairs(r.notes) do U.pad(stack:AddChild(text(v,10,tone,DETAIL)),INDENT,0,0,0) end
     end
     if data.status then

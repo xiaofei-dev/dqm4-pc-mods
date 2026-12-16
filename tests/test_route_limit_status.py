@@ -45,7 +45,7 @@ class RouteLimitStatusTests(unittest.TestCase):
             local entries={}
             local line=status.summary(search,nil,entries,{alpha=true,beta=true})
             assert(#entries==1 and entries[1].portraitKind=='beta' and entries[1].label=='彩虹孔雀')
-            assert(line=='彩虹孔雀 · 大鹏鸟 / 凤凰 · 这对可能保不住预留技能。换亲本，或到「技能 / 技能预留」核对份数。',line)
+            assert(line=='彩虹孔雀 · 大鹏鸟 / 凤凰 · 这对可能保不住预留技能。换亲本，或到「预留 / 技能预留」核对份数。',line)
             assert(not line:find('→') and not line:find('喀戎'))
             a.limited,a.limitScope=true,'scan'
             entries={}

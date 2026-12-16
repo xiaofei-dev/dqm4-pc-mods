@@ -18,10 +18,16 @@ class BuildPriorityTests(unittest.TestCase):
             request={goal('P','a')}
             baby=mon('baby','P','a','extra')
             baby.level=1
+            function perfectHP(m)
+                m.size,m.personality,m.plus='S','頑張り屋',5
+                m.parents={'ドラゴン','スライム'}
+                m.grandparents={'ドラゴン','スライム','くさった死体','ゾーマ'}
+            end
         """)
 
     def test_duplicate_unlocks_x_regardless_of_order_and_relaxed_cap(self):
         self.vm.execute("""
+            perfectHP(baby)
             for _,relax in ipairs({false,true}) do
                 a.plus=relax and 100 or 0
                 for _,monsters in ipairs({{a,b,baby},{baby,b,a}}) do
@@ -38,12 +44,22 @@ class BuildPriorityTests(unittest.TestCase):
     def test_completed_twins_leave_the_x_lineage_for_f6_f9_and_field_advice(self):
         self.vm.execute("""
             local graph=require('species_route_graph')
+            perfectHP(a)
+            perfectHP(baby)
+            db.species.Z.catalogId='ドラゴン'
+            db.species.P.catalogId='スライム'
+            a.parents={'Z','P'}
+            request[1].focus,request[1].size=1,'S'
             local left,right=graph.carrier('P','Z'),graph.carrier('D','Q')
             db.wantedGraph.carriers={[left]={'P','Z'},[right]={'D','Q'}}
             db.wantedGraph.rules={X={{left,right}},[left]={{'P','Z'}},[right]={{'D','Q'}}}
             local family={['1']={'Z','P'},['2']={'Q','D'}}
-            local settings={wantedEnabled=true,wantedSpecies={'X'},builds=request,overrides={}}
+            -- F rank caps at +5. Let both completed twins pass the same
+            -- parent filter while preserving the ordinary route safeguards.
+            local settings={wantedEnabled=true,wantedSpecies={'X'},builds=request,maxPlus=5,overrides={}}
             local p=require('synthesis_settings').policy(settings,db,index,{})
+            local peak=require('build_peak')
+            assert(peak.check(p,1,a).met and peak.check(p,1,baby).met)
             baby.level=30
             local rows,s=scan({baby,a,b},request,p,nil,family)
             assert(#rows==1 and rows[1].wantedTarget=='X' and rows[1].species=='X')

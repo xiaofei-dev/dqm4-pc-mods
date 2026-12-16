@@ -11,12 +11,16 @@ end
 local function excluded(s,m)
     local p=s.route.scoutPolicy
     local builds=s.route.buildPolicy
-    local anchor=builds and builds.buildAnchors and builds.buildAnchors[m.id]
+    local anchor=builds and (builds.buildAnchors and builds.buildAnchors[m.id]
+        or builds.buildAdjustments and builds.buildAdjustments[m.id])
     -- A matching build is already assigned to its slot, even while in
     -- the party for training. Never replace it with an unrelated copy.
     -- This affects only the checklist. Breeding still enforces protection.
-    if anchor then return false end
-    return team(p,m) or p.protectFavorite~=false and m.favorite or (s.route.blocked or {})[m.id]
+    if anchor or s.partners and s.partners[m.id] then return false end
+    -- The lightweight field read has no completion ledger. Carry forward
+    -- the full scan's UID protection until the next replan.
+    return m.completed or s.base and s.base[m.id] and s.base[m.id].completed
+        or team(p,m) or p.protectFavorite~=false and m.favorite or (s.route.blocked or {})[m.id]
 end
 
 function M.pin(s,claims)
@@ -31,7 +35,11 @@ function M.pin(s,claims)
         end
     end
     local owners=claims and claims.owners or {}
-    for uid,claim in pairs(owners) do bind(uid,claim.target,claim.slot) end
+    s.partners={}
+    for uid,claim in pairs(owners) do
+        bind(uid,claim.target,claim.slot)
+        if claim.partner then s.partners[uid]=true end
+    end
     for _,r in ipairs(s.route.rows) do
         local id=r.wantedTarget or r.species
         for _,uid in ipairs({r.a,r.b}) do used[uid]=true;bind(uid,id) end
@@ -66,7 +74,7 @@ function M.pin(s,claims)
         local eligible=not (m.protected and not (m.party or m.reserve or m.favorite))
             and (not m.plus or p and m.plus<=policy.effectiveMax(p))
         if (blocked or assigned[m.id]) and m.level and m.level<s.minimum then watch[m.id]=true end
-        original[m.id]={blocked=blocked,eligible=eligible,level=m.level,
+        original[m.id]={blocked=blocked,eligible=eligible,level=m.level,completed=m.completed,
             free=not (used[m.id] or assigned[m.id] or (s.route.held or {})[m.id])}
         if original[m.id].free and not blocked and eligible and (not m.level or m.level>=s.minimum) then
             spares[m.kind]=(spares[m.kind] or 0)+1

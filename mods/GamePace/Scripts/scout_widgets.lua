@@ -53,9 +53,10 @@ local function capture(widget, names)
     return { widget = widget, address = widget:GetAddress(), clips = clips }
 end
 
-function M.new(clock)
+function M.new(clock, animationFields)
     local tracker = { slots = {} }
     clock = clock or realTimeSeconds
+    local clipsByKind = animationFields or fields
 
     function tracker:reset()
         -- Travel can invalidate one widget before the other. Always forget
@@ -66,7 +67,7 @@ function M.new(clock)
     end
 
     function tracker:update(widget, kind, multiplier)
-        if not fields[kind] then return 0 end
+        if not clipsByKind[kind] then return 0 end
         local slot = self.slots[kind]
         if not valid(widget) or not multiplier or multiplier <= 1 then
             release(slot)
@@ -75,7 +76,7 @@ function M.new(clock)
         end
         if not slot or not valid(slot.widget) or slot.address ~= widget:GetAddress() then
             release(slot)
-            slot = capture(widget, fields[kind])
+            slot = capture(widget, clipsByKind[kind])
             self.slots[kind] = slot
         end
 

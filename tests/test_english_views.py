@@ -38,7 +38,7 @@ class EnglishViewTests(TestCase):
             local m=ui.workspace(ui.preview({search=s,rows=rows,scope={mode='all',base=rows,
                 byParent={a=pair}},actionable=true}))
             assert(m.title=='Pairs' and m.tabs[3].label=='Talents' and m.filters[2].label=='Select evolutions')
-            assert(#m.tabs==4 and m.lastBatch.label=='F5  Last batch' and m.actions[1].id=='goals')
+            assert(#m.tabs==5 and m.lastBatch.label=='F5  Last batch' and m.actions[1].id=='goals')
             local review=m.actions[#m.actions]
             assert(review.label=='Review selected pairs' and review.cancelLabel=='Back to preview')
             assert(review.confirmTitle=='Review batch' and review.confirmLabel=='Confirm and start synthesis')

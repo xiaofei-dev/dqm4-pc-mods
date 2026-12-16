@@ -202,7 +202,7 @@ local function rosterData(roster, known, context)
     local ids, index = {}, {}
     for id, m in pairs(rosterById) do
         if not ambiguous[id] and identifier(m.species) and integer(m.plus) and m.plus<=maxPlus
-            and (m.allowed==true or (m.allowed==nil and m.plus==0 and m.protected==false)) and integer(m.level)
+            and not m.completed and (m.allowed==true or (m.allowed==nil and m.plus==0 and m.protected==false)) and integer(m.level)
             and m.level >= minLevel and array(m.skills) and safety.validTrees(m.skills,false) then
             ids[#ids + 1] = id
         end

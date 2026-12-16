@@ -12,12 +12,12 @@ local function holder(m,id)
     end
 end
 local function tag(m)
-    return ("ID %s · Lv.%s · +%s"):format(m.id,m.level or "?",m.plus or "?")
+    return ("ID %s · Lv.%s · +%s"):format(m.id or "?",m.level or "?",m.plus or "?")
 end
 
 -- Show a shortest available upgrade chain for missing non-event talents.
 -- Do not expand an already owned tree. Alternative recipes are exclusive.
-local function upgrades(index,db,stock)
+local function upgrades(index,db,stock,routeCache)
     local cache,visiting={},{}
     local function visit(id,depth)
         if stock[id] then return {steps=0,missing=0,lines={}} end
@@ -26,7 +26,7 @@ local function upgrades(index,db,stock)
         visiting[id]=true
         local best
         if index and index.recipes and index.recipes.nextSkills then
-            for _,recipe in ipairs(require("goal_planner").routes(index,id)) do
+            for _,recipe in ipairs(require("build_skill_gate").routes(index,id,routeCache)) do
                 local path={steps=1,missing=0,lines={}}
                 local parents={}
                 for _,part in ipairs(recipe) do
@@ -56,7 +56,6 @@ end
 local function picture(db,pair,a,b)
     return {kind=pair.species,name=name(db.species,pair.species),state="batch",first=monster(db,a),second=monster(db,b)}
 end
-local function count(n) return tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(n) end
 local function progress(text) return {label=tr("当前进度","Current progress"),mark="target",text=text} end
 
 -- Forecast only. The actual donor and child are always picked by a new
@@ -83,8 +82,10 @@ local function boosts(raw,p,cap,level,value,body,pair,spent)
             end
         end
         if not at then
-            local _,_,after=plus.enhancement({plus=0,level=level},{plus=0,level=level},cap.rank)
-            return n+math.ceil((cap.cap-base.plus)/math.max(1,after or 1))
+            local extra={plus=0,level=level}
+            local _,_,first=plus.enhancement(base,extra,cap.rank)
+            local _,_,after=plus.enhancement(extra,extra,cap.rank)
+            return n+1+math.ceil((cap.cap-first)/math.max(1,after or 1))
         end
         pool[at]=pool[#pool]
         pool[#pool]=nil
@@ -93,44 +94,85 @@ local function boosts(raw,p,cap,level,value,body,pair,spent)
     return n
 end
 
-function M.project(raw,db,index,item,slot,report,p)
+function M.project(raw,db,index,item,slot,report,p,cache)
+    -- An unavailable archived parent cannot be replaced by another copy's
+    -- stats, talent stock or a generic recipe estimate.
+    if report and report.reworkPaused and not report.body then
+        local root={id="build",label=name(db.species,item.species),portraitKind=item.species,
+            actions={},estimate=report.status,sections={{label=report.status,text=report.detail,mark="flag",role="warn"}}}
+        return {rows={root},hints={},text=report.status,scanned=true}
+    end
+    cache=cache or {}
+    local assigned
+    for _,done in pairs(p and p.buildLocks or {}) do
+        if done==slot then assigned=true;break end
+    end
+    if not assigned then report=require("build_donors").forecast(item,db,index,raw,report,p,cache) end
+    local hasReport=report~=nil and not report.needsScan
     report,p=report or {},p or {}
     local species=item.species
     local goal=db.species[species] or {}
-    local pair=report.pair
+    local blockedCross=report.condition and report.condition.blocked
+    local pair=not blockedCross and report.pair
     local locked,anchors=p.buildLocks or {},p.buildAnchors or {}
-    local byId,stock={},{}
+    local byId,stock,available={},{},{monsters={}}
+    local coverage={}
     local body,anchor,finished,quality=nil,nil,report.finished,-1
     for _,m in ipairs(raw.monsters or {}) do
         if m.id then byId[m.id]=m end
         local owner=locked[m.id] or anchors[m.id]
-        if owner==slot then
+        if owner==slot and m.kind==species then
             body,anchor,finished,quality=m,anchors[m.id],locked[m.id]~=nil,100
-        elseif not owner and (not (p.buildUnavailable or {})[m.id] or p.buildUnavailable[m.id]==slot)
+        elseif not m.completed and not owner and (not (p.buildUnavailable or {})[m.id] or p.buildUnavailable[m.id]==slot)
+            and not (p.blockedParents and p.blockedParents[m.id])
+            and not (m.protected and not (m.favorite or m.party or m.reserve))
             and not (p.protectFavorite~=false and m.favorite)
             and not (p.protectTeam~=false and (m.party or m.reserve)) then
             local n=0
             for _,id in ipairs(item.skills) do
-                if holder(m,id) then
-                    n=n+1
-                    if not stock[id] or report.held and report.held[m.id] then stock[id]=m end
-                end
+                if holder(m,id) then n=n+1 end
             end
-            for _,s in ipairs(m.skills or {}) do
-                local id=type(s)=="table" and s.id or s
-                if id then stock[id]=stock[id] or m end
-            end
+            -- A single consolidated donor may cover two or three talents.
+            -- Mirror the planner's preference instead of taking the first
+            -- loose copy of each talent in paddock order.
+            coverage[m]=n+(report.held and report.held[m.id] and 4 or 0)
+            available.monsters[#available.monsters+1]=m
             if m.kind==species then
-                if m.id==report.body then n=10 end
+                if m.id and m.id==report.body then n=10 end
                 if n>quality then quality,body=n,m end
             end
         end
     end
     local a,b=pair and byId[pair.a],pair and byId[pair.b]
-    if not a or not b or finished then pair=nil end
+    local retry=require("build_rework")
+    local stale=pair and (not a or not b or a.completed and not retry.matches(item,a)
+        or b.completed and not retry.matches(item,b))
+    if stale or finished then pair=nil end
+    local projected
+    if pair then
+        local row=db.species[pair.species]
+        local _,_,plusAfter=plus.enhancement(a,b,graph.grade(row and row.rank))
+        projected={kind=pair.species,skills={},plus=plusAfter,level=1}
+        for id in pairs(pair.required or {}) do projected.skills[#projected.skills+1]={id=id} end
+        -- Only the selected output survives. Counting an already produced
+        -- intermediate again adds a spurious step to both talent trees.
+        coverage[projected]=9
+        available.monsters[#available.monsters+1]=projected
+    end
+    for i=#available.monsters,1,-1 do
+        local m=available.monsters[i]
+        if pair and (m==a or m==b) then
+            table.remove(available.monsters,i)
+        else
+            for _,s in ipairs(m.skills or {}) do
+                local id=type(s)=="table" and s.id or s
+                if id and (not stock[id] or coverage[m]>=coverage[stock[id]]) then stock[id]=m end
+            end
+        end
+    end
     local root={id="build",label=name(db.species,species),portraitKind=species,sections={},actions={}}
     local rows={root}
-    local result={rows=rows,hints={}}
+    local result={rows=rows,hints={},waiting=report.missingSkills and report or nil}
     local function page(id,title,sections,kind,pic)
         local entry={id=id,label=title,sections=sections,actions={},portraitKind=kind,routePicture=pic}
         rows[#rows+1]=entry
@@ -139,30 +181,96 @@ function M.project(raw,db,index,item,slot,report,p)
     local function section(label,text,mark)
         root.sections[#root.sections+1]={label=label,text=text,mark=mark}
     end
-    if report.detail then section(report.status,report.detail,"target") end
-    if pair then
-        local pic=picture(db,pair,a,b)
-        if pair.species==species then root.routePicture=pic end
-        page("pair",tr("本批先合成","Breed this batch"),{progress(report.detail.."\n"..tag(a).."\n"..tag(b))},pair.species,pic)
+    local spec=p.builds and p.builds[slot] or item
+    -- Applying a team invalidates the old pair scan. A fresh, bound roster
+    -- still suffices for a forecast. Never reuse an offer or claim a UID.
+    result.preliminary=not (hasReport or finished or anchor) and p.buildUnavailable~=nil
+        and raw.registered~=nil and spec.focus~=nil
+    result.scanned=not not (hasReport or finished or anchor or not spec.focus or result.preliminary)
+    if result.preliminary and not body and require("scout_path").gift({db=db},species) then
+        report=setmetatable({gift=true},{__index=report})
     end
-    local base,materials=0,{}
+    local lineage,actual,birthForecast
+    if spec.focus then
+        -- A stock candidate is enough to avoid pricing the species recipe
+        -- again, but it is not this slot's verified individual.
+        if body and body.id and (anchor or locked[body.id]==slot or report.body==body.id) then actual=body end
+        if pair and not anchor and pair.species==species then
+            -- Only compare against an actual participant. The highest
+            -- talent count may belong to a different copy in the paddock.
+            actual=a.kind~=b.kind and ((a.kind==species and a) or (b.kind==species and b)) or nil
+            body=actual
+        end
+        -- Keep the browser and the tree on the same verified individual.
+        -- A batch may have a parent here without a report.body yet.
+        result.currentId=actual and actual.id
+        lineage=require("build_lineage_tree").project(db,spec,p,slot,actual,anchor,finished,pair,a,b,report,byId)
+        root.routePicture=lineage.picture
+        if lineage.heading then root.heading=root.label.." · "..lineage.heading end
+        root.sections=lineage.sections
+    end
+    if result.waiting or report.condition then
+        table.insert(root.sections,1,{label=report.status,text=report.detail,mark="flag",role="warn"})
+    elseif report.detail and not (lineage and (finished or anchor and not pair)) then
+        section(report.status,report.detail,"target")
+    end
+    if pair then
+        result.batch=true
+        local pic=lineage and lineage.pairPicture or picture(db,pair,a,b)
+        if pair.species==species and not root.routePicture then root.routePicture=pic end
+        local details={progress((report.detail or pic.name).."\n"..tag(a).."\n"..tag(b))}
+        if lineage then table.insert(details,1,lineage.pair) end
+        if pair.final and not finished then
+            local hint,child=require("build_seed_tip")(p,slot,pair.species,a,b,db)
+            if child then
+                result.seedHint=hint
+                local headers={table.unpack(require("build_growth_text")().headers)}
+                headers[3]="Lv.1"
+                local names=require("build_peak_text")()[1]
+                local peak=require("build_peak")
+                for i,r in ipairs(child.rows) do
+                    r.label=names[i]
+                    r.goal=peak.goalScore({species=species,focus=i},p.buildFamilies)
+                end
+                birthForecast={mark="target",role="value",label=child.title,caption=child.caption,
+                    headers=headers,growth=child,text=child.caption}
+                details[#details+1]=birthForecast
+            end
+        end
+        page("pair",tr("本批先合成","Breed this batch"),details,pair.species,pic)
+    end
+    if lineage and lineage.currentPage then
+        page("lineage",tr("当前进度","Current progress"),{lineage.currentPage},species,lineage.currentPicture)
+    end
+    local base,materials,unknownPath=0,{}
     local acquired=body or pair and pair.species==species
-    if body then
+    if body and not lineage then
         section(name(db.species,species),tag(body),"paw")
-    elseif not acquired and goal.rank and not report.gift then
+    elseif not acquired and goal.rank and not report.gift and not report.pendingDex then
         local path=report.path
         local tree=require("plan_tree").build(raw,db,species,path,path and path.rows,nil,
             {build=true,locked=report.held,pedigree=raw.pedigree,moleDlc=p.moleDlc})
         local planned=path and path.goals and path.goals[species]
         materials=tree.materials or materials
         base=planned and planned.remaining or tree.steps or 0
-        if tree.truncated then base=0 end
+        if tree.truncated then unknownPath=true end
         for _,row in ipairs(tree.rows) do rows[#rows+1]=row end
         if tree.rows[1] then root.routePicture=tree.rows[1].routePicture end
     end
-    local evolution,donors=0,{}
-    local resolve=upgrades(index,db,stock)
-    local summary={}
+    local carriesBody=pair and pair.species==species and (not lineage or lineage.changesBody)
+    local speciesStep=base>0 and report.path and (report.path.rows or {})[1]
+    local onRoute=speciesStep and pair and speciesStep.a==pair.a and speciesStep.b==pair.b
+    local evolution,donors,transfers=0,{},{}
+    local function transfer(m)
+        if m.id then
+            if donors[m.id] or materials[m.id] then return end
+            donors[m.id]=true
+        end
+        transfers[#transfers+1]=m
+    end
+    local resolve=upgrades(index,db,stock,cache)
+    local summary,blocked={},{}
+    for _,id in ipairs(report.missingSkills or {}) do blocked[id]=true end
     for _,id in ipairs(item.skills) do
         local title=name(db.skills,id)
         local state,detail,pic
@@ -170,6 +278,10 @@ function M.project(raw,db,index,item,slot,report,p)
             state,detail=tr("已持有","Owned"),tag(body)
         elseif pair and (pair.required or {})[id] then
             state,detail=tr("本批产出","This batch"),report.detail
+            if not carriesBody and not onRoute and not anchor then
+                if not projected.inTransfer then transfer(projected) end
+                projected.inTransfer=true
+            end
         elseif goal.innate==id then
             state,detail=tr("固有技能","Innate talent"),root.label
         elseif stock[id] then
@@ -177,16 +289,25 @@ function M.project(raw,db,index,item,slot,report,p)
             state,detail=tr("已持有","Owned"),name(db.species,m.kind).." · "..tag(m)
             -- Count a carrier already on the body branch once. The actual
             -- inheritance slots will still be checked before committing.
-            if m.id and not materials[m.id] then donors[m.id]=true end
+            transfer(m)
         else
-            local tip=require("scout_talents").detail(raw,db,id,1,p)
+            local tip=require("scout_talents").detail(available,db,id,1)
             local plan=not tip and resolve(id)
             pic=tip and tip.picture
             state=tip and tip.label or tr("待合成","To synthesize")
             detail=tip and tip.text or table.concat(plan.lines,"\n")
             evolution=evolution+(tip or plan).steps
+            -- A missing talent's last carrier must still enter the body.
+            -- Assume a separate +0 carrier until a scan consolidates them.
+            transfer({})
             if tip and tip.missing>0 then
                 result.hints[#result.hints+1]={label=tip.label,text=tip.text,mark="flag"}
+                if blocked[id] and tip.picture and not (lineage and lineage.picture) then
+                    root.routePicture=tip.picture
+                end
+            elseif blocked[id] then
+                state=report.status
+                detail=report.detail.."\n"..detail
             end
         end
         summary[#summary+1]=title.." · "..state
@@ -196,53 +317,116 @@ function M.project(raw,db,index,item,slot,report,p)
     local total=0
     local cap=p.buildCaps and p.buildCaps[slot]
     local value=body and body.plus or 0
-    if pair and pair.species==species then
-        local _,_,after=plus.enhancement(a,b,graph.grade(goal.rank))
-        value=after or value
-    end
+    if carriesBody then value=projected.plus or value end
     if not finished then
         if pair and pair.final then
             total=1
         elseif not anchor then
-            local transfers=0
-            for uid in pairs(donors) do
-                if not pair or (uid~=a.id and uid~=b.id) then transfers=transfers+1 end
-            end
-            -- A chosen intermediate is already part of its species route.
-            -- A planned donor birth still needs one transfer into the body.
-            total=base+evolution+math.max((base>0 and evolution==0) and 0 or 1,transfers)
-            if pair and base==0 then total=total+1 end
+            -- Count a scheduled species step once. Off-route talent
+            -- preparation and its transfer are two different births.
+            if base==0 and #transfers==0 then transfer({}) end
+            total=base+evolution+#transfers+(pair and not onRoute and 1 or 0)
         end
     end
-    if cap then
+    if cap and not (report.pendingDex or report.gift) then
         local levels=p.minLevel or 10
         local estimate=0
-        if not finished and value<cap.cap then
+        if result.scanned and not finished and not blockedCross and value<cap.cap and not (lineage and lineage.uncertain) then
             for uid in pairs(materials) do donors[uid]=true end
-            for uid in pairs(donors) do
-                local m=byId[uid]
-                if m and m.plus and not materials[uid] then value=math.min(cap.cap,math.max(value,m.plus)) end
+            if body and body.id then donors[body.id]=true end
+            -- Mandatory transfers also raise enhancement. Simulate the
+            -- body at its real level once and newborns at the configured
+            -- minimum. Charging these births again inflated the count.
+            local start={plus=value,level=math.max(levels,not carriesBody and body and body.level or 0)}
+            table.sort(transfers,function(x,y)
+                if (x.plus or 0)==(y.plus or 0) then return (x.level or 0)>(y.level or 0) end
+                return (x.plus or 0)>(y.plus or 0)
+            end)
+            for _,m in ipairs(transfers) do
+                local donor={plus=m.plus or 0,level=math.max(levels,m.level or 0)}
+                local _,_,after=plus.enhancement(start,donor,cap.rank)
+                start.level,start.plus=levels,after
             end
-            estimate=boosts(raw,p,cap,levels,value,body,pair,donors)
+            local mate=lineage and lineage.nextMate
+            if mate then
+                -- The reserved complement belongs to this build. Its plus
+                -- value and the living body's level apply exactly once.
+                local left={plus=value,level=lineage.leftLevel or levels}
+                if body and not (pair and pair.final) then left.level=math.max(left.level,body.level or 0) end
+                local right={plus=mate.plus,level=math.max(lineage.rightLevel or levels,mate.level or 0)}
+                if mate.id then donors[mate.id]=true end
+                local _,_,after=plus.enhancement(left,right,cap.rank)
+                if after then
+                    total=pair and 1 or 0
+                    estimate=1+boosts(raw,p,cap,levels,after,nil,pair,donors)
+                end
+            end
+            if estimate==0 then estimate=boosts(raw,p,cap,levels,start.plus,#transfers==0 and body or nil,pair,donors) end
         end
         local text=("+%d / +%d"):format(value,cap.cap)
         if estimate>0 then
-            result.note=tr("按可用搭档和最低 %d 级估算，搭档不足按 +0 补算。","Uses available partners and minimum level %d. Extra partners are estimated at +0."):format(levels)
-            text=text.." · "..count(estimate).."\n"..result.note
+            if not (lineage and lineage.nextMate and estimate==1) then
+                result.note=tr("按可用搭档和最低 %d 级估算，搭档不足按 +0 补算。","Uses available partners and minimum level %d. Extra partners are estimated at +0."):format(levels)
+                text=text.."\n"..result.note
+            end
             total=total+estimate
         end
         section(tr("强化等级","Enhancement"),text,"evo")
     end
-    result.remaining=not report.gift and total or nil
-    result.text=result.remaining and count(total) or tr("待核对","To verify")
-    table.insert(root.sections,1,progress(result.text))
+    local uncertain=report.gift or stale or unknownPath
+    local lowerBound=false
+    if lineage then
+        uncertain=uncertain or lineage.uncertain
+        if lineage.minimum and lineage.minimum>=total then
+            total=lineage.minimum
+            -- A priced final cross is an estimate. The +0 fallback for
+            -- enhancement is also an estimate, never a hard lower bound.
+            lowerBound=not lineage.nextMate
+        end
+        if actual then
+            local growth=require("build_growth").section(actual,db,spec)
+            if growth then root.sections[#root.sections+1]=growth end
+        end
+    end
+    -- The selected Monsterpedia pair may produce a complete build. Its
+    -- inheritance will be known only after birth. Never price it twice.
+    if birthForecast then root.sections[#root.sections+1]=birthForecast end
+    -- A rejected pair is still reserved, but the replacement is unknown.
+    -- Even at the plus and lineage caps this slot needs at least one birth.
+    if (report.pendingDex or blockedCross) and not finished then total,lowerBound,uncertain=1,true,false end
+    if lineage and lineage.replacement and not stale then total,lowerBound,uncertain=1,false,false end
+    if not finished and (report.progress or report.condition and report.condition.improving) then
+        total,lowerBound,uncertain=math.max(total,2),true,false
+    end
+    if result.preliminary and not uncertain and total==0 and not finished then total,lowerBound=1,true end
+    result.remaining=result.scanned and not uncertain and total or nil
+    if result.preliminary then
+        local note=require("build_progress").copy()[6]
+        result.note=result.note and (note.." "..result.note) or note
+        section(tr("预览制作","Preview builds"),note,"target")
+    end
+    result.lowerBound=not not (result.remaining and lowerBound)
+    if report.reworkPaused then
+        result.remaining,result.lowerBound,result.text=nil,false,report.status
+    else
+        result.text=require("synthesis_count").label(result.remaining,result.lowerBound,result.scanned)
+    end
+    root.estimate=result.text
+    local first=progress(result.text)
+    first.countSummary=true
+    table.insert(root.sections,1,first)
     return result
 end
 
 function M.guide(raw,db,index,item,slot,report,p)
-    local tree=M.project(raw,db,index,item,slot,report,p)
+    return M.fromProjection(M.project(raw,db,index,item,slot,report,p),db,item,slot)
+end
+
+function M.fromProjection(tree,db,item,slot)
     return {screen="guide",treeGoal=item.species,title="#"..slot.."  "..tree.rows[1].label.." · "..tr("方案树","Plan tree"),
-        description=tree.text,rows=tree.rows,pageSize=8,columns={{label=tr("方案树","Plan tree")}},
+        monsterCatalog=db,
+        description=tree.text,routeEstimate=tree.text,rows=tree.rows,pageSize=8,
+        columns={{label=tr("方案树","Plan tree")},{label=tr("评级","Rank"),width=50}},
         actions={{id="back",label=tr("返回","Back")}}}
 end
 return M

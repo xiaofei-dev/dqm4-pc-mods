@@ -1,6 +1,6 @@
 # Game Pace
 
-**Beta · 1.0.0 build 008.** Disable overlapping speed mods, then try the default speeds and adjust one setting at a time.
+**Beta · 1.0.3 build 011.** Disable overlapping speed mods, then try the default speeds and adjust one setting at a time.
 
 Game Pace adjusts field movement, solo travel, battle intros, and field scouting. Use **General** for language and **Running**, **Tempo** or **Scouting** for speed settings. **Adjust running speed**, **Adjust tempo** and **Adjust scouting speed** are on by default. Each switch controls the speed options on its tab. **Move after throwing meat** works independently.
 
@@ -10,11 +10,17 @@ Game Pace adjusts field movement, solo travel, battle intros, and field scouting
 | Speed up Zoom | On | The takeoff and landing animations of solo Zoom use the running multiplier. The game still handles loading. |
 | Battle intro | 2× | The transition from a field encounter into battle. Adjustable up to 3×. |
 | Door transitions | 2× | The door animation and supported fades when entering or leaving ordinary buildings. Adjustable up to 3×. |
-| Fast battle speed | 2× | In solo play, when the game's own fast mode is active, the multiplier is relative to normal battle speed. Adjustable up to 4×. |
+| Fast battle speed | 2× | In solo play, when the game's own fast mode is active, the multiplier is relative to normal battle speed. Adjustable up to 4×. Fast continues through local results and the Online Master prize wheel. |
 | Scouting animation speed | 2× | The meat throw and the flashes before the result. Adjustable from 1× to 4×. |
 | Move after throwing meat | On | Walk or dash after the meat hits. A second throw can start once the previous result is decided. |
 
 Turn off **Adjust running speed** to restore the original dash and Zoom speeds. **Adjust tempo** controls battle intros, doors and fast battles. At **1×**, Fast runs at the game's normal battle speed. Turn off **Adjust tempo** to use the game's own Fast speed. You can turn off **Adjust scouting speed** and still move after a hit.
+
+### After a fast battle
+
+The multiplier follows the result screen, experience and level animations, and the Online Master prize wheel through the prize popup. Between screens the game runs at its own speed. The next battle can reuse the same interface. Closing the results, turning off Tempo or changing maps releases the speed adjustment.
+
+Game Pace only changes local playback. It leaves matching, network waits, the wheel outcome and reward collection to the game. Live multiplayer worlds with a network driver keep their original speed.
 
 ## Gamepad controls
 
@@ -25,11 +31,13 @@ With **Move after throwing meat** on, tilt the left stick after the meat lands. 
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once for all three mods. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Game-Pace-1.0.0.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/GamePace/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Game-Pace-1.0.3.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/GamePace/Scripts/main.lua`.
 3. When upgrading from Player Run Speed, Adventure Tempo, or Field Scout Speed, disable those individual mods. Keep their Mod Hub settings if you want Game Pace to read them on its first registration.
 4. Start the game and open **Game Pace** in Mod Hub.
 
-The menu starts in English. Open **General → Language** and use the arrows to switch. Mod Hub remembers your choice for Game Pace. Available languages are English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Each appears under its own name.
+Game Pace follows the game's text language by default. To change just this mod, open **General → Language** and use the arrows or press left or right on the D-pad. Choose **Auto (game)** to follow the game's text language once it has loaded. A manual choice stays in effect across restarts and changes to the game language until you select Auto again.
+
+Choose English, French, Italian, German, European Spanish, Simplified Chinese, Traditional Chinese, Japanese or Korean. Each language appears under its own name.
 
 ### Update or remove
 

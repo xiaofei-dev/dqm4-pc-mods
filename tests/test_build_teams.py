@@ -69,8 +69,10 @@ class BuildTeamTests(unittest.TestCase):
             local builds=teams.apply('team-scout',db)
             local b=builds[1]
             local raw={monsters={
-                {id=10,kind=b.species,plus=1,skills=b.skills,accessory='wrong'},
-                {id=20,kind=b.species,plus=70,skills={b.skills[2],b.skills[1],b.skills[3]}},
+                {id=10,kind=b.species,plus=1,skills=b.skills,accessory='wrong',size='S',personality='冷静',
+                    parents={'スライム','ピッキー'},grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}},
+                {id=20,kind=b.species,plus=70,skills={b.skills[2],b.skills[1],b.skills[3]},size='S',personality='冷静',
+                    parents={'スライム','ピッキー'},grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}},
                 {id=30,kind=b.species,plus=70,skills={b.skills[1],b.skills[2]},accessory='crown-of-wisdom'},
             }}
             local function lookup(max)
@@ -82,8 +84,8 @@ class BuildTeamTests(unittest.TestCase):
             end
             local rows=lookup(true)
             local r=rows['team-scout']
-            assert(r.teamOwned[1]==20 and r.teamOwned[2]==10 and not r.teamOwned[3])
-            assert(r.teamReady[1]==20 and not r.teamReady[2] and r.sections[3].label:find('待强化'))
+            assert(r.teamCandidates[1]==20 and r.teamCandidates[2]==10 and not r.teamCandidates[3])
+            assert(r.teamReady[1]==20 and not r.teamReady[2] and r.sections[3].label:find('强化'))
             local scout=r.sections[2].accessory
             assert(scout.title:find('智力王冠++',1,true) and scout.bonus=='智力 +100')
             assert(scout.traits:find('驯服提升') and r.keywords:find('金属杀手'))
@@ -94,10 +96,10 @@ class BuildTeamTests(unittest.TestCase):
             raw.monsters[1].accessory=nil
             raw.monsters[2].accessory='something-else'
             local again=lookup(true)['team-scout']
-            assert(again.teamOwned[1]==20 and again.teamOwned[2]==10 and again.teamReady[1]==20)
+            assert(again.teamCandidates[1]==20 and again.teamCandidates[2]==10 and again.teamReady[1]==20)
             local off=lookup(false)['team-scout']
-            assert(off.teamReady[1] and off.teamReady[2] and not off.teamReady[3])
-            assert(not off.teamOwned[3] and not off.teamOwned[4])
+            assert(off.teamReady[1] and off.teamCandidates[2] and not off.teamReady[2] and not off.teamReady[3])
+            assert(not off.teamCandidates[3] and not off.teamCandidates[4])
             local action,nextBuilds=teams.member({},{team='team-scout',member=2,slot=4},{},db)
             assert(action=='save' and nextBuilds[4].species==b.species and not nextBuilds[4].accessory)
         """)
@@ -107,8 +109,11 @@ class BuildTeamTests(unittest.TestCase):
             local b=teams.apply('team-scout',db)[1]
             local s=b.skills
             local raw={monsters={
-                {id=1,kind=b.species,plus=70,skills={{id=s[3]},{id=s[2]},{id=s[1]}},favorite=true},
-                {id=2,kind=b.species,plus=69,skills=s},
+                {id=1,kind=b.species,plus=70,skills={{id=s[3]},{id=s[2]},{id=s[1]}},favorite=true,
+                    size='S',personality='冷静',parents={'スライム','ピッキー'},
+                    grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}},
+                {id=2,kind=b.species,plus=69,skills=s,size='S',personality='冷静',parents={'スライム','ピッキー'},
+                    grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}},
                 {id=3,kind=b.species,plus=70,skills={s[1],s[2],'wrong'}},
                 {id=4,kind='other',plus=100,skills=s}}}
             local function ready(maxPlus)
@@ -118,22 +123,183 @@ class BuildTeamTests(unittest.TestCase):
             end
             local ids,sections=ready(true)
             assert(ids[1]==1 and not ids[2] and not ids[3] and not ids[4])
-            assert(sections[2].label:find('已完成') and not sections[3].label:find('已完成'))
+            assert(sections[2].label:find('合成达标') and not sections[3].label:find('合成达标'))
             ids=ready(false)
-            assert(ids[1]==1 and ids[2]==2 and not ids[3] and not ids[4])
+            assert(ids[1]==1 and not ids[2] and not ids[3] and not ids[4])
             db.species[b.species].rank='X'
             assert(not next((ready(true))))
             raw.monsters[2].plus=100
             ids=ready(true)
             assert(ids[1]==2 and not ids[2])
+            raw.monsters[2].personality='普通'
+            ids,sections=ready(false)
+            assert(ids[1]==2 and sections[2].matchText:find('使用冷静之书'))
+            raw.monsters[2].grandparents[3]='スライム'
+            assert(not next((ready(true))))
         """)
 
-    def test_member_placement_preserves_other_slots_rejects_bad_ids_and_needs_confirmation(self):
+    def test_badges_use_measured_stats_of_the_one_matching_living_copy(self):
+        self.vm.execute("""
+            local b=teams.apply('team-scout',db)[1]
+            local s=b.skills
+            local function slime(uid)
+                return {id=uid,kind=b.species,plus=70,level=100,skills={{id=s[3]},{id=s[1]},{id=s[2]}},
+                    baseStats={174,678,517,1300,1067,1362},size='S',personality='冷静',
+                    parents={'スライム','ピッキー'},grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}}
+            end
+            local raw={monsters={}}
+            local function lookup()
+                local model=editor.model({},raw,db,{}, {})
+                for _,r in ipairs(model.rows) do
+                    if r.id=='team-scout' then return r,model end
+                end
+            end
+            assert(not lookup().teamStatus[1].scanned)
+            raw.registered={[b.species]=true}
+            assert(lookup().teamStatus[1].scanned and lookup().teamStatus[1].kind=='missing')
+            local a,x,y=slime('a'),slime('x'),slime('y')
+            raw.monsters={a}
+            a.completed,a.favorite=true,true
+            assert(lookup().teamStatus[1].kind=='full')
+            for i=1,6 do
+                local cap=a.baseStats[i]
+                a.baseStats[i]=cap-1
+                assert(lookup().teamStatus[1].kind=='training')
+                a.baseStats[i]=nil
+                assert(lookup().teamStatus[1].kind=='training')
+                a.baseStats[i]=cap
+            end
+            for key,wrong in pairs({level=1,plus=69,size='L',personality='普通',grandparents={}}) do
+                local saved=a[key]
+                a[key]=wrong
+                assert(lookup().teamStatus[1].kind=='training',key)
+                a[key]=saved
+            end
+            a.skills={s[1],s[2],'other'}
+            x.skills={s[3]}
+            y.baseStats[6]=1361
+            raw.monsters={x,a,y,a}
+            local row=lookup()
+            for i,kind in ipairs({'training','owned','owned','missing'}) do
+                local badge,part=row.teamStatus[i],row.sections[i+1]
+                assert(part.teamStatus==badge and badge.kind==kind)
+                assert(badge.uid==part.card.uid)
+            end
+            assert(row.teamReady[1]=='y' and not row.teamCandidates[2] and not row.teamReady[2])
+            for _,pos in ipairs({2,3}) do
+                local part=row.sections[pos+1]
+                local needed=part.card.uid=='a' and {3} or {1,2}
+                assert(#part.teamStatus.missingTalents==#needed)
+                for _,i in ipairs(needed) do
+                    assert(part.matchText:find(db.skills[s[i]].name,1,true))
+                end
+            end
+            assert(not row.teamStatus[4].uid)
+        """)
+
+    def test_assignment_is_team_wide_stable_and_survives_forecast_of_a_different_parent(self):
+        self.vm.execute("""
+            local b=teams.apply('team-scout',db)[1]
+            local function slime(uid)
+                return {id=uid,kind=b.species,plus=70,level=100,skills=b.skills,
+                    baseStats={174,678,517,1300,1067,1362},size='S',personality='冷静',
+                    parents={'スライム','ピッキー'},grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'}}
+            end
+            local a,best,other=slime('a'),slime('z'),slime('c')
+            a.completed,a.favorite,a.level=true,true,99
+            best.accessory={crown='wisdom',plus=2,traits={98,249}}
+            a.accessory={crown='wisdom',plus=2,traits={249,225}}
+            other.accessory=false
+            local raw={registered={},monsters={a,best,other}}
+            local function lookup()
+                local model=editor.model({},raw,db,{}, {})
+                for _,r in ipairs(model.rows) do
+                    if r.id=='team-scout' then return r,model end
+                end
+            end
+            local row,model=lookup()
+            assert(row.teamStatus[1].kind=='full' and row.teamStatus[1].equipped and row.teamStatus[1].gear=='match')
+            assert(row.teamStatus[2].kind=='full' and not row.teamStatus[2].equipped)
+            assert(row.teamStatus[3].kind=='training' and row.teamStatus[4].kind=='missing')
+            assert(row.teamStatus[2].gear=='empty' and row.teamStatus[3].gear=='wrong')
+            assert(row.sections[2].label:find('完美毕业'))
+            raw.monsters={other,best,a}
+            local again=lookup()
+            package.loaded.build_planner={report=function() return {{body='a'}},{} end}
+            package.loaded.build_tree={project=function() return {currentId='a',remaining=2} end}
+            model.teamForecast(row)
+            for i,uid in ipairs({'z','c','a'}) do
+                local member=row.sections[i+1]
+                assert(member.plan.currentId=='a' and member.card.uid==uid)
+                assert(row.teamStatus[i].uid==uid and again.teamStatus[i].uid==uid)
+            end
+            assert(not row.sections[5].card.uid)
+            -- One copy fits only the second member. Never claim it for an
+            -- earlier portrait merely because both builds share the species.
+            local p={builds=teams.apply('team-scout',db)}
+            p.builds[1].skills={'other'}
+            require('build_roster').setCaps(p,db)
+            local assigned=require('team_status').match(p,{z=best},{},true)
+            assert(assigned[1].kind=='missing' and assigned[2].uid=='z' and assigned[2].kind=='full')
+            assert(a.completed and a.favorite and not best.completed)
+        """)
+
+    def test_four_matching_slimes_keep_individual_six_stat_checks_in_both_views(self):
+        self.vm.execute("""
+            local bp=require("build_planner")
+            local profile=require("monster_profile")
+            for _,code in ipairs(locale.option('').values) do
+                loadNames(code)
+                local builds=teams.apply('team-scout',db)
+                local b=builds[1]
+                local raw={monsters={}}
+                local held={}
+                for i=1,4 do
+                    held[i]=true
+                    raw.monsters[i]={id=tostring(i),kind=b.species,level=i==1 and 1 or 100,
+                        plus=70,skills={},favorite=true,baseStats={100,100,100,100,100,200+i},
+                        parents={'スライム','ピッキー'},size=i==2 and 'L' or 'S',
+                        grandparents={'スライム','ピッキー','おどるほうせき','ダークドレアム'},
+                        personality=i==3 and '普通' or '冷静'}
+                    for j,id in ipairs(b.skills) do raw.monsters[i].skills[j]={id=id} end
+                end
+                local report,p=bp.report(builds,raw,db,nil,{buildMaxPlus=true})
+                local model=editor.model({},raw,db,{},builds,report,p)
+                local team
+                for _,row in ipairs(model.rows) do if row.id=='team-scout' then team=row end end
+                local presets=profile.report(model,team)
+                local saved=profile.report(model,model.rows[4],held)
+                assert(#saved.rows==4 and #presets.rows==4 and saved.rows[1].id=='slot-4')
+                for _,sheet in ipairs({saved,presets}) do
+                    local seen={}
+                    for _,r in ipairs(sheet.rows) do
+                        local g=r.sections[1].growth
+                        local w=g.rows[6]
+                        assert(w.score==10 and #g.rows==6 and #r.sections[2].stats==6)
+                        assert(w.now>=201 and w.now<=204 and not seen[w.now])
+                        seen[w.now]=true
+                    end
+                end
+                for i=1,4 do
+                    local m=raw.monsters[tonumber(team.teamReady[i])]
+                    local member=team.sections[i+1]
+                    assert(report[i].finished and model.rows[i].remaining==0)
+                    assert(report[i].body==model.rows[i].card.uid)
+                    assert(member.card.uid==m.id and member.card.growth.growth.rows[6].now==m.baseStats[6])
+                    if m.personality=='普通' then
+                        assert(member.matchText:find(require('build_peak').book(6),1,true))
+                    end
+                    assert(member.buildSources[1].text:find('10/10') and not member.card.warning)
+                end
+            end
+        """)
+
+    def test_member_inspection_is_read_only_and_explicit_placement_changes_only_one_slot(self):
         self.vm.execute("""
             local panel=require('mouse_panel')
             local picker=require('team_members')
             local state,builds={},teams.apply('team-daily',db)
-            local m=editor.model(state,{monsters={}},db,{},builds)
+            local m=editor.model(state,{monsters={},registered={}},db,{},builds)
             local calls=0
             local ui=panel.bind(nil,m,function(action,id,values)
                 calls=calls+1
@@ -147,12 +313,14 @@ class BuildTeamTests(unittest.TestCase):
             for _,r in ipairs(m.rows) do
                 if r.id=='team-kandar' then
                     local source=picker.request(r,2)
-                    panel.action(ui,picker.choose(m,source,3))
-                    assert(ui.confirm and calls==0)
-                    panel.confirm(ui,false)
-                    assert(not ui.confirm and calls==0)
-                    panel.action(ui,picker.choose(m,source,3))
-                    panel.confirm(ui,true)
+                    m.teamForecast(r)
+                    local view=require('build_browser').member(r,2,db)
+                    assert(view.previewTree.routeEstimate==view.estimate)
+                    assert(view.previewTree.treeGoal==source.portrait and #view.previewTree.rows>0)
+                    assert(not ui.confirm and calls==0 and builds[3].species=='メタルスライム')
+                    local action,id=picker.drop(source,3)
+                    panel.action(ui,{id=action},id)
+                    assert(not ui.confirm)
                 end
             end
             assert(calls==1)
@@ -214,8 +382,8 @@ class BuildTeamTests(unittest.TestCase):
                         assert(size==4 and not row.detailActions[1].destructive)
                     end
                 end
-                assert(#m.rows==22 and groups==3 and not m.teamWarning,code..' '..#m.rows)
-                assert(members==54)
+                assert(#m.rows==26 and groups==3 and not m.teamWarning,code..' '..#m.rows)
+                assert(members==68)
             end
             assert(teams.apply('team-fast',db)[3].species=='キラーマシン２')
             assert(teams.apply('team-fast',db)[1].skills[1]=='グルゴーマ２')
@@ -234,6 +402,36 @@ class BuildTeamTests(unittest.TestCase):
             saved,b=act(b,'buildApplyTeam','team-break')
             assert(#b==2 and not b[3] and not b[4])
         """)
+
+    def test_rendered_team_descriptions_do_not_fall_back_to_source_prose(self):
+        def descriptions(code):
+            self.vm.globals().loadNames(code)
+            model = self.vm.eval("editor.model({},{monsters={}},db,{}, {})")
+            result = {}
+            for row in model.rows.values():
+                if not row.team:
+                    continue
+                result[row.id, "tactic"] = row.sections[1].text
+                for i in range(1, len(row.team) + 1):
+                    member = row.sections[i + 1]
+                    result[row.id, i, "role"] = member.reason
+                    result[row.id, i, "lineage"] = member.buildSources[1].text
+                    result[row.id, i, "gear"] = member.accessory.traits
+            return result
+
+        english = descriptions("en")
+        self.assertTrue(english)
+        for code in self.vm.eval("locale.option('').values").values():
+            localized = descriptions(code)
+            self.assertEqual(localized.keys(), english.keys())
+            for key, text in localized.items():
+                self.assertNotRegex(text, r"\{\w+\}|%s", (code, key))
+                if code != "en":
+                    self.assertNotEqual(text, english[key], (code, key))
+                if code in ("en", "fr", "it", "es", "de", "ko"):
+                    self.assertNotRegex(text, r"[\u3040-\u30ff\u4e00-\u9fff]", (code, key))
+            burst = self.vm.eval("require('talent_unlocks').labels[locale.current()].a216[1]")
+            self.assertIn(burst.casefold(), localized["team-daily", 1, "role"].casefold(), code)
 
     def test_coop_tactics_use_local_names_and_the_equipped_talent_thresholds(self):
         self.vm.execute("""
@@ -293,7 +491,7 @@ class BuildTeamTests(unittest.TestCase):
                 end
             end
             check('all','',#m.rows)
-            check('pvp','',6)
+            check('pvp','',7)
             check('magic','索玛',2)
             check('stars','',0)
             check('all','',#m.rows)
@@ -314,11 +512,11 @@ class BuildTeamTests(unittest.TestCase):
                 assert(s.selected==(rows[1] and rows[1].id))
                 return rows
             end
-            browse('all','',22)
-            browse('coop','',5)
-            browse('pve','',7)
-            browse('pvp','',6)
-            browse('magic','',5)
+            browse('all','',26)
+            browse('coop','',7)
+            browse('pve','',8)
+            browse('pvp','',7)
+            browse('magic','',7)
             browse('stars','',2)
             assert(browse('all','暗之精髓',1)[1].id=='team-arena')
             assert(browse('pve','回声',1)[1].id=='team-echo')
@@ -332,7 +530,7 @@ class BuildTeamTests(unittest.TestCase):
             assert(result=='save' and nextBuilds[1].species=='ゾーマ')
             local nextModel=editor.model(state,{monsters={}},db,{},nextBuilds)
             local nextState=panel.bind(s,nextModel,function() end)
-            assert(#panel.page(nextState)==22 and nextState.selected==1 and nextState.facet=='all' and nextState.query=='')
+            assert(#panel.page(nextState)==26 and nextState.selected==1 and nextState.facet=='all' and nextState.query=='')
             assert(existing[1].species=='ゴールデンスライム')
         """)
 
@@ -399,11 +597,11 @@ class BuildTeamTests(unittest.TestCase):
                     assert(not footer.text:find(link,1,true))
                 end
             end
-            assert(#calls==18)
+            assert(#calls==22)
             assert(not editor.action(state,'buildTeamGuide','team-missing',nil,saved,db,{}))
             assert(editor.action(state,'buildTeamGuide','team-arena',nil,saved,db,{})=='refresh')
             local refreshed=view()
-            assert(refreshed.selectedId=='team-arena' and #calls==19)
+            assert(refreshed.selectedId=='team-arena' and #calls==23)
             for _,row in ipairs(refreshed.rows) do
                 if row.team then
                     local failed=row.sections[1].text:find('无法打开浏览器',1,true)
@@ -413,7 +611,7 @@ class BuildTeamTests(unittest.TestCase):
             end
             assert(editor.action(state,'buildEdit',1,nil,saved,db,{})=='refresh')
             assert(not editor.action(state,'buildTeamGuide','team-arena',nil,saved,db,{}))
-            assert(#calls==19 and state.draft.species=='ロックちょう' and #saved==4)
+            assert(#calls==23 and state.draft.species=='ロックちょう' and #saved==4)
         """)
 
     def test_partial_or_ambiguous_catalog_cannot_replace_user_plans(self):
@@ -455,7 +653,7 @@ class BuildTeamTests(unittest.TestCase):
             end
             local live=require('catalog').load()
             local model=editor.model({},{monsters={}},live,{}, {})
-            assert(#model.rows==22 and not model.teamWarning)
+            assert(#model.rows==26 and not model.teamWarning)
             local p={builds=teams.apply('team-break',live),buildMaxPlus=true}
             require('build_roster').setCaps(p,live)
             assert(p.buildCaps[1].cap==100 and p.buildCaps[2].cap==85)

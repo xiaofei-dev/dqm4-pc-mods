@@ -51,6 +51,81 @@ class MonsterTraitsTests(TestCase):
             end
         """)
 
+    def test_reference_charts_and_effects_cover_the_playable_catalog(self):
+        self.vm.execute("""
+            local profile=require('monster_profile')
+            local descriptions=require('monster_effects')
+            local db={species={}}
+            for _,entry in pairs(require('species_recipes').species) do
+                db.species[entry[1]]={name=entry[1]}
+            end
+            local caps={}
+            for id in pairs(db.species) do
+                local t=traits.get(id)
+                caps[id]=t.stats
+                caps[id][7]=t.sum
+            end
+            for _,code in ipairs(locale.option('').values) do
+                locale.set(code)
+                local copy=descriptions.copy(code)
+                assert(copy.caption:find('%S') and copy.title:find('%S'))
+                for id,values in pairs(caps) do
+                    local out={}
+                    profile.species(out,db,id)
+                    local chart=out[1]
+                    local total=0
+                    for col,value in ipairs(values) do
+                        local c=chart.stats[col] or chart.sum
+                        assert(c.value==value and c.total==580 and c.label:find('%S'))
+                        if col<=6 then total=total+value end
+                        if code=='en' then
+                            local rank,high=1,0
+                            for _,other in pairs(caps) do
+                                if other[col]>value then rank=rank+1 end
+                                high=math.max(high,other[col])
+                            end
+                            assert(c.rank==rank and c.peak==high)
+                        end
+                    end
+                    assert(total==chart.sum.value)
+                    for i=2,3 do
+                        assert(#out[i].traits==3)
+                        for _,t in ipairs(out[i].traits) do
+                            assert(t.effect and utf8.len(t.effect)>0 and t.effect~=copy.unavailable,code..'/'..t.id)
+                        end
+                    end
+                end
+            end
+        """)
+
+    def test_sheet_uses_selected_species_and_existing_page_or_bloodline(self):
+        self.vm.execute("""
+            locale.set('zh-Hans')
+            local profile=require('monster_profile')
+            local species={
+                bird={name='真邪黑鸟提佩尔',catalogId='真邪黒鳥テペル'},
+                slime={name='黄金史莱姆',catalogId='ゴールデンスライム'},
+                hidden={name='Other',catalogId='スライム'},
+                unknown={name='Unknown'}
+            }
+            local row={id='a',portraitKind='bird',routePicture={kind='bird',first={kind='slime'},second={kind='slime'}}}
+            local model={monsterCatalog={species=species},rows={row,{id='b',portraitKind='hidden'}}}
+            local report=profile.report(model,row,{a=true})
+            assert(report.monsterSheet and #report.rows==2 and report.rows[1].id=='bird')
+            local sections=report.rows[1].sections
+            local values={1300,450,610,430,650,600}
+            for i,v in ipairs(sections[1].stats) do assert(v.value==values[i]) end
+            assert(sections[1].sum.value==4040)
+            assert(sections[2].traits[1].id==239 and sections[2].traits[2].id==73 and sections[2].traits[3].id==103)
+            assert(sections[3].traits[1].id==61 and sections[3].traits[2].id==221 and sections[3].traits[3].id==46)
+            assert(report.rows[2].sections[1].stats[6].value==1020)
+            assert(#profile.report(model,{team={'slime','slime','bird'}},{a=true,b=true}).rows==2)
+            assert(#profile.report(model,row,{a=true,b=true}).rows==3)
+            local fallback=profile.report(model,{portraitKind='unknown'})
+            assert(fallback.rows[1].sections[1].text==require('monster_effects').copy('zh-Hans').unavailable)
+            assert(not profile.report({},row))
+        """)
+
     def test_native_names_and_no_encounter_fallback(self):
         self.vm.execute("""
             for id,key in pairs({

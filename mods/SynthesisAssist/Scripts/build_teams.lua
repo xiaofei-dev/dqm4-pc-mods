@@ -1,68 +1,41 @@
--- Published lineups checked 2026-12-14. Keys here identify catalog entries,
--- never the localized text, recipe number or actual FName sent to the game.
--- https://gamewith.jp/monsters4/594675 (daily)
--- https://game8.jp/dqm4/851704 (long battles and boss counters)
--- https://gamewith.jp/monsters4/563309 (postgame, scouting and ranked)
-local tr=require("synth_locale").t
+local locale=require("synth_locale")
+local tr=locale.t
 local roster=require("build_roster")
 local tactics=require("team_tactics")
 local accessories=require("team_accessories")
 local M={}
 
-local function mana(skill) return {skill,"MPアップ3","MPアップ4"} end
-local physical={"戦鬼","攻撃力アップ4","攻撃力アップ3"}
-local healer={"聖鳥エルロ","聖鳥テペル","かしこさアップ4"}
-local support={"わたぼう","聖鳥エルロ","超回復SP"}
-local scout={"かしこさアップ4","かしこさアップ3","かしこさアップ2"}
-local fast={"凶座長グルゴーマ","聖鳥テペル","すばやさアップ4"}
--- Size is advice only. Each individual, including an L, is one build.
-local presets={
-    {id="daily",mode="coop",magic=true,guide="https://gamewith.jp/monsters4/594675",title=function() return tr("玛达恩特速刷","Magic Burst speed farm") end,
-        {"S","ロックちょう",mana("覚醒術士")},{"S","スライムジョーカー",mana("エスパー")},
-        {"S","メタルスライム",mana("インテリ")},{"S","ゴールデンスライム",mana("インテリ")}},
-    {id="sustain",mode="coop",magic=true,guide="https://game8.jp/dqm4/851704",title=function() return tr("玛达恩特续航","Sustained Magic Burst") end,
-        {"S","ロックちょう",{"覚醒術士","封じガード","MPアップ4"}},{"S","タイムマスター",mana("エスパー")},
-        {"S","メタルスライム",mana("わたぼう")},{"S","ゴールデンスライム",mana("わたぼう")}},
-    {id="kandar",mode="coop",boss="カンダタ",guide="https://game8.jp/dqm4/852340",
-        {"L","がいこつけんし",{"マッドキラー","攻撃力アップ4","攻撃力アップ3"}},{"L","聖鳥エルロ",support}},
-    {id="rider",mode="coop",boss="ゴッドライダー",guide="https://game8.jp/dqm4/852742",
-        {"L","ウルフドラゴン",{"水の心","攻撃力アップ4","攻撃力アップ3"}},{"L","聖鳥エルロ",support}},
-    {id="break",mode="pve",title=function() return tr("双大破掩护","Double L breakthrough") end,
-        {"L","ダークドレアム",physical},{"L","聖鳥エルロ",healer}},
-    {id="rush",mode="pve",title=function() return tr("四小速攻","Four S rush") end,
-        {"S","ダークドレアム",physical},{"S","ギュメイ将軍",physical},
-        {"S","キラーマシン2",physical},{"S","聖鳥エルロ",healer}},
-    {id="debuff",mode="pve",title=function() return tr("全体削攻","Attack debuffs") end,
-        {"L","ケイローン",physical},{"L","聖鳥エルロ",healer}},
-    {id="scout",mode="pve",title=function() return tr("野外驯服","Field scouting") end,
-        {"S","ゴールデンスライム",scout},{"S","ゴールデンスライム",scout},
-        {"S","ゴールデンスライム",scout},{"S","ゴールデンスライム",scout}},
-    {id="fast",mode="pvp",title=function() return tr("四小速控","Fast disruption") end,
-        {"S","ダークドレアム",fast},{"S","ギュメイ将軍",fast},{"S","キラーマシン2",fast},
-        {"S","ビッグハット",{"じこぎせい","ウルトラガードSP","爆風ガードSP"}}},
-    {id="cover",mode="pvp",title=function() return tr("双掩护","Double cover") end,
-        {"L","ダークドレアム",{"戦鬼","攻撃力アップ4","すばやさアップ4"}},
-        {"S","わたぼう",{"守護神","ウルトラガードSP","爆風ガードSP"}},
-        {"S","ワルぼう",{"てっぺき","神獣カシャル","爆風ガードSP"}}},
-    {id="counter",mode="pvp",title=function() return tr("残血反击","Last stand") end,
-        {"L","スカルドン",physical},{"S","魔犬レオパルド",{"天舞","凶座長グルゴーマ","すばやさアップ4"}},
-        {"S","ゴールデンスライム",{"守護神","凶座長グルゴーマ","HPアップ4"}}},
-}
+local teams,byId=require("team_catalog"),{}
+for _,team in ipairs(teams) do byId["team-"..team.id]=team end
 
--- Keep the original order within each mode. Both Apply and the guide action
--- look up the immutable preset ID, never a filtered row index or user text.
-local teams,byId={},{}
-local sources={presets,require("team_mages"),(require("team_alternatives"))}
-for _,mode in ipairs({"coop","pve","pvp"}) do
-    for _,source in ipairs(sources) do
-        for _,team in ipairs(source) do
-            if team.mode==mode then
-                if source==presets then
-                    team.guide=team.guide or "https://gamewith.jp/monsters4/563309"
-                    team.tip=tactics[team.id]
+local function tactic(team,members,talent,title)
+    if not team.tip then return tactics[team.id].tip(members,talent,title) end
+    local lang=locale.current()
+    return (team.tip[lang]:gsub("{(%w+)}",function(key)
+        return members[tonumber(key)] or require("talent_unlocks").labels[lang][key][1]
+    end))
+end
+
+-- Old slots did not record the template or size. Match the complete set
+-- using catalog keys, never a translated label or a single role talent.
+function M.infer(b,db)
+    if not (b and db and db.skills and db.species and db.species[b.species] and b.skills) then return end
+    local species=db.species[b.species].catalogId or b.species
+    local have={}
+    for _,id in ipairs(b.skills) do
+        local skill=db.skills[id]
+        -- Field tracking has a species-only catalogue. Keep raw talent
+        -- IDs (including full-width numerals) consistent with F6.
+        have[skill and skill.catalogId or require("catalog").skillKey(db,id) or id]=true
+    end
+    for _,team in ipairs(teams) do
+        for _,member in ipairs(team.members) do
+            if species==member.species and #member.skills==#b.skills then
+                local match=true
+                for _,id in ipairs(member.skills) do
+                    if not have[id] then match=false; break end
                 end
-                teams[#teams+1]=team
-                byId["team-"..team.id]=team
+                if match then return member.focus,member.size end
             end
         end
     end
@@ -83,15 +56,15 @@ local function lookup(db,group,valid)
 end
 local function resolve(team,species,talents)
     local result={}
-    for i,member in ipairs(team) do
-        local kind=species[member[2]]
+    for i,member in ipairs(team.members) do
+        local kind=species[member.species]
         if not kind then return end
         local skills={}
-        for j,key in ipairs(member[3]) do
+        for j,key in ipairs(member.skills) do
             if not talents[key] then return end
             skills[j]=talents[key]
         end
-        result[i]={species=kind,skills=skills}
+        result[i]={species=kind,skills=skills,focus=member.focus,size=member.size}
     end
     return result
 end
@@ -118,21 +91,6 @@ function M.member(state,id,builds,db)
     return "save",nextBuilds
 end
 
--- Portrait ownership uses species and talents alone. Among identical copies
--- show fully enhanced ones first so each check still stands for one monster.
-local function enhancementOrder(db,monsters,maxPlus)
-    if not maxPlus then return end
-    local caps=require("synthesis_priorities")
-    local grade=require("species_route_graph").grade
-    local complete={}
-    for _,m in ipairs(monsters or {}) do
-        local species=db.species[m.kind]
-        local cap=species and caps.cap(grade(species.rank))
-        if m.id and cap and m.plus and m.plus>=cap then complete[m.id]=true end
-    end
-    return complete,function(m) return complete[m.id] and 0 or 1 end
-end
-
 function M.browse(state,action,id)
     local team=byId[id]
     if not team then return end
@@ -157,31 +115,39 @@ end
 
 function M.append(model,db,replace,state,builds,inventory,monsters)
     state=state or {}
+    local peak=require("build_peak")
     local matches={}
-    local complete,preferComplete=enhancementOrder(db,monsters,state.buildMaxPlus)
+    local byId={}
+    for _,m in ipairs(monsters or {}) do if m.id then byId[m.id]=m end end
+    local scanned=next(byId)~=nil or (inventory and inventory.registered)~=nil
     local species=lookup(db,"species",roster.playable)
     local talents=lookup(db,"skills",roster.talent)
     local modes={coop=tr("共斗","Co-op"),pve="PvE",pvp="PvP"}
     local heading=tr("推荐队伍","Recommended teams")
     local apply=tr("套用队伍","Apply team")
-    local hint=tr("套用后可逐只编辑。体型需在游戏中自行调整。","You can edit each build after applying. Set sizes in the game.")
+    local hint=require("training_text").words().sizeHelp
         .."\n"..tr("饰品按队员职责推荐，需自行装备，不影响毕业。","Accessories are suggested by role. Equip them manually. They do not affect completion.")
     local mages=tr("法师","Mages")
     local previous
     for _,team in ipairs(teams) do
         local items=resolve(team,species,talents)
         local boss=team.boss and db.species[species[team.boss]]
-        local title=team.title and team.title() or (boss and boss.name)
+        local original=tactics[team.id]
+        local title=team.title and team.title[locale.current()]
+            or (original and original.title and original.title()) or (boss and boss.name)
         if items and title then
             local mode=modes[team.mode]
             local id="team-"..team.id
             -- Each lineup is independent, but four identical recommendations
             -- in one lineup require four different individuals.
-            local owned=roster.match(items,monsters or {},preferComplete)
-            local ready={}
+            local policy={builds=items,buildMaxPlus=state.buildMaxPlus}
+            roster.setCaps(policy,db)
+            local gear,owned,ready={},{},{}
+            for i=1,#items do gear[i]=accessories.get(team.id,i) end
+            local badges=require("team_status").match(policy,byId,gear,scanned)
             local preview,portraits,sizes,names,members={},{},{},{},{}
             for slot,item in ipairs(items) do
-                local size=team[slot][1]
+                local size=item.size
                 local skills,links={},{}
                 for j,skill in ipairs(item.skills) do
                     skills[j]=db.skills[skill].name or skill
@@ -191,22 +157,46 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
                 local name=size.."  "..members[slot]
                 local missing=require("build_availability").missing(inventory,db,item.species)
                 if missing then name=name.." · "..missing.status end
-                local uid=owned[slot]
-                if uid and (not complete or complete[uid]) then
-                    ready[slot]=uid
-                    name=name.." · "..tr("已完成","Completed")
-                elseif uid then name=name.." · "..tr("待强化","Needs boost") end
-                preview[slot]={label=name,portraitKind=item.species,text=table.concat(skills,"  /  "),
-                    accessory=accessories.get(team.id,slot),
+                local badge=badges[slot]
+                local uid=badge.uid
+                local nextStep
+                if badge.kind=="training" or badge.kind=="full" then
+                    owned[slot]=uid
+                    local short,_,c=peak.describe(policy,slot,byId[uid])
+                    if c.met then ready[slot]=uid end
+                    local progress=require("build_progress").copy()
+                    name=name.." · "..(badge.kind=="full" and progress[2] or c.met and progress[1] or short)
+                    local labels=require("build_peak_text")()
+                    local status={labels[6].." "..(c.score or "?").."/"..c.goal,"+"..(byId[uid].plus or "?").."/"..(c.cap or "?")}
+                    if c.met and not c.nature then status[#status+1]=peak.book(item.focus) end
+                    if c.met and not c.size then status[#status+1]=labels[9].." → "..item.size end
+                    nextStep=table.concat(status," · ")
+                elseif badge.kind=="owned" then
+                    local needed={}
+                    for _,pos in ipairs(badge.missingTalents) do needed[#needed+1]=skills[pos] end
+                    nextStep=tr("还需要技能 %s","Talents needed: %s"):format(table.concat(needed," / "))
+                end
+                preview[slot]={label=name,portraitKind=item.species,spec=item,text=table.concat(skills,"  /  "),
+                    accessory=gear[slot],teamStatus=badge,
+                    card=require("build_card").make(item,db,byId[uid]),matchText=nextStep,
+                    buildSources={{label=peak.hint(),text=peak.detail(item,db)}},
                     teamTalents=links,size=size,reason=require("team_roles").reason(id,slot)}
                 portraits[slot],sizes[slot],names[slot]=item.species,size,name
+                local card=preview[slot].card
+                if ready[slot] and card and card.growth then
+                    local step,full=require("build_progress").training(card.growth.growth)
+                    if full then step=require("build_progress").copy()[2] end
+                    if step and step~="" and not nextStep:find(step,1,true) then
+                        preview[slot].matchText=nextStep.." · "..step
+                    end
+                end
             end
             if builds and replace then require("monster_profile").match(matches,builds,items,preview,title) end
             local mainTalent=items[1].skills[1]
-            local tip=team.tip(members,db.skills[mainTalent].name or mainTalent,title)
+            local tip=tactic(team,members,db.skills[mainTalent].name or mainTalent,title)
             local keys={mode,title,tip,team.magic and mages or ""}
             for _,member in ipairs(preview) do
-                keys[#keys+1]=member.label.." "..member.text.." "..(member.reason or "")
+                keys[#keys+1]=member.label.." "..member.text.." "..(member.reason or "").." "..member.buildSources[1].text
                 local gear=member.accessory
                 if gear then keys[#keys+1]=gear.title.." "..gear.traits end
             end
@@ -231,7 +221,8 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
             local row={id=id,label=title,heading=mode.." · "..title,sections=preview,
                 keywords=table.concat(keys," "),teamGroup=heading.."  ·  "..mode,
                 facets={[team.mode]=true,magic=team.magic or false,stars=favorite},
-                team=portraits,teamOwned=owned,teamReady=ready,cells={{text=table.concat(sizes,"  "),role="accent"}},
+                team=portraits,teamCandidates=owned,teamReady=ready,teamStatus=badges,
+                cells={{text=table.concat(sizes,"  "),sizes=sizes,role="accent"}},
                 detailActions={action,
                     {id="buildTeamFavorite",label=favorite and tr("取消收藏","Unstar") or tr("收藏队伍","Star team")},
                     {id="buildTeamGuide",label=tr("日文攻略","JP guide").." · "..source}}}
@@ -250,8 +241,7 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
     model.pageSize=#model.rows
     if #model.rows>4 then
         model.teamBrowser=true
-        model.memberHint=tr("拖推荐头像到槽位直接替换，点击可先确认。拖方案可移动或互换，松在槽外取消。对勾表示已有同种同技能，饰品不限。",
-            "Drop portraits to replace, click to review. Drag builds to move or swap. Drop outside to cancel. Checks match species and talents, any gear.")
+        model.memberHint=require("build_browser").words()[7]
         model.searchHint=tr("搜索队伍、怪物、技能、饰品或打法","Search teams, monsters, talents, gear or tactics")
         model.facets={{id="all",label=tr("全部","All")},{id="coop",label=modes.coop},
             {id="pve",label="PvE"},{id="pvp",label="PvP"},{id="magic",label=mages},

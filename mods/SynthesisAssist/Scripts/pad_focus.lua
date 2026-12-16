@@ -9,7 +9,8 @@ function M.row(ui,key,scroll,hint)
         r={key=key,index=#n.rows+1}
         -- These keys are reused by every detail card. Remember which item
         -- they belonged to even when the same state is filtered in place.
-        if key=="details" or key=="field:copies" or key=="teamGuideUrl" or
+        if key=="details" or key=="completionLock" or key=="field:copies" or key=="teamGuideUrl" or
+            key=="buildSections" or key=="buildSwap" or key=="previewPlan" or key=="previewFresh" or key:match("^inspect%d+$") or
             key:match("^skill%d+$") or key:match("^teamSkills%d+$") or (key=="footer" and ui.goalDeck) then
             r.owner=ui.state.selected
         end
@@ -67,6 +68,10 @@ function M.bind(ui,previous)
         local r=n.keys[prior.padRow.key]
         if r and r.owner==prior.padRow.owner then n.focus=nearest(r,prior.padCol) end
     end
+    -- A redraw can select a different individual without changing screens.
+    -- Do not tint or invoke a previously focused row next to someone else's card.
+    if n.focus and n.focus.padRow[1].listItem
+        and n.focus.padRow~=n.keys["row:"..tostring(s.selected)] then n.focus=nil end
     n.focus=n.focus or nearest(n.keys.confirm) or nearest(n.keys.totals)
     if not n.focus and (ui.goalDeck or s.model.teamBrowser or (not s.selected and (s.model.queryable or s.model.facets))) then
         -- With no matches, keep focus on the active filter. The first setting

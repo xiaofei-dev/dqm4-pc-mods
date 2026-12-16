@@ -19,7 +19,14 @@ local function chainText(names)
     return table.concat(names," → ")
 end
 
-function M.build(picker,raw,db,index,current,report,order,wantedSpecies)
+function M.build(picker,raw,db,index,current,report,order,wantedSpecies,policy)
+    -- The picker can be opened before the first pairing scan. Bind a
+    -- local copy so the displayed ingredients use the same build locks.
+    if policy and next(policy.builds or {}) then
+        local safety=require("parent_policy")
+        policy=safety.copy(policy)
+        if policy then safety.bindBuilds(policy,raw.monsters) end
+    end
     local function name(id)
         return db.skills[id] and db.skills[id].name or id
     end
@@ -95,7 +102,7 @@ function M.build(picker,raw,db,index,current,report,order,wantedSpecies)
         local sections={}
         local choices=routes(id)
         local best=bestRecipe(choices)
-        local tip=require("scout_talents").detail(raw,db,id,math.tointeger(quantity or 1))
+        local tip=require("scout_talents").detail(raw,db,id,math.tointeger(quantity or 1),policy)
         if tip then sections[#sections+1]=tip end
         if best then
             local parts={}

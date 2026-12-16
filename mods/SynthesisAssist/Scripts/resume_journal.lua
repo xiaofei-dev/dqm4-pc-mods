@@ -50,6 +50,7 @@ end
 -- Compare raw IDs rather than names, catalogue completion or unrelated
 -- preference generations. The order is part of the user's saved build.
 local function buildKey(goal)
+    if goal and goal.focus then return line(goal.species,goal.size,goal.focus,table.unpack(goal.skills)) end
     return goal and line(goal.species,table.unpack(goal.skills))
 end
 local function recordedSkills(sig)

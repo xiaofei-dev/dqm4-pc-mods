@@ -3,12 +3,21 @@ import os
 import subprocess
 import sys
 from unittest import TestCase, skipUnless
-from mod_paths import SYNTH_SCRIPTS as SCRIPTS
+from mod_paths import MODS, SYNTH_SCRIPTS as SCRIPTS
 from lupa.lua54 import LuaRuntime
 
 
 
 class ReleaseLanguageTests(TestCase):
+    def test_game_pace_and_minimap_languages(self):
+        command = [sys.executable, "-B", str(MODS.parent / "tools/check_hub_languages.py"),
+                   str(MODS / "GamePace"), str(MODS / "MinimapExplorer")]
+        hub = os.environ.get("DQM4_HUB_SCRIPTS")
+        if hub:
+            command.extend(["--hub-scripts", hub])
+        run = subprocess.run(command, capture_output=True, text=True, encoding="utf8", errors="replace")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     @skipUnless(os.environ.get("DQM4_HUB_SCRIPTS"), "requires the Mod Hub registry fixture")
     def test_saved_manual_language_and_game_changes_with_real_hub(self):
         checker = SCRIPTS.parents[2] / "tools/check_synthesis_hub.py"

@@ -77,15 +77,12 @@ bool parseAction(std::string_view raw,ActionRow& row) {
         const auto colon=raw.find(':');
         if (slash==raw.npos || colon<2 || colon>4 || slash<=colon) return false;
         const auto flags=raw.substr(colon+1,slash-colon-1);
-        if ((flags.size()!=2 && flags.size()!=3) || flags.find_first_not_of("01")!=flags.npos) return false;
+        if (!row.choice.readPolicy(flags)) return false;
         const auto number=raw.substr(1,colon-1);
         unsigned cap=0;
         const auto parsed=std::from_chars(number.data(),number.data()+number.size(),cap);
         if (parsed.ec!=std::errc{} || parsed.ptr!=number.data()+number.size() || cap>100) return false;
         row.choice.maxPlus=cap;
-        row.choice.protectTeam=flags[0]=='1';
-        row.choice.protectFavorite=flags[1]=='1';
-        row.choice.onlyTwoSkills=flags.size()==2 || flags[2]=='1';
         raw.remove_prefix(slash+1);
     }
     std::vector<std::string_view> tokens;
@@ -157,7 +154,7 @@ int runController(lua_State* state,Operation op) {
     if (!actual.ready) return finish(lua,nullptr,"wait",
         actual.waitReason?actual.waitReason:"等待配种界面就绪");
     if (op==Operation::Parents) {
-        auto step=normalSelectionStep(base,root,save,row.choice.first,row.choice.second,row.child,kind,true,true,row.choice.maxPlus);
+        auto step=normalSelectionStep(base,root,save,row.choice,row.child,kind,true,true);
         return finish(lua,nullptr,step.status,step.detail);
     }
     if (op==Operation::Skills) {

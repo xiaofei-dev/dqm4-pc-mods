@@ -32,7 +32,7 @@ function M.commit(scan)
     local byId,stock,busy={},{},{}
     for _,m in ipairs(scan.raw.monsters) do
         byId[m.id]=m
-        if not m.protected then stock[m.kind]=(stock[m.kind] or 0)+1 end
+        if not m.completed and not m.protected then stock[m.kind]=(stock[m.kind] or 0)+1 end
     end
     for _,r in ipairs(route.rows) do busy[r.a],busy[r.b]=true,true end
     local held,paused={},{}
@@ -58,7 +58,7 @@ function M.commit(scan)
         local best
         for uid,slot in pairs(d.held) do
             local m=byId[uid]
-            if m and route.held[uid] and not m.protected and not busy[uid] and not held[uid] then
+            if m and route.held[uid] and not m.completed and not m.protected and not busy[uid] and not held[uid] then
                 local copies=stock[m.kind] or 1
                 local direct=d.recipe and (m.kind==d.recipe[1] or m.kind==d.recipe[2])
                 local candidate={id=uid,slot=slot,level=m.level or 0,copies=copies,unique=copies==1,

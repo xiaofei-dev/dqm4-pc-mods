@@ -21,7 +21,7 @@ local function reason(c,id,plan)
         if m.kind==id then
             if policy.protectTeam~=false and (m.party or m.reserve) then team=team+1 end
             if policy.protectFavorite~=false and m.favorite then favorite=true end
-            if (c.blocked or {})[m.id] then locked=true end
+            if m.completed or (c.blocked or {})[m.id] then locked=true end
         end
     end
     -- This is stock at the last scan, independent of the number still to
@@ -118,7 +118,7 @@ end
 
 local function protectedCopy(c,m)
     local policy=c.settings or {}
-    return (policy.protectTeam~=false and (m.party or m.reserve))
+    return m.completed or (policy.protectTeam~=false and (m.party or m.reserve))
         or (policy.protectFavorite~=false and m.favorite) or (c.blocked or {})[m.id]
 end
 

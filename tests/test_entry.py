@@ -120,6 +120,57 @@ class EntryTest(unittest.TestCase):
         """)
         return vm
 
+    def test_f6_reentry_reuses_only_verified_plan_after_map_transition(self):
+        self.hotkey_vm().execute("""
+            unload()
+            -- Replace the fixed review rows with the actual search and index.
+            package.loaded.pair_search=nil
+            package.loaded.upgrade_plan=nil
+            local db=require('catalog').load()
+            db.maxPoints,db.evolutions,db.recipeGroups={},{},{}
+            for id in pairs(db.skills) do db.maxPoints[id]=100 end
+            local r=require('roster')
+            local calls,offers,messages=0,0,{}
+            function r.children(a,b) calls=calls+1; return {'p'} end
+            function r.skills()
+                offers=offers+1
+                return {slots=1,skills={{id='hp1',points=0}}}
+            end
+            print=function(msg) messages[#messages+1]=msg end
+            things.LevelMonsterMating={level}
+            identifyPreview()
+            dofile(scripts..'/main.lua')
+            local function search(reason)
+                local before=snapshots
+                messages={}
+                keys[6]()
+                for i=1,24 do
+                    tick()
+                    if ui then break end
+                end
+                local log=table.concat(messages,' / ')
+                assert(log:find('index='..reason,1,true),log..' '..tostring(text))
+                assert(ui and ui.model.screen=='preview' and snapshots>before,log)
+                assert(not ui.confirm and started==0 and backupGates==0)
+            end
+            search('cold')
+            assert(calls==6 and offers>0)
+            local firstOffers=offers
+            keys[8]()
+            search('hit')
+            unload()
+            assert(not ui)
+            localWorld,pc=obj(),obj()
+            pc.world,localWorld.instance=localWorld,gm
+            localWorld.GetFullName=function() return 'New room' end
+            search('travel-hit')
+            assert(calls==6 and offers==firstOffers)
+            unload()
+            r.snapshot().monsters[1].level=51
+            search('travel-roster')
+            assert(calls==12 and offers>firstOffers)
+        """)
+
     def test_cold_shortcuts_leave_field_hidden_room_and_invalid_controller_untouched(self):
         self.hotkey_vm().execute("""
             local function blocked()
@@ -236,7 +287,7 @@ class EntryTest(unittest.TestCase):
             local function gesture()
                 for _,value in ipairs({0,0x40,0}) do
                     mask=value
-                    for _=1,8 do ms=ms+16; tick() end
+                    for _=1,(value==0x40 and 64 or 8) do ms=ms+16; tick() end
                 end
             end
             things[w.name]={w}; gesture()
@@ -390,7 +441,7 @@ class EntryTest(unittest.TestCase):
         local seconds=os.time()
         os.time=function() return seconds end
         package.loaded.game_language={current=function() return gameCode end,ready=function() return true end}
-        local saved,apply,dirty='zh-Hans',nil,false
+        local saved,apply,dirty='auto',nil,false
         local function sendLanguage()
             dirty=false
             apply({language=saved},true)
@@ -489,13 +540,23 @@ class EntryTest(unittest.TestCase):
         binds[13]()
         assert(records[1]:find('pairs\\t1\\n',1,true) and records[2]=='publish\\nmock-id')
         gameCode='de'
+        if completion=='text' then
+            -- Manual wins over the pending game change, even though a batch
+            -- must finish in the old language and must never be replayed.
+            saved='fr'; sendLanguage()
+        elseif completion=='menu' then
+            saved='ja'; sendLanguage()
+            saved='auto'; sendLanguage()
+        end
         for i=1,180 do
             if i%30==1 then seconds=seconds+1 end
             tick()
         end
         assert(count==1 and birthTicks==4 and #raw.monsters==4 and trained.plus==51,text)
-        assert(text:find('已完成 1 对',1,true),text)
-        assert(require('synth_locale').current()=='de','Language was not applied after verified completion')
+        local expected=completion=='text' and 'fr' or 'de'
+        local summary=expected=='fr' and 'Paires terminées : 1' or '1 Paarungen abgeschlossen'
+        assert(text:find(summary,1,true),text)
+        assert(require('synth_locale').current()==expected,'Language was not applied after verified completion')
         local report=table.concat(logs)
         assert(report:find('cinematic_skipped',1,true))
         assert(report:find('birth verified 1/1 child=S skills=A(12) / B(10) destination=ranch',1,true))
@@ -526,8 +587,8 @@ class EntryTest(unittest.TestCase):
         held=false
         frames()
         if completion~='menu' then assert(opened==0);return end
-        assert(opened==1 and panel.screen=='status' and panel.description:find('已完成 1 对',1,true),table.concat(logs))
-        assert(#panel.tabs==4 and panel.tabs[2].id=='settings')
+        assert(opened==1 and panel.screen=='status' and panel.description:find(summary,1,true),table.concat(logs))
+        assert(#panel.tabs==5 and panel.tabs[2].id=='settings')
         assert(panel.actions[1].id=='settings' and panel.actions[2].id=='search')
         binds[9]();binds[13]();frames()
         assert(count==1 and queries==checkedQueries and opened==1)

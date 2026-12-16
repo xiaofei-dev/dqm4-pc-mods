@@ -232,6 +232,10 @@ local function card(U,d,node,root,compact,span)
     face:SetContent(group)
     local size=root and (compact and 43 or 62) or (compact and 27 or math.min(39,math.floor(span*.31)))
     local image=node.kind and d.portrait and d.portrait(node.kind,size)
+    if node.kind and d.portrait and not image then
+        -- Keep each label on its column while a native portrait is unavailable.
+        image=(d.glyph and d.glyph("paw",size,"hint")) or U.sized(U.construct("Spacer"),size,size)
+    end
     local room=span-(stacked and 8 or 14)-(not stacked and image and (size+9) or 0)
     local font=root and 16 or 12
     local name,two=nameLines(node.name,room,font)

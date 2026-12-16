@@ -15,6 +15,7 @@ local locale = require("ui_locale")
 local t = locale.t
 local view = require("minimap_view")
 local items = require("mapitems")
+local potLoot = require("pot_loot")
 local pins = require("map_pins")
 local icons = require("map_icons")
 local fullView = require("fullmap_view")
@@ -39,7 +40,7 @@ local function mask(values,area)
     local boxes=option("chests")
     local gather=option("gather")
     local medals=option("medals",area and boxes)
-    return {chests=boxes,wood=option("wood",boxes),gather=gather,
+    return {chests=boxes,wood=option("wood",boxes),gather=gather,lootPotsOnly=values.mapLootPotsOnly~=false,
         containers=option("containers",gather),medals=medals,
         highlight=medals and values.medalDisplay~="manual",
         focus=area and medals and values.medalDisplay=="focus",
@@ -74,7 +75,7 @@ local function visibleRows(rows,m,filter)
 end
 
 local function registerMenu()
-    local mini,area=t("小地图", "Minimap"),t("大地图", "Area map")
+    local mini,area=locale.tab("小地图", "Minimap"),locale.tab("大地图", "Area map")
     local quick=t("大地图打开时，按 F7 在已开启的类别间切换。", "With the area map open, press F7 to cycle through enabled categories.")
     local options = {
         { id="medalDisplay", tab=t("通用","General"), kind="list",
@@ -82,6 +83,9 @@ local function registerMenu()
           values={"manual","always","focus"},default="always",
           names={manual=t("仅 F7","F7 only"),always=t("常开","Always on"),focus=t("大地图只看徽章","Medals only on area map")},
           help=t("常开时，两张地图保留普通标记。金色是确定有徽章，蓝色问号是奖励待确认，红色叹号是拟态箱。仅 F7 时，平时只高亮确定的徽章。","Always on keeps other markers on both maps. Gold marks a medal, blue ? an unknown reward and red ! a disguised chest. F7 only keeps just gold highlighted in normal play.") },
+        { id="mapLootPotsOnly", tab=t("通用", "General"), kind="bool", default=true,
+          label=t("仅显示有道具的罐子", "Only show pots with items"),
+          help=t("只影响小地图和大地图上的罐子。关闭后标记所有可搜查的罐子，包括空罐和内容未知的罐子。", "Applies only to pots on both maps. Turn off to mark all searchable pots, including empty pots and those with unknown contents.") },
         { id = "zoom", tab = mini, label = t("地图范围", "Minimap range"), kind = "range",
           min = 1, max = 2, step = 0.1, default = 2, fmt = { "mult" },
           help = t("1× 为游戏原始范围。2× 时横向和纵向各显示两倍距离。", "1× shows the original area. At 2× you can see twice as far in each direction.") },
@@ -101,7 +105,7 @@ local function registerMenu()
         marker("gather","mapGather",t("采集点", "Gathering spots"),
             t("标记植物、矿石等资源，刷新后重新显示。", "Marks plants, ore and other resources when available."))
         marker("containers","mapContainers",t("可搜查物品", "Searchable objects"),
-            t("按种类标记可搜查的袋子、罐子、木桶、书架等。", "Shows searchable bags, pots, barrels, bookshelves and similar objects by type."))
+            t("标记可搜查的袋子、罐子、木桶、书架等。可在「通用」中筛选罐子。", "Marks searchable bags, pots, barrels and bookshelves. Filter pots under General."))
     end
     addMarkers(mini)
     options[#options+1] = { id = "mapIconSize", tab = area, label = t("图标大小", "Marker size"), kind = "range",
@@ -109,7 +113,7 @@ local function registerMenu()
         help = t("调整大地图上所有标记的大小。1× 为原始大小。", "Adjusts all area map markers. 1× is the original size.") }
     addMarkers(area)
     hub.register(locale.withLanguage({
-        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.5",
+        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.9",
         description = t("分别设置两张地图上的标记。", "Choose markers separately for each map.").." "..quick,
         noPresets = true, tabs = {mini,area}, options = options,
     }))
@@ -258,6 +262,7 @@ local function mergeChests(live, design, includeGather, context, offFloor)
     for i = #live, 1, -1 do
         local row = live[i]
         row.medalCheckKey,row.pendingMedal,row.medalEncounter=nil,nil,nil
+        row.potLoot=nil
         -- A live row from the HUD may predate the area-map actor scan.
         if removed[row.placementId or row.id] then
             table.remove(live,i)
@@ -266,6 +271,7 @@ local function mergeChests(live, design, includeGather, context, offFloor)
             if info then
                 local key = row.placementId
                 local opened, reward, choice = isChestOpened(info.dynamic and "random" or "fixed", key)
+                if row.sprite=="pot" then row.potLoot=potLoot.confirmed(info,reward,choice) end
                 local disguised
                 local hidden = opened == true
                 if not hidden and info.mimicIndices and choice ~= nil and fullChests.isMimic(key,context,choice) then
@@ -452,7 +458,7 @@ local function fieldBoxes(context, key)
     for _, row in ipairs(src.rows) do
         if row.kind=="chest" then fullChests.observeLivePickup(context,row) end
         if row.kind == "chest" or row.kind=="gather" then
-            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medalOnly=row.medalOnly,sprite=row.sprite,
+            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medalOnly=row.medalOnly,sprite=row.sprite,potGlow=row.potGlow,
                 x=row.x, y=row.y, z=row.z, sheetKey=key}
             boxes[#boxes+1] = box
         end
@@ -517,6 +523,7 @@ local function updateFullMap()
             fullRows=mergeChests(live,fullRows,true,context,offFloor)
             rememberPickups(context,fullRows)
         end
+        if areaMask.lootPotsOnly then potLoot.filter(context,fullRows) end
         medalSummary=checks.finish(context,fullRows,offFloor)
         traceChests(context,fullRows)
         fullRows=visibleRows(fullRows,areaMask,mode)
@@ -551,12 +558,18 @@ local function updateFullMap()
     end
 end
 
-hub.onApply(function(values, active)
-    if locale.set(values.language) then
-        registerMenu()
-        miniStatus, fullStatus, publishedStatus = nil, nil, nil
-        fullRetry = 0
-    end
+local function refreshLanguage()
+    registerMenu()
+    miniStatus, fullStatus, publishedStatus = nil, nil, nil
+    fullRetry = 0
+end
+
+hub.onApply(function(values, active, changed, first)
+    if locale.apply(values.language, changed, first) then refreshLanguage() end
+    -- Language is independent of the in-session F7 filter. Full applies
+    -- and changes to map options still restore the configured category.
+    local languageOnly = not first and active == enabled and changed
+        and #changed == 1 and changed[1] == "language"
     enabled, zoom = active, values.zoom
     if not active then fieldLocation=nil end
     fieldSnapshot=nil
@@ -565,7 +578,8 @@ hub.onApply(function(values, active)
     miniMask,areaMask=mask(values,false),mask(values,true)
     chests=miniMask.chests or miniMask.wood or miniMask.medals
     gather=miniMask.gather or miniMask.containers or miniMask.medals
-    mode,nextFullSnapshot=openingMode(),0
+    if not languageOnly then mode=openingMode() end
+    nextFullSnapshot=0
     dirty, nextSnapshot, untilRetry = true, 0, 0
     local showOnMap = active and (areaMask.chests or areaMask.wood or areaMask.gather or areaMask.containers or areaMask.medals)
     if not active or (not chests and not showOnMap) then mimics.resetScout() end
@@ -664,6 +678,10 @@ local function update()
         end
         filteredByFloor = filterMinimapFloor(records, context)
         rememberPickups(context,records)
+        if miniMask.lootPotsOnly then
+            local hidden=potLoot.filter(context,records)
+            observe("pot-filter",string.format("sheet=%s hidden=%d",tostring(context.sheetKey),hidden))
+        end
         checks.finish(context,records)
         records=visibleRows(records,miniMask,"configured")
         lastMiniSheet, lastMiniRow, lastMiniId = context.sheetKey, context.sheetRow, context.mapId
@@ -697,6 +715,7 @@ end
 -- heavier map work run independently of frame rate.
 local function heartbeat()
     hub.tick()
+    if locale.poll() then refreshLanguage() end
     local c = motionContext
     if c then
         local ok, moved = pcall(view.updatePose,c)
@@ -767,4 +786,4 @@ LoopInGameThreadWithDelay(50, function()
     end
     return false
 end)
-print("[MinimapExplorer] 1.0.5 build 018 loaded.\n")
+print("[MinimapExplorer] 1.0.9 build 022 loaded.\n")

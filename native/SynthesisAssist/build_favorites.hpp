@@ -14,8 +14,8 @@ bool setBuildFavorite(Ptr object) {
 }
 
 template<class ActiveSave>
-bool favoriteBuild(std::string_view request,const RosterProof& last,ActiveSave currentSave,
-                   Ptr base,LevelFor getLevel,TextFor kind,TextFor skill) {
+bool verifiedBuildMember(std::string_view request,const RosterProof& last,ActiveSave currentSave,
+                         Ptr base,LevelFor getLevel,TextFor kind,TextFor skill,Ptr& live) {
     if (request.size()>4096 || !last.save || !last.sentinel || currentSave()!=last.save) return false;
     auto token=[&](U64& value) {
         auto end=request.find('\t');
@@ -50,5 +50,15 @@ bool favoriteBuild(std::string_view request,const RosterProof& last,ActiveSave c
         !read(object+0x70,liveId) || liveId!=uid ||
         !read(object+0x118,pedigree) || pedigree!=refs[1] || !read(pedigree,parents) ||
         parents[0]!=refs[2] || parents[1]!=refs[3]) return false;
-    return setBuildFavorite(object);
+    if (it->second.traits.empty() || liveBuildTraits(object,refs)!=it->second.traits) return false;
+    live=object;
+    return true;
+}
+
+template<class ActiveSave>
+bool favoriteBuild(std::string_view request,const RosterProof& last,ActiveSave currentSave,
+                   Ptr base,LevelFor getLevel,TextFor kind,TextFor skill) {
+    Ptr live=0;
+    return verifiedBuildMember(request,last,currentSave,base,getLevel,kind,skill,live) &&
+        setBuildFavorite(live);
 }

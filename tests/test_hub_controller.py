@@ -17,6 +17,8 @@ class HubController(unittest.TestCase):
     def open_menu(self, name, code, shared=False):
         scripts = Path(HUB).resolve()
         modules = ("menu", "ui", "model", "pad", "format")
+        if (scripts / "mh/display_language.lua").is_file():
+            modules += ("display_language", "display_text", "game_language")
         vm = boot(MODS / name)
         # Lua's Windows fopen may not handle a non-ASCII installation path.
         preload = vm.eval("function(k,src) package.preload[k]=assert(load(src,'@'..k)) end")
@@ -33,6 +35,7 @@ class HubController(unittest.TestCase):
         vm.globals().roomSource = (MODS / "SynthesisAssist/Scripts/room_view.lua").read_text("utf-8")
         vm.globals().actionSource = (MODS / "SynthesisAssist/Scripts/mating_actions.lua").read_text("utf-8")
         vm.globals().testSharedPad = shared
+        vm.globals().hasTabAliases = "localizedTabs" in (scripts / "mh/model.lua").read_text("utf-8-sig")
         return vm.execute((FIXTURES / "hub_controller.lua").read_text(encoding="utf-8"))
 
     def exercise(self, name):
@@ -116,8 +119,8 @@ class HubController(unittest.TestCase):
                 for reader in readers:
                     reader(mask)
 
-        def tap(mask):
-            sample(mask)
+        def tap(mask, frames=5):
+            sample(mask, frames)
             sample(0, 12)
 
         sample(0, 12)
@@ -126,7 +129,7 @@ class HubController(unittest.TestCase):
 
     def test_shared_pad_only_drives_the_front_menu(self):
         synth, hub, tap = self.shared_pad()
-        tap(0x40)  # L3
+        tap(0x40, 64)  # Even a full L3 hold belongs to the Hub.
         tap(0x1000)  # A opens Game Pace
         tap(0x1000)  # A toggles Game Pace in the temporary store
         self.assertFalse(hub.active())
@@ -135,6 +138,8 @@ class HubController(unittest.TestCase):
         tap(0x2000)  # B closes the Hub
         self.assertFalse(hub.open())
         tap(0x40)
+        self.assertTrue(synth.vm.eval("starts==0 and not ui"))
+        tap(0x40, 64)
         self.assertTrue(synth.vm.eval("starts==2 and ui.model.screen=='preview' and #events==0 and backupGates==0"))
 
     def test_hub_back_release_does_not_stop_an_underlying_batch(self):

@@ -36,7 +36,8 @@ class WorkshopGuideTests(unittest.TestCase):
                 assert(not starts[intro],code..' duplicate localized introduction')
                 starts[intro]=true
                 for i,row in ipairs(m.rows) do
-                    assert(row.id==ids[i] and row.label==row.heading and #row.sections==3,code)
+                    local count=row.id=='builds' and 6 or row.id=='gamepad' and 4 or 3
+                    assert(row.id==ids[i] and row.label==row.heading and #row.sections==count,code)
                     assert(L.readableName(row.label) and utf8.len(row.label)<=26,code..' '..row.label)
                     for _,section in ipairs(row.sections) do
                         assert(section.role=='value' and L.readableName(section.label),code)
@@ -49,7 +50,17 @@ class WorkshopGuideTests(unittest.TestCase):
                 end
                 local start=m.rows[1].sections
                 local plus=require('priority_view').options().enhancement
-                assert(m.rows[2].sections[3].text:find(plus.help,1,true),code)
+                local words=require('reserve_controls').words()
+                local rules=m.rows[2].sections
+                assert(rules[1].text:find(require('priority_view').plusCheckboxHelp(),1,true),code)
+                for _,hint in ipairs({words[2],words[6],words[7],words[8],plus.help}) do
+                    assert(rules[3].text:find(hint,1,true),code..' '..hint)
+                end
+                local reserves=m.rows[4].sections
+                local prefix=words[1]..' → '
+                assert(reserves[1].label:find(prefix..words[5],1,true),code)
+                assert(reserves[3].text:find(prefix..L.t('已锁亲本','Locked parents'),1,true),code)
+                assert(m.rows[5].sections[2].text:find(prefix..L.t('毕业和图鉴预留','Build & dex reserves'),1,true),code)
                 assert(start[1].label:find('F6',1,true),code)
                 assert(start[3].label=='F9 · '..L.t('核对所选配对','Review selected pairs'),code)
                 assert(m.rows[3].sections[3].label:find('F2',1,true),code)
@@ -80,8 +91,55 @@ class WorkshopGuideTests(unittest.TestCase):
                 assert(pairs:find(L.t("怪物路线","Monster routes"),1,true),code)
                 assert(pairs:find(tips.action("facet_monsterRoute","preview"),1,true),code)
                 local gamepad=rows[8].sections
-                assert(pad.description():match('1[.,]2') and gamepad[1].text:match('1[.,]2'),code)
+                for _,hint in ipairs({pad.description(),gamepad[1].text,setup,rows[5].sections[3].text}) do
+                    assert(hint:find('L3',1,true) and hint:match('L3.-1[^.,%d]'),code..' '..hint)
+                    assert(not hint:match('[01][.,][82]'),code..' '..hint)
+                end
                 assert(gamepad[3].text:find('B',1,true) and pad.legend('number'):find('A/B',1,true),code)
+            end
+        """)
+
+    def test_field_task_shortcuts_share_the_saved_setting_and_follow_the_keyboard_binding(self):
+        self.lua.execute("""
+            local pad=require('pad_copy')
+            local seen={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                L.setKeys('F6','F5')
+                local original=pad.fieldHelp()
+                assert(original:find('F6',1,true) and not seen[original],code)
+                seen[original]=true
+                L.setKeys('Num 3','Pause')
+                local help=pad.fieldHelp()
+                local rows=G.model('gamepad').rows
+                local field=rows[8].sections[4]
+                assert(field.label==L.t('抓怪指引','Scouting guide') and field.text==help,code)
+                assert(rows[5].sections[3].text:find(help,1,true),code)
+                assert(not help:find('F6',1,true) and help:match('L3.-1[^.,%d]'),code)
+                for _,key in ipairs({'L3','F2','F4','Num 3','PgUp','PgDn'}) do
+                    assert(help:find(key,1,true),code..' '..key)
+                end
+                local _,count=rows[8].sections[1].text:gsub('L3','')
+                assert(count==2,code)
+                if code=='zh-Hans' then
+                    assert(help:find('保存到 F4',1,true) and help:find('键盘按 Num 3',1,true),code)
+                end
+            end
+        """)
+
+    def test_review_explains_both_columns_and_localizes_each_empty_state(self):
+        self.lua.execute("""
+            local seen={}
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local info=G.model('review').rows[6].sections[1].text
+                assert(info:find('+',1,true) and info:find('−',1,true) and info:find('SP',1,true),code)
+                local up=L.t('本批没有净新增的技能。','No net talent gains in this batch.')
+                local down=L.t('本批没有净减少的技能。','No net talent losses in this batch.')
+                for _,line in ipairs({up,down}) do
+                    assert(L.readableName(line) and not seen[line],code..' '..line)
+                    seen[line]=true
+                end
             end
         """)
 
@@ -105,6 +163,11 @@ class WorkshopGuideTests(unittest.TestCase):
                 assert(s[2].label:find('Num 3',1,true) and s[2].text:find('F9',1,true),code)
                 assert(s[3].text:find('+100',1,true),code)
                 local fields=require('wanted_view').controls({wantedEnabled=true}).fields
+                local labels={}
+                for _,field in ipairs(fields) do labels[field.id]=field.label end
+                assert(s[4].label==labels.buildTrain and #s[4].text>0,code)
+                local l=require('training_text').words()
+                assert(s[5].label==l.open and s[5].text:find(l.pointHelp,1,true) and s[5].text:find('Num 3',1,true),code)
                 local fromSettings=G.model('monsterSettings')
                 assert(fromSettings.selectedId=='monsters',code)
                 for _,row in ipairs(fromSettings.rows) do
@@ -112,7 +175,7 @@ class WorkshopGuideTests(unittest.TestCase):
                         assert(row.label==L.t('图鉴目标','Monsterpedia goals'),code)
                         assert(row.sections[1].text:find(fields[1].label,1,true),code)
                         assert(row.sections[1].text:find(fields[2].label,1,true),code)
-                        assert(row.sections[1].text:find(fields[4].label,1,true),code)
+                        assert(row.sections[1].text:find(labels.monsterConsent,1,true),code)
                         assert(row.sections[1].text:find(L.t('只考虑两条技能树','Exactly two talent trees'),1,true),code)
                         local goals=row.sections[2].text
                         assert(goals:find(L.t('全部评级','All ranks'),1,true),code)
@@ -120,7 +183,7 @@ class WorkshopGuideTests(unittest.TestCase):
                         assert(row.sections[3].text:find('7') and row.sections[3].text:find('2'),code)
                     end
                 end
-                assert(s[3].text:find(fields[3].label,1,true),code)
+                assert(s[3].text:find(labels.buildMaxPlus,1,true),code)
             end
         """)
 
@@ -128,8 +191,8 @@ class WorkshopGuideTests(unittest.TestCase):
         self.lua.execute("""
             local sources={preview='start',status='start',unknown='start',settings='rules',
                 goals='goals',route='goals',quotas='reserves',['quota-12']='reserves',
-                locks='reserves',wanted='monsters',wantedDone='monsters',
-                routeReserves='monsters',monsterSettings='monsters',
+                reserves='reserves',locks='reserves',wanted='monsters',wantedDone='monsters',
+                routeReserves='reserves',monsterSettings='monsters',
                 confirm='review',review='review',recovery='recovery',gamepad='gamepad',builds='builds'}
             for source,id in pairs(sources) do
                 local calls=0

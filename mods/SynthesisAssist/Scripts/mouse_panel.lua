@@ -54,14 +54,15 @@ function M.dragWindow(start,dx,dy,horizontal,vertical)
 end
 
 function M.adaptive(model)
-    return model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
+    return model.screen=="completed" or model.screen=="trainingItems" or model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
         or (model.screen=="builds" and model.queryable)
 end
 
 -- Keep the same list area for every filter, including zero matches. Otherwise
 -- switching back to a long list briefly paints the estimated number of rows.
 function M.fixedPager(model)
-    return model.skillCostFilter or (model.roomyPairs and model.facets~=nil)
+    return model.screen=="completed" or model.screen=="trainingItems" or model.skillCostFilter or (model.roomyPairs and model.facets~=nil)
+        or (model.screen=="builds" and model.queryable and not model.teamBrowser)
 end
 
 function M.largeReserves(model,height,width)
@@ -72,20 +73,20 @@ function M.goalHint(model,height)
     return model.reserveCards or height>=480
 end
 
--- All three Monsterpedia lists have the same fixed chrome. Short windows
--- trade the bottom hint for the rank strip so two rows always fit.
-function M.goalPitch(model,height,facet)
+-- The viewport sets density once for the whole catalog. A short list must
+-- leave blank space below its last row rather than enlarge the portraits.
+function M.goalPitch(model,height)
     if ((model.screen=="wanted" and model.queryable and model.facets)
-        or (model.screen=="routeReserves" and model.reserveCards and model.rows)) and model.subtabs then
-        local available=height-(height>=600 and 364 or 356)
-        if model.screen=="wanted" and M.goalHint(model,height) then available=available-32 end
-        if model.screen=="wanted" and (facet=="unselected" or facet=="collected") then
-            -- Compact catalog rows have no second line of route progress.
-            local capacity=clamp(math.floor(available/32),2,64)
-            return clamp(math.floor(available/capacity),31,40),capacity
+        or (model.screen=="routeReserves" and model.reserveCards)) and model.subtabs then
+        -- As the frame grows, keep space for the next header size. Otherwise
+        -- the hint at 480 or the larger toolbar at 600 takes a page row back.
+        local available=height>=600 and height-364 or math.min(height-356,600-364)
+        if model.screen=="wanted" then
+            -- The two compact-window rows fit even with the hint hidden.
+            available=math.max(2*40,available-32)
         end
-        local capacity=clamp(math.floor(available/48),2,64)
-        return clamp(math.floor(available/capacity),40,58),capacity
+        local capacity=clamp(math.floor(available/34),2,64)
+        return clamp(math.floor(available/capacity),34,40),capacity
     end
 end
 
@@ -97,7 +98,7 @@ function M.fitRows(state,height,width)
         state.pageCapacity,state.page=math.max(1,#state.model.rows),1
         return
     end
-    local pitch,capacity=M.goalPitch(state.model,height,state.facet)
+    local pitch,capacity=M.goalPitch(state.model,height)
     if pitch then
         if capacity~=state.pageCapacity then
             state.pageCapacity=capacity
@@ -110,7 +111,14 @@ function M.fitRows(state,height,width)
         local m=state.measuredList
         if m and (m.height~=height or m.width~=width) then state.measuredList=nil; m=nil end
         local fallback=state.model.metrics and math.floor((height-302)/40) or math.ceil((height-222)/40)
-        if state.model.roomyPairs then fallback=math.floor((height-351)/52) end
+        if state.model.roomyPairs then
+            local extra=0
+            if width and M.pairToolbar(state.model,width,height) then
+                local summary=M.pairSummaryHeight(state.model,state.pairOptions,height)
+                extra=(state.pairOptions and 33 or 0)+(summary and summary+5 or 0)
+            end
+            fallback=math.floor((height-351-extra)/52)
+        end
         if state.model.queryable then
             -- The second rare-route toggle has a caption above the list.
             local reserve=({wanted=370,goals=392,quotas=366})[state.model.screen] or 366
@@ -292,6 +300,9 @@ function M.saveRules(s,now,flush)
         return false,s.saveError
     end
     s.model.generation=saved.generation
+    if s.model.prioritySwitches then
+        s.model.prioritySwitches=require("reserve_controls").switches(saved)
+    end
     s.savedKey,s.saveDue,s.saveKey,s.saveError=key,nil,nil,nil
     return true
 end
@@ -307,14 +318,26 @@ function M.pairToolbar(model,width,height)
     return model.roomyPairs and model.facets and model.filters and #model.filters==3 and width>=900 and height>=550
 end
 
+-- Keep targeted-search and resume notices visible even while the extra
+-- selection controls are closed. A route already has its own notice.
+function M.pairSummaryHeight(model,open,height)
+    if not model.description or model.description=="" then return end
+    if open or (model.previewNotice and not model.routeNotice) then
+        return height>=600 and 58 or 42
+    end
+end
+
 local function reuseMeasurement(old,model,state)
     if not old or not old.measuredList or #(old.model.actions or {})~=#(model.actions or {}) then return end
     if model.buildSkills and old.model.buildSkills then return old.measuredList end
     if not model.fitPairs or not model.planKey or old.model.planKey~=model.planKey then return end
     local m=old.measuredList
     local function summary(page)
+        if M.pairToolbar(page,m.width,m.height) then
+            local height=M.pairSummaryHeight(page,state.pairOptions,m.height)
+            return (page.routeNotice and "route:" or "toolbar:")..(height or 0)
+        end
         if page.routeNotice then return "route" end
-        if M.pairToolbar(page,m.width,m.height) and not state.pairOptions and not page.previewNotice then return "compact" end
         return page.description
     end
     if #(old.model.filters or {})==#(model.filters or {}) and #(old.model.facets or {})==#(model.facets or {})
@@ -339,6 +362,9 @@ function M.bind(previous, model, dispatch)
         -- its own planKey even when it happens to reuse the first parent.
         state.detailPosition=old.detailPosition
     end
+    if model.justAdded then
+        state.facet,state.query,state.page,state.listPosition="done","",1,nil
+    end
     state.measuredList=reuseMeasurement(old,model,state)
     if not find(model.rows, state.selected) then state.selected=nil end
     -- A drop should leave the next portrait under the cursor, even in a
@@ -355,8 +381,6 @@ function M.bind(previous, model, dispatch)
     -- The goal list is a browser. Adding a goal removes it from the current
     -- filter, but should never send the player to the first row or a new tab.
     if model.screen=="wanted" and model.queryable then
-        if previous and previous.model.screen=="routeReserves" then state.reserveReturn=listMark(previous)
-        elseif old then state.reserveReturn=old.reserveReturn end
         if old then
             state.goalMarks=old.goalMarks
             local row=find(model.rows,state.selected)
@@ -392,13 +416,27 @@ function M.bind(previous, model, dispatch)
     elseif model.screen=="routeReserves" and previous then
         if previous.model.screen=="wanted" and previous.model.queryable then
             state.goalReturn={key=previous.key,mark=listMark(previous),marks=previous.goalMarks,capacity=previous.pageCapacity}
-            if previous.reserveReturn then restoreList(state,previous.reserveReturn) end
         elseif old then state.goalReturn=old.goalReturn end
+        local mark=previous.reserveReturn
+        if mark and model.queryable then
+            restoreList(state,mark)
+            if find(model.facets,mark.facet) then state.facet=mark.facet end
+            M.page(state,state.selected)
+        end
+    end
+    if model.screen=="wanted" or model.screen=="builds" then
+        if previous and previous.model.screen=="routeReserves" then state.reserveReturn=listMark(previous)
+        elseif old then state.reserveReturn=old.reserveReturn end
     end
     if model.priorityOrder then
         local carry=old and old.priorityOrder and model.generation==old.model.generation
         state.priorityOrder=priorities.normalize(carry and old.priorityOrder or model.priorityOrder)
         state.priorityCursor=carry and old.priorityCursor or 1
+        if model.returnPriority then
+            state.rulePage="priorities"
+            state.returnFocus={row="reserveOrder",col=model.returnPriority}
+            if previous and previous.priorityCursor then state.priorityCursor=previous.priorityCursor end
+        end
     end
     -- Preserve the reviewed row while browsing rules or talents. A new search
     -- has a new base table, even when the same parent IDs appear again.
@@ -460,7 +498,8 @@ function M.bind(previous, model, dispatch)
 end
 
 function M.filter(state, query)
-    if not state.model.skillCostFilter then state.measuredList=nil end
+    state.inspectMember,state.buildSection=nil,nil
+    if not M.fixedPager(state.model) then state.measuredList=nil end
     state.pageTurn=nil
     state.query = text(query):match("^%s*(.-)%s*$")
     state.page = 1
@@ -470,6 +509,7 @@ end
 
 function M.facet(state,id)
     if not find(state.model.facets,id) then return end
+    state.inspectMember,state.buildSection=nil,nil
     if not M.fixedPager(state.model) then state.measuredList=nil end
     state.pageTurn=nil
     if state.model.screen=="wanted" and state.model.queryable then
@@ -627,8 +667,16 @@ function M.navigate(state,action)
         for i,r in ipairs(matches) do if r.id==state.selected then index=i; break end end
         index=(index-1+(action=="up" and -1 or 1))%#matches+1
     end
-    state.page=containingPage(starts,index)
-    return matches[index]
+    -- Keep the rendered page and the selected row together. select() ignores
+    -- disabled items, so returning one would strand PgUp/PgDn at that item.
+    local step=action=="up" and -1 or 1
+    for _=1,#matches do
+        if not matches[index].disabled then
+            state.page=containingPage(starts,index)
+            return matches[index]
+        end
+        index=(index-1+step)%#matches+1
+    end
 end
 
 function M.selected(state)
@@ -693,7 +741,8 @@ function M.hasPress(group,isTrue)
     if group.waitForRelease or group.pointerTarget or group.pendingClick then return true end
     for _,b in ipairs(group.buttons or {}) do
         -- IsPressed can lag the completed DownAndUp event by one frame.
-        if not b.finished and (b.pressed or isTrue(function() return (b.latch or b.w):IsPressed() end)) then return true end
+        if not b.ignoreRelease and not b.finished and
+            (b.pressed or isTrue(function() return (b.latch or b.w):IsPressed() end)) then return true end
     end
     return false
 end
@@ -701,6 +750,7 @@ end
 -- A held press belongs to the control that received it, even across a redraw.
 function M.transferPress(previous,group,isTrue)
     if previous and M.hasPress(previous,isTrue) then group.waitForRelease=true end
+    if previous and previous.pointerOutside then group.pointerOutside=true end
 end
 
 function M.cancelPointer(group)
@@ -721,24 +771,49 @@ end
 function M.release(group, isTrue, now, mouseDown, physical)
     -- A controller user can leave the pointer outside the client. Still
     -- drain an old held press so it cannot block gamepad navigation.
-    if physical==-1 and not group.waitForRelease then
+    -- Slate can deliver a late click when focus returns, even if the press
+    -- began outside our window. Drain it until the first neutral sample.
+    -- Keep this flag separate from waitForRelease so the pad stays usable.
+    if physical==-1 then group.pointerOutside=true end
+    if group.pointerOutside and not group.waitForRelease then
         M.cancelPointer(group)
         for _,b in ipairs(group.buttons) do
             takeClick(b.latch)
             b.pressed,b.armed,b.repeated,b.finished=false,false,false,false
+            -- A release from before the window switch can reach Slate
+            -- after the OS already reports neutral. Quarantine only the
+            -- control still holding capture, not the next deliberate click.
+            if physical==0 or physical==nil then
+                b.ignoreRelease=isTrue(function() return (b.latch or b.w):IsPressed() end) or nil
+            end
+        end
+        if physical==0 or physical==nil then
+            group.pointerOutside=nil
+            group.pointerLast=physical
         end
         return
     end
     if group.waitForRelease then
         M.cancelPointer(group)
+        local stableUp=physical==0 and group.sawRelease
+        group.sawRelease=physical==0
         if physical==1 or (physical~=0 and mouseDown and mouseDown()) then return end
         local held=false
         for _,b in ipairs(group.buttons) do
             takeClick(b.latch)
-            if isTrue(function() return (b.latch or b.w):IsPressed() end) then held=true end
+            -- Physical release can arrive before Slate's release. Do not
+            -- replay a cancelled drag as a click on the unlatched button.
+            b.pressed,b.armed,b.repeated,b.finished=false,false,false,false
+            if isTrue(function() return (b.latch or b.w):IsPressed() end) then
+                -- After a lost capture Slate may keep this one widget down
+                -- indefinitely. Two physical up samples unblock the rest of
+                -- the page, but its eventual release must never confirm.
+                if stableUp then b.ignoreRelease=true else held=true end
+            else b.ignoreRelease=nil end
         end
         if not held then
-            group.waitForRelease=nil
+            group.waitForRelease,group.sawRelease=nil,nil
+            if physical~=-1 then group.pointerOutside=nil end
             group.pointerLast=physical
         end
         return
@@ -751,13 +826,18 @@ function M.release(group, isTrue, now, mouseDown, physical)
     for _,b in ipairs(group.buttons) do
         local w=b.latch or b.w
         local completed=takeClick(b.latch)
-        local hovered=b.latch and b.enabled and isTrue(function() return w:IsHovered() end)
-        local pressed=(not b.latch or hovered or b.pressed or b.repeatable)
+        local ignore=b.ignoreRelease
+        if ignore then
+            completed=false
+            if not isTrue(function() return w:IsPressed() end) then b.ignoreRelease=nil end
+        end
+        local hovered=not ignore and b.latch and b.enabled and isTrue(function() return w:IsHovered() end)
+        local pressed=not ignore and (not b.latch or hovered or b.pressed or b.repeatable)
             and isTrue(function() return w:IsPressed() end) or false
         -- Only a fresh down and up on the very same visible navigation
         -- widget can repair a missing Slate click. Give Slate one more tick.
         if physical==1 then b.repairedUntil=nil end
-        if hovered and b.pointerSafe and not b.repeated then
+        if hovered and (b.pointerSafe or b.onMissedClick) and not b.repeated then
             if physical==1 and (previous==0 or target==b) then
                 candidate=candidate or b
             elseif physical==0 and previous==1 and target==b then
@@ -808,6 +888,7 @@ function M.release(group, isTrue, now, mouseDown, physical)
         group.pendingClick=nil
     elseif recovered then
         recovered.repairedUntil=now+.10
+        if recovered.onMissedClick then return recovered.onMissedClick end
         print("[SynthesisAssist] recovered navigation click\n")
         return recovered.onClick
     else

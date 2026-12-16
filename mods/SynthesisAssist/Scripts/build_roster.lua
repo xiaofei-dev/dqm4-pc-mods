@@ -1,20 +1,31 @@
 -- Build slots identify individual monsters. A bestiary entry, a species
 -- count, or an earlier tier of a requested talent cannot satisfy a slot.
 local M={key="@settings.build."}
+local peak=require("build_peak")
 
 -- Keep rank data on the working policy only. F6, F9 and a resumed pair must
 -- use the same native species rank and the enhancement preview's real cap.
 function M.setCaps(p,db)
-    p.buildCaps=nil
-    if p.buildMaxPlus~=true or not next(p.builds or {}) or not (db and db.species) then return end
+    p.buildCaps,p.buildFamilies=nil,nil
+    if not next(p.builds or {}) or not (db and db.species) then return end
     local graph=require("species_route_graph")
     local priorities=require("synthesis_priorities")
-    p.buildCaps={}
+    local families=peak.families(db)
+    -- Migrate old slots on the working copy, never by editing preferences
+    -- during a scan. Unrecognised native kinds must still pass verification.
+    p.builds=M.copy(p.builds)
     for slot,b in pairs(p.builds) do
         local species=db.species[b.species]
         local rank=species and graph.grade(species.rank)
         local cap=priorities.cap(rank)
-        if cap then p.buildCaps[slot]={rank=rank,cap=cap} end
+        if b.focus or families[b.species] or species and species.catalogId or next(families) then
+            b.focus,b.size=peak.default(b,db)
+            p.buildFamilies=families
+        end
+        if cap and (p.buildMaxPlus or b.focus) then
+            p.buildCaps=p.buildCaps or {}
+            p.buildCaps[slot]={rank=rank,cap=cap,key=species.catalogId or b.species}
+        end
     end
 end
 
@@ -40,7 +51,7 @@ end
 -- must not silently discard a user's goals while the catalogue is loading.
 function M.copy(builds,db)
     if type(builds)~="table" then return end
-    local result={}
+    local result,reworking={},{}
     for slot,b in pairs(builds) do
         if math.type(slot)~="integer" or slot<1 or slot>4 or type(b)~="table"
             or not validId(b.species) or (db and not M.playable(db,b.species))
@@ -53,13 +64,34 @@ function M.copy(builds,db)
         end
         if count==0 then return end
         for i=1,count do if not skills[i] then return end end
-        result[slot]={species=b.species,skills=skills}
+        if (b.focus~=nil or b.size~=nil) and (math.type(b.focus)~="integer" or b.focus<1 or b.focus>6
+            or (b.size~="S" and b.size~="L")) then return end
+        local redo
+        if b.redo then
+            if type(b.redo)~="table" or not next(b.redo) then return end
+            redo={}
+            for token,flag in pairs(b.redo) do
+                if type(token)~="string" or #token~=16 or token:find("[^0-9a-f]") or flag~=true then return end
+                redo[token]=true
+            end
+        end
+        if b.rework~=nil then
+            if not (redo and redo[b.rework]) or reworking[b.rework] then return end
+            reworking[b.rework]=true
+        end
+        if b.fresh and (b.rework or not redo or not redo[b.fresh]) then return end
+        result[slot]={species=b.species,skills=skills,focus=b.focus,size=b.size,redo=redo,rework=b.rework,fresh=b.fresh}
     end
     return result
 end
 
-local function matches(b,m)
+local rework=require("build_rework")
+local function matches(b,m,builds,slot)
     if m.kind~=b.species or not m.id then return false end
+    if b.rework then
+        if not rework.matches(b,m) then return false end
+    elseif rework.slot(builds,m) then return false
+    elseif b.redo and m.completed and (not m.completionToken or b.redo[m.completionToken]) then return false end
     for _,id in ipairs(b.skills) do
         local found=false
         for _,s in ipairs(m.skills or {}) do
@@ -70,7 +102,71 @@ local function matches(b,m)
     return true
 end
 
+-- Same talent loadouts may have different optimal lineages. Assign each
+-- individual only once. At four slots a complete assignment has 16 masks.
+local function weighted(builds,monsters,lockCost,previous)
+    -- A finished build must never be reassigned as a parent merely to fill
+    -- two unfinished slots. Reuse already completed UIDs before considering
+    -- books and size, so a new spare cannot acquire a needless permanent lock.
+    local function better(old,matched,completed,strict,n,cost)
+        if not old or matched~=old.matched then return not old or matched>old.matched end
+        if completed~=old.completed then return completed>old.completed end
+        if strict~=old.strict then return strict>old.strict end
+        if n~=old.n then return n>old.n end
+        return cost<old.cost
+    end
+    local states={[0]={cost=0,n=0,matched=0,completed=0,strict=0,ids={}}}
+    local sorted={table.unpack(monsters)}
+    table.sort(sorted,function(a,b) return a.id<b.id end)
+    for _,m in ipairs(sorted) do
+        local costs,checks={},{}
+        for i=1,4 do
+            if builds[i] and matches(builds[i],m,builds,i) then
+                local cost,check=lockCost(m,i)
+                -- nil excludes only this individual/slot combination.
+                if cost~=nil then
+                    checks[i]=check
+                    costs[i]=cost*100-#builds[i].skills*5-(previous and previous[m.id]==i and 1 or 0)
+                end
+            end
+        end
+        if next(costs) then
+            for mask=14,0,-1 do
+                local from=states[mask]
+                if from then
+                    for slot=1,4 do
+                        local nextMask=mask | (1<<(slot-1))
+                        if costs[slot] and mask~=nextMask then
+                            local value=from.cost+costs[slot]
+                            local check=checks[slot]
+                            local matched=from.matched+(check and check.met and 1 or 0)
+                            local completed=from.completed+(m.completed and 1 or 0)
+                            local strict=from.strict+(check and check.strict and 1 or 0)
+                            if better(states[nextMask],matched,completed,strict,from.n+1,value) then
+                                local ids={}
+                                for k,v in pairs(from.ids) do ids[k]=v end
+                                ids[slot]=m.id
+                                states[nextMask]={n=from.n+1,cost=value,matched=matched,completed=completed,strict=strict,ids=ids}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local best,locked=states[0],{}
+    for i=1,15 do
+        local v=states[i]
+        if v and better(best,v.matched,v.completed,v.strict,v.n,v.cost) then best=v end
+    end
+    for slot,uid in pairs(best.ids) do locked[uid]=slot end
+    return best.ids,locked
+end
+
 function M.match(builds,monsters,lockCost,previous)
+    if lockCost then
+        for _,b in pairs(builds or {}) do if b.focus then return weighted(builds,monsters,lockCost,previous) end end
+    end
     local finished,locked,order,candidates={},{},{},{}
     local costs={}
     for slot=1,4 do
@@ -80,9 +176,13 @@ function M.match(builds,monsters,lockCost,previous)
             local ids={}
             candidates[slot]=ids
             for _,m in ipairs(monsters) do
-                if matches(b,m) then
-                    ids[#ids+1]=m.id
-                    costs[m.id]=costs[m.id] or (lockCost and lockCost(m,slot) or 0)
+                if matches(b,m,builds,slot) then
+                    local cost=0
+                    if lockCost then cost=lockCost(m,slot) end
+                    if cost~=nil then
+                        ids[#ids+1]=m.id
+                        costs[m.id]=cost
+                    end
                 end
             end
             -- Stable ties across snapshots with a different paddock order.

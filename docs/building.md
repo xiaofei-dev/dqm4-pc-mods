@@ -15,6 +15,8 @@ For a single mod, add `--mod GamePace`, `--mod MinimapExplorer` or `--mod Synthe
 
 ## Regression tests
 
+For Synthesis Assist UI changes, use the [UI/UX specification (中文)](synthesis-ui-ux.md) and its [acceptance checklist](synthesis-ui-ux.md#13-回归验收). With Mod Hub scripts configured, `test_mouse_panel.py` runs the catalog layout checks against the same mock widgets as the interaction tests. To generate a browsable copy of the specification in `build/`, run `./tools/render_synthesis_ui.ps1` in PowerShell 7.
+
 The workshop icons are included as PNG files. To rebuild the original vector paths, run `node tools/workshop_glyphs.cjs` with Node 22 and sharp 0.35.5. Use `--check` to compare decoded pixels.
 
 Run `python tools/glass_brushes.py` to regenerate the scalable Slate textures and crest before packaging if you edit their design. The mod can use native widget styling when a texture is unavailable.
@@ -29,7 +31,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tools/check_hub_languages.py mods/GamePace mods/MinimapExplorer
 ```
 
-These tests exercise the planning and interface logic with simulated game state. The language check verifies all nine manual choices, the English first launch and independent saved values. The synthesis suite also checks priority permutations, localized catalog IDs and confirmation invalidation. In-game acceptance requires the Steam game, UE4SS, and Mod Hub.
+These tests exercise the planning and interface logic with simulated game state. Language checks cover all nine manual choices, Auto after the game has loaded, independent settings and restarts. The synthesis suite also checks priority permutations, localized catalog IDs and confirmation invalidation. In-game acceptance requires the Steam game, UE4SS, and Mod Hub.
 
 To include the widget and settings integration checks on Windows, point PowerShell to your installed Mod Hub scripts and run:
 

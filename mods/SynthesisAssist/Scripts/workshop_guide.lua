@@ -10,14 +10,14 @@ local source={
     settings="rules",parents="rules",priorities="rules",
     goals="goals",route="goals",skills="goals",
     quotas="reserves",locks="reserves",
-    wanted="monsters",wantedDone="monsters",monsters="monsters",routeReserves="monsters",monsterSettings="monsters",
+    wanted="monsters",wantedDone="monsters",monsters="monsters",routeReserves="reserves",reserves="reserves",monsterSettings="monsters",
     review="review",confirm="review",batchReview="review",recovery="recovery",
 }
 local copy={
     en={
         button="Guide",
         start={"Quick start",
-            "F6 · Find pairs","Leave both parent slots empty and press F6 or L3. You can browse synthesis during the search. The preview opens as soon as the results are ready and both slots are empty. F8 cancels the search.",
+            "F6 · Find pairs","Leave both parent slots empty and press F6 or hold L3 for 1 second. You can browse synthesis during the search. The preview opens as soon as the results are ready and both slots are empty. F8 cancels the search.",
             "Choose pairs","Select a row to check parents and inheritance. Exclude any pairs you want to keep out.",
             "F9 · Review selected pairs","Check the totals. Only the final confirmation starts synthesis and consumes the listed parents."},
         rules={"Pairing rules",
@@ -37,15 +37,15 @@ local copy={
             "Goals and locks","Filter by multiple ranks or reset with “%s”. Choose up to 4 missing species you can breed, from G to X. Each new entry frees its slot. F6 prioritizes X trees and locks them automatically. Lock other trees manually. See “%s” for the purpose of each reservation.",
             "Scouting guide","The 7 gift species and 2 scout-only species show how to get them and cannot be selected as goals. Enable the guide in F4 to see which monsters to scout or train for entries and builds. Each batch lists up to 100 catches."},
         builds={"Monster builds",
-            "Choose a build","In Monsters → Monster builds, pick a species and 1–3 talents per slot. You can duplicate builds. Pick a team under “%s” and use “%s” to replace all 4 slots. Edit them as needed. Set sizes manually.",
-            "F6 · Find pairs","F6 plans Monsterpedia routes first, then builds and cleanup. “Preview builds” checks only build pairs. Review with F9. If a route unlocks your species, scan again after synthesis to check its talents.",
-            "Enhancement and protection","Enable “%s” to keep breeding with the chosen talents up to the rank cap (+100 for X). Otherwise the species and talents suffice. One monster fills one slot. Keep the build to protect it. Assign SP separately."},
+            "Choose a build","In Monsters → Monster builds, select a species and 1–3 talents per slot or duplicate a build. Under “%s”, pick a team. “%s” replaces all 4 slots. Edit each member’s primary stat and size in “%s”. “%s” shows species caps and traits. The slot compares six stats, projected at Lv.1 and measured at Lv.100.",
+            "F6 · Find pairs","F6 plans Monsterpedia routes first, then builds and cleanup. “Preview builds” checks only build pairs. Review with F9. If a route unlocks your species, scan again after synthesis to check its talents. Each slot and plan tree counts remaining syntheses including the current batch. ≈ is an estimate and ≥ a minimum.",
+            "Lineage and protection","“%s” retains the chosen talents. Turn it off to pause both lineage and enhancement. Each slot locks and favorites a separate monster once its species and talents match, the primary stat reaches the best lineage for its species (e.g. 7/7 or 10/10), and enhancement reaches the rank cap (+100 for X). Then use a personality book and adjust size as needed. At Lv.100, rescan and fill gaps with seeds or fruit. No more synthesis is needed."},
         review={"Review and backup",
-            "Net changes","Gains and losses cancel across selected pairs. Gaining 4 copies and losing 5 shows a loss of 1.",
+            "Net changes","Both + and − columns stay visible even at zero. The same talent gained 4 times and lost 5 times shows a net loss of 1. SP filters keep warnings about spending reserved talents visible.",
             "Inspect a talent","Select a talent to see every contributing pair. Exclude unwanted pairs and check the revised totals.",
             "Save in game first","Auto backup is on by default. Each batch copies the last save on disk and replaces latest.zip after verification. If backup fails, no SP or parents are spent. Turn it off in F4 to keep the old backup without creating a new one."},
         gamepad={"Gamepad",
-            "L3 · Open and navigate","With both parent slots empty, center both sticks. Press L3 alone and release within 1.2 seconds. LB/RB switch tabs and LT/RT switch subtabs. Move with the D-pad or left stick. Scroll details with the right stick.",
+            "L3 · Open and navigate","With both parent slots empty, center the sticks and hold only L3 for 1 second to search. Release and tap L3 again to cancel. LB/RB switch tabs and LT/RT switch subtabs. Move with the D-pad or left stick. Scroll details with the right stick.",
             "Choose and review","A activates a control. X toggles a pair, Y shows or hides tips, View opens the guide and Menu reviews selected pairs. For a risky action, select Confirm, then press A separately. Holding A never repeats it. B goes back or stops remaining pairs.",
             "Numbers and search","Press A on a number, adjust by 1 with left or right, then press A or B to finish. Use -10 or +10 for larger steps. Press A in the search box to type. On Steam Deck, Steam+X opens the keyboard."},
         recovery={"Last batch",
@@ -56,7 +56,7 @@ local copy={
     ["zh-Hans"]={
         button="使用说明",
         start={"快速上手",
-            "F6 · 搜索配对","在普通配种的空白选亲页按 F6 或 L3 后台搜索。搜索时可以继续浏览合成界面。完成后，两个亲本栏都空着时自动显示预览。按 F8 取消搜索。",
+            "F6 · 搜索配对","在普通配种的空白选亲页按 F6 或单独长按 L3 满 1 秒，开始后台搜索。搜索时可以继续浏览合成界面。完成后，两个亲本栏都空着时自动显示预览。按 F8 取消搜索。",
             "挑选配对","点一行查看亲本和继承技能。不想合成的配对，点「排除」。",
             "F9 · 核对所选配对","查看整批变化。只有点击「确认并开始合成」后，才会开始合成并消耗列出的亲本。"},
         rules={"配对规则",
@@ -76,15 +76,15 @@ local copy={
             "选择目标与锁定","评级可以多选，点「%s」重置。从 G 到 X 最多选 4 种可合成的未获得怪物，登记后腾出名额。F6 扫描时优先安排 X 级并自动锁定整棵树，其他评级可手动锁定。在「%s」查看每只怪物的预留用途。",
             "抓怪指引","7 种赠送怪物和 2 种只能捕获的怪物仅显示获取提示，无法选为合成目标。在 F4 开启常驻指引，合并查看图鉴和毕业制作需要捕获或练级的怪物。每批最多列出 100 只要抓的怪物。"},
         builds={"毕业制作",
-            "选择队伍或自选","在「怪物 → 毕业制作」为每槽选一种怪物和 1 至 3 条技能，可复制方案。也可在下方「%s」选队，点「%s」替换全部 4 个槽位。套用后仍可修改，体型需手动调整。",
-            "F6 · 搜索配对","F6 先排图鉴，再排毕业制作和清理。「预览制作」仅勾选毕业配对。按 F9 核对。本批图鉴会产出同种怪物时，先开图鉴，合成后重扫，再按实际技能继续制作。",
-            "强化与成品保护","开启「%s」后，保留指定技能继续合成至评级上限，X 级为 +100。关闭时只核对种类和技能。每只怪物只占一槽，保留方案即可保护成品。技能点需另行分配。"},
+            "选择队伍或自选","在「怪物 → 毕业制作」每槽选一种怪物和 1 至 3 条技能，支持复制。在「%s」选队后点「%s」可替换全部 4 槽。套用后在「%s」逐只调整血统主属性和体型。「%s」可查种族上限和特性。槽位内的六维对比在 Lv.1 预测、Lv.100 实测。",
+            "F6 · 搜索配对","F6 先排图鉴，再排毕业制作和清理。「预览制作」仅勾选毕业配对。按 F9 核对。本批图鉴会产出同种怪物时，先开图鉴，合成后重扫，再按实际技能继续制作。 槽位和方案树的剩余次数含本批合成。≈ 表示估算，≥ 表示至少还需的次数。",
+            "血统与成品保护","「%s」会保留目标技能，关闭后暂停血统和强化合成。每槽独占一只。种类与技能匹配、主属性血统达到该种族可配出的上限（如 7/7 或 10/10）、强化达到评级上限（X 级 +100）即锁定并自动加入喜爱。之后按提示用性格书、调体型，练到 Lv.100 后重扫，用种子或果实补足差值，无需为此合成。"},
         review={"核对与备份",
-            "查看净变化","整批所选配对的增减会相抵。例如同一技能增加 4 份、减少 5 份，汇总显示减少 1 份。",
+            "查看净变化","增加（+）和减少（−）两栏固定显示，数量为 0 时也保留。同一技能增加 4 份、减少 5 份，汇总为净减少 1 份。切换 SP 筛选时，动用预留的提醒始终可见。",
             "追查技能变化","点技能可查看所有增加和减少它的配对。排除不想做的配对后，再核对新总数。",
             "先在游戏内存档","自动备份默认开启。每批合成前会备份最近写入磁盘的存档，校验通过后替换 latest.zip。备份失败时会停止，不消耗技能点或亲本。在 F4 中关闭后不再新建备份，已有备份会保留。"},
         gamepad={"手柄操作",
-            "L3 · 打开与导航","选亲页两栏都空着时，让摇杆回中，单独按下左摇杆（L3）并在 1.2 秒内松开。 LB/RB 切换主分类，LT/RT 切换子分类。用十字键或左摇杆移动，右摇杆滚动详情。",
+            "L3 · 打开与导航","两个亲本栏都空着时，让摇杆回中，单独长按 L3 满 1 秒开始搜索。松开后再短按 L3 可取消搜索。 LB/RB 切换主分类，LT/RT 切换子分类。用十字键或左摇杆移动，右摇杆滚动详情。",
             "选择与核对","A 操作，X 切换配对勾选，Y 显示或隐藏提示，View 打开使用说明，Menu 核对所选配对。涉及消耗等操作时，先选中确认按钮，再单独按一次 A。长按不会重复确认。B 返回，合成中按 B 停止后续配对。",
             "数字与搜索","选中数字框后按 A，左右每次调整 1，按 A 或 B 结束编辑。也可以直接选 -10 或 +10。选中搜索框后按 A 输入。Steam Deck 上按 Steam+X 调出键盘。"},
         recovery={"上次批次",
@@ -95,7 +95,7 @@ local copy={
     ["zh-Hant"]={
         button="使用說明",
         start={"快速上手",
-            "F6 · 搜尋配對","在一般配種的空白選親頁按 F6 或 L3 在背景搜尋。搜尋時可以繼續瀏覽合成畫面。完成後，兩個親本欄都空著時自動顯示預覽。按 F8 取消搜尋。",
+            "F6 · 搜尋配對","在一般配種的空白選親頁按 F6 或單獨長按 L3 滿 1 秒，開始背景搜尋。搜尋時可以繼續瀏覽合成畫面。完成後，兩個親本欄都空著時自動顯示預覽。按 F8 取消搜尋。",
             "挑選配對","點選一列查看親本與繼承技能。不想合成的配對，請點「排除」。",
             "F9 · 核對所選配對","查看整批變化。只有按下「確認並開始合成」後，才會開始合成並消耗列出的親本。"},
         rules={"配對規則",
@@ -115,15 +115,15 @@ local copy={
             "選擇目標與鎖定","評級可多選，選「%s」重設。從 G 到 X 最多選 4 種可合成的未取得怪物，登錄後騰出名額。F6 掃描時優先安排 X 級並自動鎖定整棵樹，其他評級可手動鎖定。在「%s」查看每隻怪物的預留用途。",
             "抓怪指引","7 種贈送怪物和 2 種只能捕獲的怪物僅顯示取得提示，無法選為合成目標。在 F4 開啟常駐指引，合併查看圖鑑和畢業製作需要捕獲或練級的怪物。每批最多列出 100 隻要抓的怪物。"},
         builds={"畢業製作",
-            "選擇隊伍或自選","在「怪物 → 畢業製作」為每個欄位選一種怪物和 1 至 3 條技能，可複製方案。也可在下方「%s」選隊，按「%s」取代全部 4 個欄位。套用後仍可修改，體型需手動調整。",
-            "F6 · 搜尋配對","F6 先排圖鑑，再排畢業製作和清理。「預覽製作」僅勾選畢業配對。按 F9 核對。本批圖鑑會產出同種怪物時，先開圖鑑，合成後重新掃描，再按實際技能繼續製作。",
-            "強化與成品保護","開啟「%s」後，保留指定技能繼續合成至評級上限，X 級為 +100。關閉時只核對種類和技能。每隻怪物只占一個欄位，保留方案即可保護成品。技能點需另行分配。"},
+            "選擇隊伍或自選","在「怪物 → 畢業製作」每個欄位選一種怪物和 1 至 3 條技能，可複製方案。在「%s」選隊後按「%s」可取代全部 4 個欄位。套用後在「%s」逐隻調整血統主屬性和體型。「%s」可查種族上限和特性。欄位內的六項能力比較在 Lv.1 預測、Lv.100 實測。",
+            "F6 · 搜尋配對","F6 先排圖鑑，再排畢業製作和清理。「預覽製作」僅勾選畢業配對。按 F9 核對。本批圖鑑會產出同種怪物時，先開圖鑑，合成後重新掃描，再按實際技能繼續製作。 欄位與方案樹的剩餘次數包含本批合成。≈ 表示預估，≥ 表示至少還需的次數。",
+            "血統與成品保護","「%s」會保留目標技能，關閉後暫停血統與強化合成。每個欄位各占一隻。種類與技能符合、主屬性血統達到該種族可配出的上限（如 7/7 或 10/10）、強化達到評級上限（X 級 +100）即鎖定並自動加入最愛。之後依提示使用性格書、調整體型，練到 Lv.100 後重新掃描，用種子或果實補足差額，無需再次合成。"},
         review={"核對與備份",
-            "查看淨變化","整批所選配對的增減會互相抵銷。例如同一技能增加 4 份、減少 5 份，總計顯示減少 1 份。",
+            "查看淨變化","增加（+）和減少（−）兩欄固定顯示，數量為 0 時也保留。同一技能增加 4 份、減少 5 份，合計為淨減少 1 份。切換 SP 篩選時，動用預留的提醒始終可見。",
             "追查技能變化","點選技能可查看所有增加和減少該技能的配對。排除不想做的配對後，再核對新總數。",
             "先在遊戲內存檔","自動備份預設開啟。每批合成前會備份最近一次寫入磁碟的存檔，驗證通過後取代 latest.zip。備份失敗時會停止，不消耗技能點數或親本。在 F4 中關閉後不再建立新備份，並保留現有備份。"},
         gamepad={"手把操作",
-            "L3 · 開啟與導覽","選親頁兩欄都空著時，讓搖桿回到中央，單獨按下左搖桿（L3）並在 1.2 秒內放開。 LB/RB 切換主分類，LT/RT 切換子分類。用方向鍵或左搖桿移動，右搖桿捲動詳細內容。",
+            "L3 · 開啟與導覽","兩個親本欄都空著時，讓搖桿回到中央，單獨長按 L3 滿 1 秒開始搜尋。放開後再短按 L3 可取消搜尋。 LB/RB 切換主分類，LT/RT 切換子分類。用方向鍵或左搖桿移動，右搖桿捲動詳細內容。",
             "選擇與核對","A 執行操作，X 切換配對勾選，Y 顯示或隱藏提示，View 開啟使用說明，Menu 核對所選配對。涉及消耗等操作時，先選取確認按鈕，再單獨按一次 A。長按不會重複確認。B 返回，合成時按 B 可停止後續配對。",
             "數字與搜尋","選取數字欄位後按 A，左右每次調整 1，按 A 或 B 結束編輯。也可直接選 -10 或 +10。選取搜尋欄後按 A 輸入。使用 Steam Deck 時，按 Steam+X 叫出鍵盤。"},
         recovery={"上次批次",
@@ -134,7 +134,7 @@ local copy={
     ja={
         button="使い方",
         start={"はじめに",
-            "F6 · 組み合わせを探す","通常配合で両親の枠を空けて F6 または L3 で検索します。検索中も配合画面を操作できます。完了すると両枠が空いた親選択画面で候補を自動表示します。F8 で中止します。",
+            "F6 · 組み合わせを探す","通常配合で両親の枠を空けて F6 を押すか、L3 を 1 秒間押し込むと検索します。検索中も配合画面を操作できます。完了すると両枠が空いた親選択画面で候補を自動表示します。F8 で中止します。",
             "組み合わせを選ぶ","行を選ぶと親と引き継ぐスキルが表示されます。配合したくない組は除外してください。",
             "F9 · 選択したペアを確認","全体の変化を確認します。最後に開始を決定すると、表示された親を使って配合が始まります。"},
         rules={"配合ルール",
@@ -154,15 +154,15 @@ local copy={
             "目標の選択とロック","ランクは複数選択でき、「%s」で絞り込みを解除します。G～Xの配合できる未登録種を最大4種選びます。登録後は枠が空きます。F6 で検索するとXランクを優先し、ツリー全体を自動ロックします。他のランクは手動でロックできます。「%s」で各個体の用途を確認できます。",
             "スカウトガイド","プレゼント限定の7種とスカウト限定の2種は入手方法のみ表示され、配合目標には選べません。F4 で常時表示を有効にすると、図鑑と育成プランに必要なスカウトやレベル上げの対象をまとめて確認できます。スカウトは1回に最大100体まで表示します。"},
         builds={"育成プラン",
-            "プランを選ぶ","「モンスター → 育成プラン」で種族とスキルを1～3個選びます。複製もできます。下の「%s」で選び「%s」を押すと全4枠を置き換えます。適用後も編集できます。サイズは手動で調整してください。",
-            "F6 · ペアを検索","F6 は図鑑、育成、整理の順に計画します。「プランを確認」では育成用のペアだけを選択します。F9 で確認します。同じ種族を図鑑に登録する場合は、配合後に再検索してスキルを確認します。",
-            "強化と保護","「%s」をオンにすると指定スキルを残してランクの上限（Xは+100）まで配合します。オフなら種族とスキルの一致で完成です。1体で1枠を満たし、プランを残すと保護されます。スキルポイントは別途割り振ってください。"},
+            "プランを選ぶ","「モンスター → 育成プラン」で種族とスキルを1～3個選ぶか、プランを複製します。「%s」から選び「%s」で全4枠を置き換えます。「%s」で各枠の血統を伸ばす能力とサイズを変更できます。「%s」で種族上限と特性を確認できます。各枠で6能力のLv.1時の予測とLv.100時の実測を確認できます。",
+            "F6 · ペアを検索","F6 は図鑑、育成、整理の順に計画します。「プランを確認」では育成用のペアだけを選択します。F9 で確認します。同じ種族を図鑑に登録する場合は、配合後に再検索してスキルを確認します。 各枠とプランツリーの残り配合回数には今回分を含みます。≈ は目安、≥ は最低回数です。",
+            "血統と保護","「%s」は指定スキルを残します。オフにすると血統とプラス値を伸ばす配合を停止します。種族とスキルが一致し、目標能力の血統がその種族で可能な最高点（例 7/7、10/10）、プラス値がランク上限（Xは+100）に達すると、各枠に別々の個体を確保してお気に入りに登録します。必要に応じて性格の本を使い、サイズを調整します。Lv.100で再確認し、種や木の実で不足分を補えば再配合は不要です。"},
         review={"確認とバックアップ",
-            "差し引きの変化","選んだ組全体で増減を相殺します。同じスキルが 4 増え、5 減った場合は 1 減と表示されます。",
+            "差し引きの変化","増加（+）と減少（−）の両列は 0 件でも表示されます。同じスキルが 4 増え、5 減ると差し引き 1 減です。SP で絞り込んでも確保したスキルを使う警告は残ります。",
             "内訳を見る","スキルを選ぶと増減に関わるすべての組が表示されます。不要な組を除外して合計を確認してください。",
             "先にゲーム内でセーブ","自動バックアップは初期設定でオンです。配合前にディスク上の最新のセーブデータをコピーし、検証後に latest.zip を置き換えます。失敗時はSPや親を消費する前に停止します。F4でオフにすると新しいバックアップは作成せず、既存のものを残します。"},
         gamepad={"コントローラー操作",
-            "L3 · 起動と移動","親の両枠を空け、スティックを中央に戻し、L3 だけを押し込んで 1.2 秒以内に離します。 LB/RBでタブ、LT/RTでサブタブを切り替えます。方向キーか左スティックで移動し、右スティックで詳細をスクロールします。",
+            "L3 · 起動と移動","親の両枠を空け、スティックを中央に戻し、L3 だけを 1 秒間押し込むと検索を開始します。一度離してから L3 を短く押すと中止します。 LB/RBでタブ、LT/RTでサブタブを切り替えます。方向キーか左スティックで移動し、右スティックで詳細をスクロールします。",
             "選択と確認","Aで決定、Xでペアの選択を切り替えます。Yでヒントを表示・非表示にし、Viewでガイドを開き、Menuで選んだペアを確認します。親を消費する操作などは、確認ボタンを選んでから改めてAを押します。長押しでは繰り返しません。Bで戻り、配合中は残りのペアを停止します。",
             "数値と検索","数値欄で A を押し、左右で 1 ずつ調整し、A か B で編集を終えます。-10 と +10 も選べます。検索欄で A を押すと入力できます。Steam Deck では Steam+X でキーボードを開きます。"},
         recovery={"前回の一括配合",
@@ -173,7 +173,7 @@ local copy={
     ko={
         button="사용법",
         start={"시작하기",
-            "F6 · 배합 검색","일반 배합에서 부모 두 칸을 비우고 F6 키나 L3으로 검색하세요. 검색 중에도 배합 화면을 사용할 수 있습니다. 검색이 끝나면 두 칸이 빈 부모 선택 화면에서 미리보기가 자동으로 열립니다. F8 키로 취소하세요.",
+            "F6 · 배합 검색","일반 배합에서 부모 두 칸을 비우고 F6 키를 누르거나 L3을 1초간 길게 눌러 검색하세요. 검색 중에도 배합 화면을 사용할 수 있습니다. 검색이 끝나면 두 칸이 빈 부모 선택 화면에서 미리보기가 자동으로 열립니다. F8 키로 취소하세요.",
             "조합 선택","행을 선택하면 부모와 계승 스킬을 볼 수 있습니다. 원하지 않는 조합은 제외하세요.",
             "F9 · 선택한 조합 확인","전체 변화를 확인하세요. 마지막으로 시작을 확정해야 표시된 부모를 사용해 배합을 시작합니다."},
         rules={"배합 규칙",
@@ -193,15 +193,15 @@ local copy={
             "목표 선택과 잠금","여러 랭크를 선택하거나 ‘%s’ 선택으로 필터를 초기화하세요. G부터 X까지 배합 가능한 미등록 종을 최대 4종 고릅니다. 등록하면 자리가 생깁니다. F6 검색 시 X랭크를 우선하며 트리 전체가 자동으로 잠깁니다. 다른 랭크는 직접 잠글 수 있습니다. ‘%s’에서 각 몬스터의 용도를 확인하세요.",
             "스카우트 안내","선물 전용 7종과 스카우트 전용 2종은 입수 방법만 표시되며 배합 목표로 선택할 수 없습니다. F4에서 상시 표시를 켜면 도감과 육성 계획을 위해 스카우트하거나 레벨을 올려야 할 몬스터를 함께 볼 수 있습니다. 스카우트 대상은 한 번에 최대 100마리까지 표시됩니다."},
         builds={"육성 계획",
-            "육성 계획 선택","‘몬스터 → 육성 계획’에서 종족과 스킬 1~3개를 고르세요. 계획을 복사해도 됩니다. 아래 ‘%s’에서 고른 뒤 ‘%s’을 누르면 4칸 모두 교체됩니다. 적용 후에도 수정할 수 있습니다. 크기는 직접 조정하세요.",
-            "F6 · 조합 검색","F6은 도감, 육성, 정리 순으로 계획합니다. ‘계획 미리 보기’는 육성 조합만 선택합니다. F9로 확인하세요. 같은 종족을 도감에 등록할 때는 배합 후 다시 검색해 실제 스킬을 확인하세요.",
-            "강화와 보호","‘%s’를 켜면 지정한 스킬을 유지하며 랭크별 한도(X는 +100)까지 배합합니다. 끄면 종족과 스킬만 일치해도 완성됩니다. 한 마리당 한 슬롯만 채우며 계획을 유지하면 보호됩니다. SP는 따로 분배하세요."},
+            "육성 계획 선택","‘몬스터 → 육성 계획’에서 종족과 스킬 1~3개를 고르거나 계획을 복사하세요. ‘%s’에서 팀을 고른 다음 ‘%s’을 누르면 4칸 모두 교체됩니다. ‘%s’에서 각 칸의 혈통 목표 능력과 크기를 바꾸세요. ‘%s’에서 종족 상한과 특성을 확인할 수 있습니다. 각 칸에 6개 능력의 Lv.1 예측치와 Lv.100 실측치가 표시됩니다.",
+            "F6 · 조합 검색","F6은 도감, 육성, 정리 순으로 계획합니다. ‘계획 미리 보기’는 육성 조합만 선택합니다. F9로 확인하세요. 같은 종족을 도감에 등록할 때는 배합 후 다시 검색해 실제 스킬을 확인하세요. 각 칸과 계획 트리의 남은 배합 횟수에는 이번 배합도 포함됩니다. ≈는 예상치, ≥는 최소 횟수입니다.",
+            "혈통과 보호","‘%s’는 지정한 스킬을 유지합니다. 끄면 혈통과 강화를 위한 배합을 모두 멈춥니다. 종족과 스킬이 일치하고 주 능력치의 혈통이 해당 종족의 최고점(예시 7/7, 10/10), 강화가 랭크 상한(X는 +100)에 도달하면 칸마다 한 마리씩 잠그고 즐겨찾기에 추가합니다. 필요하면 성격 책을 쓰고 크기를 조정하세요. Lv.100에 다시 확인하고 부족분을 씨앗이나 열매로 채우면 추가 배합은 필요 없습니다."},
         review={"검토와 백업",
-            "순변화 확인","선택한 모든 조합의 증감을 합산합니다. 같은 스킬이 4개 늘고 5개 줄면 1개 감소로 표시됩니다.",
+            "순변화 확인","증가(+)와 감소(−) 두 열은 0개일 때도 표시됩니다. 같은 스킬이 4개 늘고 5개 줄면 1개 감소로 표시됩니다. SP 필터를 바꿔도 확보한 스킬 사용 경고는 유지됩니다.",
             "상세 내역","스킬을 누르면 증감에 관련된 모든 조합을 볼 수 있습니다. 원하지 않는 조합을 제외하고 합계를 다시 확인하세요.",
             "먼저 게임에서 저장","자동 백업은 기본적으로 켜져 있습니다. 배합 전 디스크에 마지막으로 저장한 데이터를 복사하고 검증한 뒤 latest.zip을 교체합니다. 백업에 실패하면 SP나 부모를 소모하기 전에 중단합니다. F4에서 끄면 새 백업을 만들지 않고 기존 백업을 유지합니다."},
         gamepad={"컨트롤러 조작",
-            "L3 · 열기와 이동","부모 두 칸을 비우고 스틱을 중앙에 놓고 L3만 누른 뒤 1.2초 안에 놓으세요. LB/RB로 탭을, LT/RT로 하위 탭을 전환합니다. 방향키나 왼쪽 스틱으로 이동하고 오른쪽 스틱으로 상세 내용을 스크롤합니다.",
+            "L3 · 열기와 이동","부모 두 칸을 비우고 스틱을 중앙에 놓은 뒤 L3만 1초간 길게 누르면 검색합니다. 손을 뗀 뒤 L3를 짧게 누르면 검색을 취소합니다. LB/RB로 탭을, LT/RT로 하위 탭을 전환합니다. 방향키나 왼쪽 스틱으로 이동하고 오른쪽 스틱으로 상세 내용을 스크롤합니다.",
             "선택 및 검토","A로 실행하고 X로 조합을 선택하거나 해제합니다. Y로 도움말을 켜거나 끄고 View로 가이드를 열며 Menu로 선택한 조합을 검토합니다. 부모를 소모하는 등의 작업은 확인 버튼을 선택한 후 A를 따로 눌러야 합니다. 길게 눌러도 반복되지 않습니다. B로 돌아가거나 남은 배합을 중지합니다.",
             "숫자와 검색","숫자 칸에서 A를 누르고 좌우로 1씩 조정한 뒤 A 또는 B로 편집을 마치세요. -10과 +10 버튼도 선택할 수 있습니다. 검색창에서 A를 누르면 입력할 수 있습니다. Steam Deck에서는 Steam+X로 키보드를 엽니다."},
         recovery={"지난 일괄 배합",
@@ -212,7 +212,7 @@ local copy={
     fr={
         button="Guide",
         start={"Premiers pas",
-            "F6 · Chercher des paires","Les deux cases vides, appuyez sur F6 ou L3. Vous pouvez parcourir le menu de synthèse. Dès que les résultats sont prêts, l’aperçu s’ouvre sur la sélection des parents si les deux cases sont vides. F8 annule la recherche.",
+            "F6 · Chercher des paires","Les deux cases vides, appuyez sur F6 ou maintenez L3 pendant 1 s. Vous pouvez parcourir le menu de synthèse. Dès que les résultats sont prêts, l’aperçu s’ouvre sur la sélection des parents si les deux cases sont vides. F8 annule la recherche.",
             "Choisir les paires","Sélectionnez une ligne pour vérifier les parents et les talents transmis. Excluez les paires que vous souhaitez épargner.",
             "F9 · Vérifier la sélection","Examinez le bilan. Seule la confirmation finale lance la synthèse et utilise les parents indiqués."},
         rules={"Règles de synthèse",
@@ -232,15 +232,15 @@ local copy={
             "Objectifs et verrouillage","Filtrez plusieurs rangs ou réinitialisez avec « %s ». Choisissez jusqu’à 4 espèces à synthétiser du rang G au rang X encore absentes du bestiaire. Chaque inscription libère une place. F6 donne la priorité aux arbres X et les verrouille. Verrouillez les autres manuellement. « %s » précise le rôle de chaque monstre.",
             "Guide de recrutement","Les 7 espèces offertes et les 2 réservées au recrutement indiquent uniquement comment les obtenir. Activez le guide dans F4 pour voir les monstres à recruter ou à entraîner pour le bestiaire et les profils. Chaque lot compte au plus 100 recrues."},
         builds={"Profils de monstres",
-            "Choisir un profil","Dans Monstres → Profils de monstres, choisissez une espèce et 1 à 3 talents ou dupliquez un profil. Sous « %s », choisissez une équipe. « %s » remplace les 4 profils, qui restent modifiables. Réglez les tailles à la main.",
-            "F6 · Chercher des duos","F6 donne la priorité au bestiaire, puis aux profils et au tri. « Aperçu des profils » coche uniquement les duos des profils. Vérifiez avec F9. Si la même espèce est débloquée, relancez la recherche après la synthèse.",
-            "Renforcement et protection","Activez « %s » pour garder les talents choisis et atteindre la limite du rang (+100 pour X). Sinon, l’espèce et les talents suffisent. Un monstre remplit un seul profil. Gardez le profil pour le protéger. Répartissez les SP à part."},
+            "Choisir un profil","Dans Monstres → Profils de monstres, choisissez une espèce et 1 à 3 talents ou dupliquez un profil. Choisissez une équipe dans « %s ». « %s » remplace les 4 profils. Modifiez la statistique cible et la taille dans « %s ». « %s » indique les plafonds et traits de l’espèce. Chaque profil compare les six valeurs prévues au Lv.1 ou mesurées au Lv.100.",
+            "F6 · Chercher des duos","F6 donne la priorité au bestiaire, puis aux profils et au tri. « Aperçu des profils » coche uniquement les duos des profils. Vérifiez avec F9. Si la même espèce est débloquée, relancez la recherche après la synthèse. Le nombre de synthèses restantes par profil et dans l’arbre inclut ce lot. ≈ indique une estimation et ≥ un minimum.",
+            "Lignée et protection","« %s » conserve les talents. Désactivez cette option pour suspendre les synthèses de lignée et de renforcement. Chaque profil protège un monstre distinct et l’ajoute aux favoris quand l’espèce et les talents concordent, que la lignée de l’attribut principal atteint le maximum de l’espèce (7/7 ou 10/10 par exemple) et le renforcement celui du rang (+100 pour X). Ajustez le caractère avec un livre et la taille si nécessaire. Au niv. 100, vérifiez à nouveau et comblez les écarts avec des graines ou fruits, sans autre synthèse."},
         review={"Bilan et sauvegarde",
-            "Variation nette","Les gains et les pertes se compensent sur toute la sélection. Pour un même talent, 4 gains et 5 pertes donnent une perte nette de 1.",
+            "Variation nette","Les colonnes + et − restent visibles même à zéro. Pour un même talent, 4 gains et 5 pertes donnent une perte nette de 1. Les alertes d’utilisation des réserves restent visibles quel que soit le filtre de SP.",
             "Voir le détail","Sélectionnez un talent pour voir toutes les paires concernées. Excluez les paires indésirables et vérifiez les nouveaux totaux.",
             "Sauvegarder d’abord en jeu","La copie auto est activée par défaut. Avant chaque lot, une copie de la dernière sauvegarde sur disque remplace latest.zip après vérification. En cas d’échec, aucun SP ni parent n’est utilisé. Désactivez la copie dans F4 pour conserver l’ancienne sans en créer de nouvelle."},
         gamepad={"Manette",
-            "L3 · Ouvrir et naviguer","Les deux cases vides, recentrez les sticks, appuyez sur L3 seul puis relâchez-le en 1,2 s maximum. LB/RB changent d’onglet et LT/RT de section. Naviguez avec la croix ou le stick gauche. Faites défiler les détails avec le stick droit.",
+            "L3 · Ouvrir et naviguer","Les deux cases de parents vides, recentrez les sticks et maintenez L3 seul pendant 1 s pour lancer la recherche. Relâchez et appuyez brièvement sur L3 pour annuler. LB/RB changent d’onglet et LT/RT de section. Naviguez avec la croix ou le stick gauche. Faites défiler les détails avec le stick droit.",
             "Sélection et vérification","A active une commande, X coche ou décoche une paire et Y affiche ou masque les astuces. View ouvre le guide. Menu vérifie les paires choisies. Pour une action sensible, sélectionnez le bouton de confirmation, puis appuyez à nouveau sur A. Un appui long ne répète pas l’action. B revient en arrière ou arrête les paires suivantes.",
             "Nombres et recherche","Sur un nombre, appuyez sur A, ajustez de 1 avec gauche ou droite puis terminez avec A ou B. Utilisez -10 ou +10 pour aller plus vite. Dans la recherche, appuyez sur A pour saisir du texte. Sur Steam Deck, Steam+X ouvre le clavier."},
         recovery={"Dernier lot",
@@ -251,7 +251,7 @@ local copy={
     it={
         button="Guida",
         start={"Primi passi",
-            "F6 · Cerca coppie","Con entrambi gli slot vuoti, premi F6 o L3. Puoi usare il menu di sintesi durante la ricerca. Al termine, l’anteprima si apre nella scelta dei genitori se entrambi gli slot sono vuoti. F8 annulla la ricerca.",
+            "F6 · Cerca coppie","Con entrambi gli slot vuoti, premi F6 o tieni premuto L3 per 1 secondo. Puoi usare il menu di sintesi durante la ricerca. Al termine, l’anteprima si apre nella scelta dei genitori se entrambi gli slot sono vuoti. F8 annulla la ricerca.",
             "Scegli le coppie","Seleziona una riga per controllare genitori e talenti ereditati. Escludi le coppie che vuoi risparmiare.",
             "F9 · Verifica coppie scelte","Controlla i totali. Solo la conferma finale avvia la sintesi e consuma i genitori indicati."},
         rules={"Regole di sintesi",
@@ -271,15 +271,15 @@ local copy={
             "Obiettivi e blocco","Seleziona più ranghi o azzera il filtro con «%s». Scegli fino a 4 specie da sintetizzare non ancora registrate, dal rango G a X. Ogni registrazione libera un posto. F6 dà priorità agli alberi X e li blocca automaticamente. Puoi bloccare gli altri a mano. «%s» indica a cosa serve ogni mostro.",
             "Guida al reclutamento","Per le 7 specie in regalo e le 2 esclusive del reclutamento trovi solo le istruzioni per ottenerle. Attiva la guida in F4 per vedere quali mostri reclutare o allenare per il bestiario e i profili. Ogni gruppo elenca fino a 100 mostri da reclutare."},
         builds={"Profili mostri",
-            "Scegli un profilo","In Mostri → Profili mostri scegli una specie e da 1 a 3 talenti o duplica un profilo. Scegli una squadra in «%s». «%s» sostituisce tutti e 4 i profili. Puoi ancora modificarli. Regola le taglie a mano.",
-            "F6 · Cerca coppie","F6 dà priorità al bestiario, poi ai profili e al riordino. «Anteprima profili» seleziona solo le coppie dei profili. Verifica con F9. Se sblocchi la stessa specie, ripeti la ricerca dopo la sintesi.",
-            "Potenziamento e protezione","Attiva «%s» per mantenere i talenti scelti e raggiungere il limite del rango (+100 per X). Altrimenti bastano specie e talenti. Ogni mostro occupa un solo posto. Conserva il profilo per proteggerlo. Assegna i punti a parte."},
+            "Scegli un profilo","In Mostri → Profili mostri scegli una specie e da 1 a 3 talenti o duplica un profilo. Seleziona una squadra in «%s». «%s» sostituisce tutti e 4 i profili. Per ciascuno modifica statistica principale e taglia in «%s». «%s» mostra limiti e tratti della specie. Ogni profilo confronta sei statistiche, stimate al Lv.1 ed effettive al Lv.100.",
+            "F6 · Cerca coppie","F6 dà priorità al bestiario, poi ai profili e al riordino. «Anteprima profili» seleziona solo le coppie dei profili. Verifica con F9. Se sblocchi la stessa specie, ripeti la ricerca dopo la sintesi. Il totale delle sintesi rimanenti nel profilo e nell’albero include il lotto attuale. ≈ indica una stima e ≥ un minimo.",
+            "Stirpe e protezione","«%s» conserva i talenti. Disattivalo per sospendere le sintesi per stirpe e potenziamento. Ogni profilo blocca un mostro distinto e lo aggiunge ai preferiti se specie e talenti corrispondono, la stirpe della statistica principale raggiunge il massimo della specie (ad es. 7/7 o 10/10) e il potenziamento il limite del rango (+100 per X). Regola il carattere con un libro e cambia la taglia se necessario. Al liv. 100 ricontrolla e colma le lacune con semi o frutti senza altre sintesi."},
         review={"Verifica e backup",
-            "Saldo netto","Gli aumenti e le perdite si compensano fra tutte le coppie selezionate. Ottenere 4 copie e perderne 5 dà una perdita netta di 1.",
+            "Saldo netto","Le colonne + e − restano visibili anche a zero. Se ottieni 4 copie di un talento e ne perdi 5, il saldo è −1. Gli avvisi sull’uso delle riserve restano visibili con ogni filtro SP.",
             "Esamina un talento","Seleziona un talento per vedere tutte le coppie coinvolte. Escludi quelle indesiderate e ricontrolla i totali.",
             "Salva prima nel gioco","Il backup automatico è attivo di default. Prima di ogni lotto, una copia verificata dell’ultimo salvataggio su disco sostituisce latest.zip. In caso di errore non si consumano SP né genitori. Disattivalo in F4 per tenere il backup esistente senza crearne altri."},
         gamepad={"Controller",
-            "L3 · Apri e naviga","Con entrambi gli slot vuoti, centra le levette, premi solo L3 e rilascialo entro 1,2 s. LB/RB cambiano scheda e LT/RT cambiano sezione. Usa la croce direzionale o la levetta sinistra per muoverti e la destra per scorrere i dettagli.",
+            "L3 · Apri e naviga","Con entrambi gli slot dei genitori vuoti, centra le levette e tieni premuto solo L3 per 1 secondo per cercare. Rilascia e premi brevemente L3 per annullare. LB/RB cambiano scheda e LT/RT cambiano sezione. Usa la croce direzionale o la levetta sinistra per muoverti e la destra per scorrere i dettagli.",
             "Scelta e verifica","A esegue il comando, X seleziona o deseleziona una coppia e Y mostra o nasconde i suggerimenti. View apre la guida e Menu mostra le coppie da verificare. Per le azioni delicate, seleziona il pulsante di conferma e premi di nuovo A. Tenere premuto A non ripete l’azione. B torna indietro o ferma le coppie successive.",
             "Numeri e ricerca","Premi A su un numero, usa sinistra o destra per cambiare di 1 e termina con A o B. Usa -10 o +10 per intervalli maggiori. Premi A nel campo di ricerca per scrivere. Su Steam Deck, Steam+X apre la tastiera."},
         recovery={"Ultimo lotto",
@@ -290,7 +290,7 @@ local copy={
     de={
         button="Anleitung",
         start={"Schnellstart",
-            "F6 · Paare suchen","Mit leeren Elternplätzen F6 oder L3 drücken. Du kannst das Synthesemenü weiter nutzen. Nach der Suche öffnet sich die Vorschau bei der Elternwahl automatisch, sobald beide Plätze leer sind. F8 bricht die Suche ab.",
+            "F6 · Paare suchen","Mit leeren Elternplätzen F6 drücken oder L3 1 Sekunde lang halten. Du kannst das Synthesemenü weiter nutzen. Nach der Suche öffnet sich die Vorschau bei der Elternwahl automatisch, sobald beide Plätze leer sind. F8 bricht die Suche ab.",
             "Paare wählen","Wähle eine Zeile, um Eltern und vererbte Talente zu prüfen. Schließe unerwünschte Paare aus.",
             "F9 · Auswahl prüfen","Prüfe die Gesamtbilanz. Erst die letzte Bestätigung startet die Synthese und verbraucht die aufgeführten Eltern."},
         rules={"Paarungsregeln",
@@ -310,15 +310,15 @@ local copy={
             "Ziele und Sperren","Filtere mehrere Ränge oder setze den Filter mit „%s“ zurück. Wähle bis zu 4 fehlende Arten der Ränge G bis X, die du züchten kannst. Jeder Eintrag gibt einen Platz frei. F6 bevorzugt X-Bäume und sperrt sie automatisch. Andere Bäume sperrst du selbst. „%s“ zeigt den Zweck jeder Reservierung.",
             "Anwerbehilfe","Bei 7 geschenkten und 2 nur anwerbbaren Arten siehst du lediglich, wie du sie erhältst. Aktiviere die Hilfe unter F4. Sie zeigt gemeinsam, welche Monster du für Bestiarium und Profile anwerben oder trainieren musst. Jede Liste enthält bis zu 100 anzuwerbende Monster."},
         builds={"Monsterprofile",
-            "Profil wählen","Wähle unter Monster → Monsterprofile eine Art und 1 bis 3 Talente oder kopiere ein Profil. Wähle unter „%s“ ein Team. „%s“ ersetzt alle 4 Profile. Du kannst sie weiter bearbeiten. Passe die Größen selbst an.",
-            "F6 · Paare suchen","F6 plant zuerst das Bestiarium, dann Profile und Aufräumen. „Profilvorschau“ markiert nur Paare für Profile. Prüfe die Auswahl mit F9. Wird dieselbe Art freigeschaltet, suche nach der Synthese erneut.",
-            "Verstärkung und Schutz","Mit „%s“ züchtest du mit den gewählten Talenten bis zur Ranggrenze (+100 für X). Sonst reichen Art und Talente. Jedes Monster belegt nur einen Platz. Behalte das Profil, um es zu schützen. Verteile die SP getrennt."},
+            "Profil wählen","Wähle unter Monster → Monsterprofile eine Art und 1 bis 3 Talente oder kopiere ein Profil. Wähle unter „%s“ ein Team. „%s“ ersetzt alle 4 Profile. Ändere Hauptwert und Größe je Profil unter „%s“. „%s“ zeigt Artgrenzen und Merkmale. Das Profil vergleicht sechs Werte als Prognose auf Lv.1 und als Messung auf Lv.100.",
+            "F6 · Paare suchen","F6 plant zuerst das Bestiarium, dann Profile und Aufräumen. „Profilvorschau“ markiert nur Paare für Profile. Prüfe die Auswahl mit F9. Wird dieselbe Art freigeschaltet, suche nach der Synthese erneut. Die übrigen Synthesen im Profil und im Planbaum enthalten die aktuelle Serie. ≈ steht für eine Schätzung und ≥ für die Mindestzahl.",
+            "Abstammung und Schutz","„%s“ erhält die Talente. Abschalten pausiert die Zucht für Abstammung und Verstärkung. Jedes Profil schützt ein eigenes Monster und markiert es als Favorit, wenn Art und Talente stimmen, die Abstammung beim Hauptwert das Artmaximum erreicht (z. B. 7/7 oder 10/10) und die Verstärkung das Ranglimit (+100 bei X). Passe bei Bedarf das Wesen per Buch und die Größe an. Prüfe auf Stufe 100 erneut und fülle Lücken mit Samen oder Früchten. Keine weitere Zucht nötig."},
         review={"Prüfung und Sicherung",
-            "Gesamtbilanz","Zu- und Abgänge werden über alle gewählten Paare verrechnet. 4 neue und 5 verlorene Exemplare ergeben einen Verlust von 1.",
+            "Gesamtbilanz","Die Spalten + und − bleiben auch bei 0 sichtbar. 4 neue und 5 verlorene Exemplare desselben Talents ergeben einen Verlust von 1. Warnungen zum Verbrauch von Reserven bleiben bei jedem SP-Filter sichtbar.",
             "Talent prüfen","Wähle ein Talent, um alle beteiligten Paare zu sehen. Schließe unerwünschte Paare aus und prüfe die neue Bilanz.",
             "Zuerst im Spiel speichern","Das Auto-Backup ist standardmäßig aktiv. Vor jeder Serie ersetzt eine geprüfte Kopie des letzten Spielstands auf der Festplatte die Datei latest.zip. Bei einem Fehler werden weder SP noch Eltern verbraucht. Über F4 kannst du neue Backups ausschalten und das alte behalten."},
         gamepad={"Controller",
-            "L3 · Öffnen und bewegen","Zentriere bei leeren Elternplätzen beide Sticks. Drücke nur L3 und lasse die Taste innerhalb von 1,2 s los. LB/RB wechseln den Tab, LT/RT den Untertab. Navigiere mit Steuerkreuz oder linkem Stick. Der rechte Stick scrollt durch die Details.",
+            "L3 · Öffnen und bewegen","Zentriere bei leeren Elternplätzen die Sticks und halte nur L3 1 Sekunde gedrückt, um zu suchen. Lass L3 los und drücke es erneut kurz, um die Suche abzubrechen. LB/RB wechseln den Tab, LT/RT den Untertab. Navigiere mit Steuerkreuz oder linkem Stick. Der rechte Stick scrollt durch die Details.",
             "Auswählen und prüfen","A führt eine Aktion aus, X schaltet die Paarauswahl um und Y blendet Tipps ein oder aus. View öffnet die Hilfe, Menu zeigt die gewählten Paare zur Prüfung. Wähle bei kritischen Aktionen die Bestätigung und drücke A separat. Gedrückthalten löst die Aktion nicht erneut aus. B geht zurück oder stoppt weitere Paare.",
             "Zahlen und Suche","Drücke im Zahlenfeld A, ändere den Wert mit links oder rechts um 1 und beende die Eingabe mit A oder B. Für größere Schritte verwende -10 oder +10. Drücke im Suchfeld A zum Tippen. Auf dem Steam Deck öffnet Steam+X die Tastatur."},
         recovery={"Letzte Serie",
@@ -329,7 +329,7 @@ local copy={
     es={
         button="Guía",
         start={"Primeros pasos",
-            "F6 · Buscar parejas","Con ambos espacios vacíos, pulsa F6 o L3. Puedes seguir usando el menú de síntesis. Al terminar, la vista previa se abre en la selección de progenitores cuando ambos espacios están vacíos. F8 cancela la búsqueda.",
+            "F6 · Buscar parejas","Con ambos espacios vacíos, pulsa F6 o mantén pulsado L3 durante 1 segundo. Puedes seguir usando el menú de síntesis. Al terminar, la vista previa se abre en la selección de progenitores cuando ambos espacios están vacíos. F8 cancela la búsqueda.",
             "Elegir parejas","Selecciona una fila para revisar los progenitores y los talentos heredados. Excluye las parejas que quieras conservar.",
             "F9 · Revisar las parejas","Revisa el balance. Solo la confirmación final inicia la síntesis y consume los progenitores indicados."},
         rules={"Reglas de emparejamiento",
@@ -349,15 +349,15 @@ local copy={
             "Objetivos y bloqueo","Elige varios rangos o restablece el filtro con «%s». Elige hasta 4 especies sin registrar de los rangos G a X que puedas sintetizar. Cada registro libera una plaza. F6 prioriza los árboles X y los bloquea automáticamente. Puedes bloquear los demás a mano. «%s» indica para qué se reserva cada monstruo.",
             "Guía de reclutamiento","Las 7 especies de regalo y las 2 exclusivas de reclutamiento solo muestran cómo conseguirlas. Activa la guía en F4 para ver qué monstruos debes reclutar o entrenar para el bestiario y los perfiles. Cada lote incluye hasta 100 reclutas."},
         builds={"Perfiles de monstruos",
-            "Elige un perfil","En Monstruos → Perfiles de monstruos, elige una especie y de 1 a 3 talentos o duplica un perfil. Elige un equipo en «%s». «%s» sustituye los 4 perfiles. Puedes editarlos después. Ajusta los tamaños a mano.",
-            "F6 · Buscar parejas","F6 prioriza el bestiario, luego los perfiles y la limpieza. «Ver perfiles» marca solo las parejas de los perfiles. Revisa con F9. Si desbloqueas la misma especie, repite la búsqueda tras la síntesis.",
-            "Mejora y protección","Activa «%s» para mantener los talentos y alcanzar el límite del rango (+100 para X). De lo contrario bastan la especie y los talentos. Cada monstruo ocupa una plaza. Conserva su perfil para protegerlo. Asigna los puntos por separado."},
+            "Elige un perfil","En Monstruos → Perfiles de monstruos, elige una especie y de 1 a 3 talentos o duplica un perfil. Elige un equipo en «%s». «%s» sustituye los 4 perfiles. Edita el atributo principal y el tamaño de cada uno en «%s». «%s» muestra topes y rasgos de la especie. El perfil compara seis valores, estimados en Lv.1 y reales en Lv.100.",
+            "F6 · Buscar parejas","F6 prioriza el bestiario, luego los perfiles y la limpieza. «Ver perfiles» marca solo las parejas de los perfiles. Revisa con F9. Si desbloqueas la misma especie, repite la búsqueda tras la síntesis. Las síntesis pendientes del perfil y del árbol incluyen el lote actual. ≈ indica una estimación y ≥ un mínimo.",
+            "Linaje y protección","«%s» conserva los talentos. Desactívalo para pausar las síntesis de linaje y refuerzo. Cada perfil protege un monstruo distinto y lo añade a favoritos si coinciden la especie y los talentos, el linaje del atributo principal alcanza el máximo de la especie (p. ej. 7/7 o 10/10) y el refuerzo llega al tope del rango (+100 para X). Si hace falta, usa un libro de personalidad y ajusta el tamaño. Al niv. 100, vuelve a comprobar y cubre lo que falte con semillas o frutos sin más síntesis."},
         review={"Revisión y copia",
-            "Balance neto","Se compensan las ganancias y pérdidas de todas las parejas seleccionadas. Si ganas 4 copias y pierdes 5, verás una pérdida de 1.",
+            "Balance neto","Las columnas + y − siguen visibles incluso con 0. Si ganas 4 copias de un talento y pierdes 5, el saldo es −1. Los avisos de uso de reservas siguen visibles con cualquier filtro de SP.",
             "Revisar un talento","Selecciona un talento para ver todas las parejas que afectan al balance. Excluye las que no quieras y revisa los nuevos totales.",
             "Guarda primero en el juego","La copia automática está activada por defecto. Antes de cada lote, una copia verificada de la última partida guardada en disco sustituye a latest.zip. Si falla, no se gastan SP ni se consumen progenitores. Desactívala en F4 para conservar la copia anterior sin crear otra."},
         gamepad={"Mando",
-            "L3 · Abrir y navegar","Con ambos espacios vacíos, centra los sticks, pulsa solo L3 y suéltalo en 1,2 s. LB/RB cambian de pestaña y LT/RT de sección. Muévete con la cruceta o el stick izquierdo. Usa el derecho para desplazarte por los detalles.",
+            "L3 · Abrir y navegar","Con ambos espacios de progenitores vacíos, centra los sticks y mantén pulsado solo L3 durante 1 segundo para buscar. Suelta L3 y vuelve a pulsarlo brevemente para cancelar. LB/RB cambian de pestaña y LT/RT de sección. Muévete con la cruceta o el stick izquierdo. Usa el derecho para desplazarte por los detalles.",
             "Elegir y revisar","A ejecuta una acción, X marca o desmarca una pareja e Y muestra u oculta la ayuda. View abre la guía y Menu permite revisar las parejas elegidas. Para las acciones delicadas, selecciona el botón de confirmación y pulsa A por separado. Mantenerlo pulsado no repite la acción. B vuelve atrás o detiene las parejas pendientes.",
             "Números y búsqueda","Pulsa A sobre un número, ajusta de uno en uno con izquierda o derecha y termina con A o B. Usa -10 o +10 para cambios mayores. Pulsa A en el campo de búsqueda para escribir. En Steam Deck, Steam+X abre el teclado."},
         recovery={"Último lote",
@@ -391,27 +391,41 @@ function M.model(screen)
         elseif id=="goals" then
             sections[1].text=sections[1].text.."  "..priorityView.xReserveHelp()
         elseif id=="reserves" then
+            local words=require("reserve_controls").words()
+            sections[1].label=words[1].." → "..words[5].." · "..sections[1].label
+            sections[3].text=words[1].." → "..locale.t("已锁亲本","Locked parents").."  "..sections[3].text
             sections[1].text=sections[1].text.."  "..locale.t("共斗稀有及衍生技能默认预留 %d 份。普通配对和图鉴路线会保住现有预留。暂停预留也会暂停这项保护。","Rare co-op talents and their evolutions default to %d copies. Regular pairs and Monsterpedia routes protect these reserves unless you pause them."):format(require("endgame_skills").coopMinimum)
             sections[1].text=sections[1].text.."  "..require("reserve_view").buildReserveHelp()
         elseif id=="builds" then
-            sections[1].text=sections[1].text:format(locale.t("推荐队伍","Recommended teams"),locale.t("套用队伍","Apply team"))
+            sections[1].text=sections[1].text:format(locale.t("推荐队伍","Recommended teams"),locale.t("套用队伍","Apply team"),
+                locale.t("编辑方案","Edit build").." → "..require("build_peak_text")()[4].." · "..require("build_peak_text")()[6],
+                require("monster_effects").copy(locale.current()).title)
             sections[2].text=sections[2].text.."  "..require("reserve_view").buildReserveHelp()
             sections[3].text=sections[3].text:format(locale.t("怪物设置","Monster settings").." → "..
-                locale.t("毕业制作持续强化","Enhance builds to cap"))
+                require("training_text").words().blood)
+            sections[2].text=sections[2].text.."  "..require("build_strategy").words()[7]
+            local seed=require("build_seed_mode").words()
+            sections[#sections+1]={label=seed[9],text=seed[10].."  "..seed[1].." · "..seed[5],role="value"}
+            local l=require("training_text").words()
+            sections[#sections+1]={label=l.open,text=table.concat({l.note,l.pointHelp,l.sizeHelp,l.natureHelp,l.buy},"  "),role="value"}
+            sections[#sections+1]=require("team_equipment").legend()
         elseif id=="monsters" then
             local settings=locale.t("怪物","Monsters").." → "..locale.t("怪物设置","Monster settings")
             sections[1].text=sections[1].text:format(settings,locale.t("定向开图鉴","Targeted entries"),
                 locale.t("只考虑两条技能树","Exactly two talent trees"),locale.t("显示怪物内容","Show monster details"),
                 locale.t("图鉴路线忽略强化与技能点差","Ignore enhancement and SP gap for Monsterpedia routes")).."  "..priorityView.xReserveHelp()
             sections[2].text=sections[2].text:format(locale.t("全部评级","All ranks"),
-                locale.t("毕业和图鉴预留","Build & dex reserves")).."  "..
+                require("reserve_controls").words()[1].." → "..locale.t("毕业和图鉴预留","Build & dex reserves")).."  "..
                 locale.t("配对预览","Pairs").." → "..locale.t("怪物路线","Monster routes")..
                 "  ·  "..require("hover_actions").action("facet_monsterRoute","preview")
-            sections[3].text=sections[3].text.."  "..
-                locale.t("野外按 F6 刷新，F2 显示或隐藏，PgUp / PgDn 翻页。手柄短按 L3 刷新，长按 0.8 秒后松开切换显示。","In the field, F6 refreshes, F2 shows or hides, PgUp / PgDn turn pages. Tap L3 to refresh or hold for 0.8 s and release to show or hide.")
+            sections[3].text=sections[3].text.."  "..require("pad_copy").fieldHelp()
+        elseif id=="gamepad" then
+            sections[#sections+1]={label=locale.t("抓怪指引","Scouting guide"),text=require("pad_copy").fieldHelp(),role="value"}
         elseif id=="review" then
             sections[2].text=sections[2].text.."  "..locale.t("按技能树点满所需的 SP 筛选，可选 100、150 或 200 起。","Filter by the SP needed to master a tree. Choose a minimum of 100, 150 or 200 SP.")
         elseif id=="rules" then
+            local words=require("reserve_controls").words()
+            sections[3].text=words[2].." · "..words[7].."  "..words[8].."  "..words[6].." · "..sections[3].text
             local plus=priorityView.options().enhancement
             sections[1].text=sections[1].text.."  "..priorityView.plusCheckboxHelp()
             sections[3].text=sections[3].text.."  "..plus.label.." · "..plus.help

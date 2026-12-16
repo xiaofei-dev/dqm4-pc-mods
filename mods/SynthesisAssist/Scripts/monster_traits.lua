@@ -1,13 +1,15 @@
 -- Species base caps in HP, MP, attack, defence, agility, wisdom order.
--- L additions stack with the three traits in S. These are display records only.
+-- L additions stack with the three traits in S.
 local M = {}
-local ranks,total
+local ranks,total,peaks
+local function sum(row) return row[1]+row[2]+row[3]+row[4]+row[5]+row[6] end
 local function rankIndex(species)
-    ranks,total={{},{},{},{},{},{}},0
+    ranks,total,peaks={{},{},{},{},{},{},{}},0,{}
     for _,row in pairs(species) do
         total=total+1
         for i,bucket in ipairs(ranks) do
-            local value=row[i]
+            local value=i==7 and sum(row) or row[i]
+            peaks[i]=math.max(peaks[i] or 0,value)
             bucket[value]=(bucket[value] or 0)+1
         end
     end
@@ -33,7 +35,10 @@ function M.get(speciesId, lang)
     local names = data.names[lang or require("synth_locale").current()] or data.names.en
     if not ranks then rankIndex(data.species) end
     local out = {stats={table.unpack(row, 1, 6)}, statsSource=row[13] or "GameWith", S={}, L={}, ranks={}, total=total}
-    for i,bucket in ipairs(ranks) do out.ranks[i]=bucket[row[i]] end
+    out.sum=sum(row)
+    out.sumRank=ranks[7][out.sum]
+    out.peaks={table.unpack(peaks)}
+    for i=1,6 do out.ranks[i]=ranks[i][row[i]] end
     for i, level in ipairs(data.levels) do
         local id = row[i+6]
         local group = i <= 3 and out.S or out.L

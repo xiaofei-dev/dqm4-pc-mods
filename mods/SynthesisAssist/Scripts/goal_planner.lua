@@ -221,7 +221,8 @@ local function stock(g,rows)
 end
 
 local function canUse(g,m)
-    return not m.finished and (not m.id or (g.eligible and g.eligible[m.id]) or (not g.eligible and not m.protected)) and not g.protectedTarget[m.id] and not (g.blocked and g.blocked[m.id])
+    return not m.completed and not m.finished and (not m.id or (g.eligible and g.eligible[m.id]) or (not g.eligible and not m.protected))
+        and not g.protectedTarget[m.id] and not (g.blocked and g.blocked[m.id])
 end
 
 -- Holding a donor for a later generation consumes no copies. The actual

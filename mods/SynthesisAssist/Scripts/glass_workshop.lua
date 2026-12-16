@@ -88,6 +88,12 @@ function M.palette(theme,rgb)
     end
 end
 
+function M.statusRole(badge)
+    local kind=badge and badge.kind
+    if not kind or kind=="missing" then return "quiet" end
+    return kind=="full" and "green" or kind
+end
+
 function M.new(ui,label,panel,theme)
     local self={portrait=portraits.page(U),label=label,surface=panel}
     function self.strong(t)
@@ -166,20 +172,61 @@ function M.new(ui,label,panel,theme)
     function self.crest()
         return portraits.image(U,skin.crest(ui.pc),43,34)
     end
+    -- Both team buttons and individual comparisons use these marks. Keep
+    -- the original portrait dimensions, and let the button own every hit.
+    function self.badged(portrait,badge,size)
+        if not badge or badge.kind=="missing" then return portrait end
+        local ok,stack=pcall(function()
+            local layer=U.construct("Overlay")
+            local face=layer:AddChildToOverlay(portrait)
+            face:SetHorizontalAlignment(2)
+            face:SetVerticalAlignment(2)
+            local function corner(alignment,glyph,fallback,tint)
+                local side=size>=38 and 16 or size>=24 and 11 or 10
+                local tile=panel("badgeInk",0,0,4)
+                local image=glyph and self.glyph(glyph,side,tint)
+                if not image then
+                    image=U.construct("ScaleBox")
+                    image:SetStretch(2)
+                    pcall(function() image:SetStretchDirection(1) end)
+                    image:SetContent(label(fallback,side>=16 and 11 or 9,tint,true).w)
+                end
+                tile:SetContent(image)
+                local mark=layer:AddChildToOverlay(U.sized(tile,side,side))
+                mark:SetHorizontalAlignment(alignment)
+                mark:SetVerticalAlignment(alignment)
+            end
+            if badge.kind=="owned" then corner(1,"plus","+","sky")
+            else corner(1,"tick","✓",badge.kind=="full" and "ok" or "warn") end
+            if badge.gear=="match" then corner(3,"gem","◆","gold")
+            elseif badge.gear=="wrong" then corner(3,"x","×","warn")
+            elseif badge.gear~="empty" then corner(3,nil,"?","title") end
+            layer:SetVisibility(U.HIT_TEST_INVISIBLE)
+            return layer
+        end)
+        return ok and stack or portrait
+    end
     -- Native monster art ends at the texture bounds. Inset it into a single
     -- tile without increasing the row's height. Route nodes and offspring
     -- cards already have a rim and use self.portrait directly.
-    function self.medallion(kind,size)
+    function self.medallion(kind,size,badge)
         local pad=math.max(2,math.floor(size*.065))
         local image=self.portrait(kind,size-2*pad)
-        if not image then return end
-        local frame=self.outline(panel("routeNode",pad,pad,math.floor(size*.2)),"sky",.52)
-        frame:SetContent(image)
+        if not image and not badge then return end
+        image=image or self.glyph("shield",size-2*pad,"sky") or U.sized(U.construct("Spacer"),size-2*pad,size-2*pad)
+        local role=badge and M.statusRole(badge) or "routeNode"
+        local frame=self.outline(panel(role,pad,pad,math.floor(size*.2)),"sky",.52)
+        local inset=frame:SetContent(image)
+        U.pad(inset,pad,pad,pad,pad)
         frame:SetVisibility(U.HIT_TEST_INVISIBLE)
-        return frame
+        -- Keep the texture square even if the native border slot supplies
+        -- different horizontal and vertical margins when it is attached.
+        local tile=U.sized(frame,size,size)
+        tile:SetVisibility(U.HIT_TEST_INVISIBLE)
+        return self.badged(tile,badge,size)
     end
-    function self.icon(parent,kind,size,pad)
-        local w=self.medallion(kind,size)
+    function self.icon(parent,kind,size,pad,badge)
+        local w=self.medallion(kind,size,badge)
         if w then U.pad(U.vcenter(parent:AddChildToHorizontalBox(w)),0,0,pad or 7,0) end
         return w
     end
@@ -196,7 +243,7 @@ function M.new(ui,label,panel,theme)
             surface=function(color,x,y,radius) return panel(role(color),x,y,radius or 0) end
         }
     end
-    function self.tag(line,text,color,bg,mark,constrain)
+    function self.tag(line,text,color,bg,mark,constrain,width)
         local chip=panel(bg,mark and 7 or 5,mark and 3 or 1,5)
         local inner=U.construct("HorizontalBox")
         chip:SetContent(inner)
@@ -204,6 +251,13 @@ function M.new(ui,label,panel,theme)
         if glyph then U.pad(U.vcenter(inner:AddChildToHorizontalBox(glyph)),0,0,4,0) end
         if mark then self.outline(chip,color,.32) end
         local name=self.strong(label(text,11,color,true)).w
+        if width then
+            local fit=U.construct("ScaleBox")
+            fit:SetStretch(2)
+            pcall(function() fit:SetStretchDirection(1) end)
+            fit:SetContent(name)
+            name=U.sized(fit,width,17)
+        end
         local nameSlot=U.vcenter(inner:AddChildToHorizontalBox(name))
         local chipSlot=U.vcenter(line:AddChildToHorizontalBox(chip))
         if constrain then
@@ -221,8 +275,11 @@ end
 function M.reserveRow(ui,b,r,label)
     local row=U.construct("HorizontalBox")
     local slot=b.w:SetContent(row)
+    U.pad(slot,4,0,4,0)
     pcall(function() slot:SetHorizontalAlignment(0) end)
-    ui.art.icon(row,r.portraitKind,39,8)
+    if not ui.art.icon(row,r.portraitKind,39,8) then
+        U.pad(U.vcenter(row:AddChildToHorizontalBox(U.sized(U.construct("Spacer"),39,39))),0,0,8,0)
+    end
     local info=U.construct("VerticalBox")
     U.fill(U.vcenter(row:AddChildToHorizontalBox(info)))
     local header=U.construct("HorizontalBox")
@@ -248,15 +305,21 @@ function M.reserveRow(ui,b,r,label)
 end
 
 function M.row(ui,b,r,twoLines,label)
-    local image=ui.art.medallion(r.portraitKind,twoLines and 38 or 26)
-    if ui.state.model.screen=="goals" then
-        image=r.id=="@cleanup" and ui.art.glyph("pair",21,"gold")
-            or ui.art.glyph(require("offspring_card").iconName(r.id),23)
-    end
     local pair=r.name and r.parents and r.grade
-    if not (image or pair or twoLines) then return end
+    local size=twoLines and 38 or 26
+    local image
+    if ui.state.model.screen=="goals" then
+        image=r.id=="@cleanup" and ui.art.glyph("pair",23,"gold")
+            or ui.art.glyph(require("offspring_card").iconName(r.id),23)
+        size=23
+    elseif r.portraitKind or pair then
+        image=ui.art.medallion(r.portraitKind,size,ui.state.model.screen=="completed" and r.teamStatus or nil)
+    else size=nil end
+    if not size and not twoLines then return end
+    if size and not image then image=U.sized(U.construct("Spacer"),size,size) end
     local strip=U.construct("HorizontalBox")
     local slot=b.w:SetContent(strip)
+    U.pad(slot,4,0,4,0)
     pcall(function() strip:SetClipping(1) end)
     pcall(function() slot:SetHorizontalAlignment(0) end)
     if image then U.pad(U.vcenter(strip:AddChildToHorizontalBox(image)),5,0,0,0) end
@@ -282,10 +345,28 @@ function M.row(ui,b,r,twoLines,label)
         pcall(function() b.label.w:SetJustification(0) end)
         pcall(function() b.label.w:SetTextOverflowPolicy(1) end)
         stack:AddChildToVerticalBox(b.label.w)
-        if ui.state.model.screen=="goals" and r.cap and r.held and ui.width>=910 then
+        if ui.state.model.screen=="completed" and r.member then
+            -- Keep level and identity in the same columns for both lists.
+            local function column(value,width,role)
+                local text=label(value,12,role)
+                pcall(function() text.w:SetJustification(2) end)
+                local fit=U.construct("ScaleBox")
+                fit:SetStretch(2)
+                pcall(function() fit:SetStretchDirection(1) end)
+                local slot=fit:SetContent(text.w)
+                pcall(function() slot:SetHorizontalAlignment(2) end)
+                U.pad(U.vcenter(strip:AddChildToHorizontalBox(U.sized(fit,width,22))),0,0,8,0)
+            end
+            column("Lv."..(r.member.level or "–"),54,"sky")
+            if r.reworkLabel then column(r.reworkLabel,ui.width<840 and 62 or 76,"gold") end
+            if not r.reworkLabel or ui.width>=960 then column("#"..r.id,ui.width<840 and 62 or 76,"hint") end
+        elseif ui.state.model.screen=="goals" and r.cap and r.held and ui.width>=910 then
             local value=label(r.cap.." SP",12,"hint")
             U.pad(U.vcenter(strip:AddChildToHorizontalBox(value.w)),3,0,10,0)
-            ui.art.tag(strip,tr("持有","Owned").." "..r.held,"accent","tagTeal","box")
+            -- Keep the SP column in place as the copy count changes.
+            local owned=tr("持有","Owned")
+            local width=math.min(96,math.ceil(require("mouse_panel").buttonWidth(owned.." 999",0)*.73))
+            ui.art.tag(strip,owned.." "..r.held,"accent","tagTeal","box",false,width)
         end
     end
     if twoLines then

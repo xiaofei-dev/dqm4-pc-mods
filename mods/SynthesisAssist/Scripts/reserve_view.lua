@@ -167,7 +167,7 @@ function M.list(items,raw,policy,index)
     local held=parents.stock(raw.monsters)
     local quotas=policy.configuredThresholds or policy.thresholds
     local paused=policy.quotasPaused
-    local t={screen="quotas",title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,pageSize=8,rows={},
+    local t={screen="quotas",title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,pageSize=8,rows={},reservesPaused=paused,
         searchHint=tr("搜索技能或系列，如「智力」或「HP4」","Find a talent or line, e.g. Wisdom or HP4"),
         description=paused and tr("全部技能预留已暂停。下表保留你的设置，当前按原优先级配对。","Reserves are paused. Your settings are saved and normal pairing priorities apply.") or
             (next(quotas) and tr("单线升级的各阶合计持有和预留，双材料技能单独计算。","Linear upgrades share one stock count and minimum. Fusion talents count separately.") or

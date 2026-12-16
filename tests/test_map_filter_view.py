@@ -143,7 +143,8 @@ class MapFilterView(unittest.TestCase):
                 end,
                 reset=function() shownMini='' end,
                 draw=function(c,rows) shownMini=summary(rows); return totals(rows) end}
-            local info={gold1={medal=true},gold2={dynamic=true,medalIndices={[0]=true}}}
+            local info={gold1={medal=true},gold2={dynamic=true,medalIndices={[0]=true}},
+                pot={symbol='ツボ',hasItem=true,item='やくそう'}}
             package.loadlib=function() return function(_,key)
                 return false,key=='gold2' and 0 or nil
             end end
@@ -176,7 +177,7 @@ class MapFilterView(unittest.TestCase):
             package.loaded.fullmap_chests={reset=noop,observeLivePickup=noop,
                 sheetForMap=function(id) return context(id).sheetKey end,
                 collectibleInfo=function(k) return info[k] end,
-                isMedal=function(k) return info[k]~=nil end,
+                isMedal=function(k) return k=='gold1' or k=='gold2' end,
                 nearby=function() return {} end,
                 snapshot=function(c)
                     if c.mapId==39 then return {{id='upstairs',kind='gather',medal=true}} end
@@ -198,17 +199,36 @@ class MapFilterView(unittest.TestCase):
                 table.sort(ids)
                 return table.concat(ids,',')
             end
-            function configure(mini,full,active)
+            function configure(mini,full,active,changed)
                 local values={zoom=1.8,mapIconSize=2.75,language=language}
                 for i,key in ipairs({'medals','chests','wood','gather','containers'}) do
                     values[key]=mini & (1<<(i-1))~=0
                     values['map'..key:sub(1,1):upper()..key:sub(2)]=full & (1<<(i-1))~=0
                 end
-                apply(values,active~=false); tick()
+                apply(values,active~=false,changed); tick()
             end
             function cycle()
                 press(); assert(queued); queued(); tick()
             end
+        """)
+
+    def test_switching_language_keeps_each_f7_filter_until_map_options_change(self):
+        self.open_maps()
+        self.lua.execute("""
+            language='en'
+            configure(31,31)
+            for i,mask in ipairs({1,6,8,16,31}) do
+                cycle()
+                assert(shownArea==expected(mask),shownArea)
+                for _,code in ipairs({'zh-Hans','ja','de','auto','en'}) do
+                    language=code
+                    configure(31,31,true,{'language'})
+                    assert(shownArea==expected(mask),code..' '..shownArea)
+                end
+            end
+            cycle()
+            configure(31,8)
+            assert(shownArea==expected(8),shownArea)
         """)
 
     def test_status_counts_each_visible_medal_once_and_refreshes_after_closing_the_area_map(self):

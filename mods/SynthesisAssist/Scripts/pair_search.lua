@@ -24,8 +24,8 @@ local function bindBuildPins(s,rows)
         end
     end
 end
-function M.reuse(s,cache,roomKey)
-    if not reuse.lookup(s,cache,roomKey) then return false end
+function M.reuse(s,cache,roomKey,continuity)
+    if not reuse.lookup(s,cache,roomKey,continuity) then return false end
     bindBuildPins(s,s.preparedScope.base)
     s.preferTwo=s.input.smart and not (s.goal or s.onlyPairs or s.resume)
     -- The saved scope holds only values. Reattach the extra inheritance
@@ -419,7 +419,8 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
         local kind = db.species[m.kind]
         if not kind then return nil,tr("种族资料缺失 ", "Missing species data: ") .. m.kind end
         local entry = {id=m.id,species=m.kind,name=locale.monsterName(m,kind.name),
-            level=m.level,plus=m.plus,protected=m.protected,allowed=safety.eligible(m,filtered.policy,filtered.quota),skills=ids}
+            level=m.level,plus=m.plus,protected=m.protected,completed=m.completed,
+            allowed=safety.eligible(m,filtered.policy,filtered.quota),skills=ids}
         input.roster[#input.roster+1] = entry
     end
     local inherited = {}
@@ -571,6 +572,14 @@ local function finalizeRow(s,row)
         if target then
             local _,_,after=preferences.enhancement(s.byId[row.a],s.byId[row.b],target.rank)
             row.buildNeedsEnhancement=after and after<target.cap or nil
+            local goal=p.builds[row.buildSlot]
+            if goal.focus then
+                row.buildPeakScore=require("build_peak").predict(goal,s.byId[row.a],s.byId[row.b],p.buildFamilies) or "?"
+                row.buildPeakGoal=require("build_peak").goalScore(goal,p.buildFamilies)
+                if goal.rework then
+                    row.buildProgress=require("build_condition").progress(p,row.buildSlot,s.byId[row.a],s.byId[row.b])
+                end
+            end
         end
     end
     local carry=carryFor(s,row.a,row.b,row.species)
@@ -1213,6 +1222,26 @@ local function finish(s)
     s.matchCacheHits=s.input.matchIndex and s.input.matchIndex.hits or 0
     reuse.store(s)
     return rows
+end
+
+-- Medium paddocks can still hit the full route search depth. A 3 ms
+-- slice per delayed callback spends most of a long search waiting for
+-- frames. Ramp up only for sustained work, bounded like a large scan.
+function M.frameBudget(s,now)
+    if s.reused or s.resume or s.onlyPairs then return 0.003 end
+    local dt=s.previousTick and now-s.previousTick
+    s.previousTick=now
+    if dt and dt>0 and dt<0.080 then
+        s.tickInterval=(s.tickInterval or dt)*0.9+dt*0.1
+    end
+    if not s.tickInterval or (s.scanTicks or 0)<5 then return 0.003 end
+    -- Long medium-sized plans can spend hundreds of frames waiting for
+    -- the next callback. Grow gradually, leaving short searches unchanged.
+    if s.scanTicks>60 and dt and dt>0 and dt<0.080 then
+        local ramp=math.min(1,(s.scanTicks-60)/60)
+        return math.max(0.003,math.min(0.006+0.003*ramp,s.tickInterval*(0.30+0.06*ramp)))
+    end
+    return math.max(0.003,math.min(0.006,s.tickInterval*0.3))
 end
 
 -- Allow a larger slice only when a long query would otherwise run slowly.

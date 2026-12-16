@@ -47,6 +47,7 @@ local function bind()
         class[key] = StaticFindObject("/Script/Blossom." .. name)
         assert(valid(class[key]), "Missing native field class " .. name)
     end
+    class.access = StaticFindObject("/Script/Blossom.AccessActorComponent")
     RegisterCustomProperty({
         Name = "MinimapExplorerPlacementId", Type = PropertyTypes.StrProperty,
         BelongsToClass = "/Script/Blossom.FieldAccessObject",
@@ -259,17 +260,30 @@ local function chestPosition(scene, actor, addr, key, pos)
     return pos
 end
 
-local function appendActor(result, actor, registryId, boxes, current, seen, showChests, showGather, scene)
+-- The interaction prompt can precede registration of a streamed pot. A
+-- component alone is not evidence: decorative pots share the same class.
+local function activePrompt(actor)
+    local access = actor._access_actor_component
+    if not valid(access) then return false end
+    local function lit(icon)
+        return valid(icon) and icon:IsActive() and icon:IsVisible()
+    end
+    local item=lit(access._in_item_icon)
+    return item or lit(access._cursor_icon),item
+end
+
+local function appendActor(result, actor, registryId, boxes, current, seen, showChests, showGather, scene, overlapping)
     if not valid(actor) or actor:IsActorBeingDestroyed() then return end
     local addr = actor:GetAddress()
     if seen[addr] then return end
     seen[addr] = true
-    if registryId and (scene.scope.area or scene.scope.sheet) and not sources.matches(scene,actor,"FieldExamineBase") then
+    if registryId and (scene.scope.area or scene.scope.sheet) and
+            not sources.matches(scene,actor,actor:IsA(class.pot) and "FieldPotObject" or "FieldExamineBase") then
         scene.rejectedLevel=scene.rejectedLevel+1
         return
     end
     if not sources.visible(scene,actor) then scene.rejectedLevel=scene.rejectedLevel+1; return end
-    local key, sprite, medalOnly
+    local key, sprite, medalOnly, potGlow
     if actor:IsA(class.plant) then
         if not showGather or actor.bHidden or actor._is_event_only then return end
         if actor:IsA(class.lifebud) then sprite = "lifebud"
@@ -297,7 +311,16 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
         if actor:IsA(class.chest) then
             sprite = (sprite == "crate" or (info and info.dynamic)) and "crate" or "chest"
         elseif actor:IsA(class.pot) then
-            if not registryId and not info then return end
+            if not info then
+                -- An interaction cursor alone can also lead to an empty pot.
+                local ok,active,glow=pcall(activePrompt,actor)
+                potGlow=ok and glow==true
+                if not registryId then
+                    if actor.bHidden~=false or not actor:GetActorEnableCollision() then return end
+                    if not overlapping and not (ok and active) then return end
+                    scene.promptPots = scene.promptPots + 1
+                end
+            end
             sprite = sprite == "barrel" and "barrel" or "pot"
         elseif actor:IsA(class.dresser) then
             if not registryId and not info then return end
@@ -330,8 +353,26 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
     if nativeFloor(pos.X,pos.Y,pos.Z,boxes,current)~=false then
         if kind == "chest" and key and not scene.deferFloor then scene.chestKeys[key] = true end
         result[#result + 1] = { id = key or registryId or ("actor/" .. addr), placementId = key,
-            kind = kind, sprite = sprite, medalOnly = medalOnly, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
+            kind = kind, sprite = sprite, potGlow=potGlow, medalOnly = medalOnly, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
     end
+end
+
+-- Consult the player's current overlap list before the cached world scan.
+-- A just-streamed target may not appear in either the registry or that
+-- scan yet. Never keep an entry borrowed from the reflected array.
+local function appendOverlappingPots(result, scene, player, seen, boxes, current)
+    if not valid(player) then return end
+    local access = player._object_access
+    if not valid(access) then return end
+    local list = access._colliding_access_actor_list
+    if not list then return end
+    list:ForEach(function(_, entry)
+        local obj = entry:get()
+        if valid(obj) and valid(class.access) and obj:IsA(class.access) then obj=obj:GetOwner() end
+        if valid(obj) and obj:IsA(class.pot) and sources.matches(scene,obj,"FieldPotObject") then
+            appendActor(result,obj,nil,boxes,current,seen,false,true,scene,true)
+        end
+    end)
 end
 
 local function appendMap(result, map, showChests, showGather, boxes, current, seen, scene)
@@ -404,19 +445,26 @@ function M.snapshot(world, showChests, showGather, ctx)
         registryReady = appendMap(result, map, showChests, showGather, boxes, current, seen,scene) or registryReady
     end
     local direct,unfiltered=0,0
+    local pots,totalPots=0,0
+    scene.promptPots=0
     if showChests then
         direct,unfiltered=appendWorldActors(result,scene,"FieldTresureBoxObject",seen,boxes,current,showChests,showGather)
     end
     if showGather then
+        local player=valid(field) and field.player or nil
+        if not valid(player) then player=ctx and ctx.pawn end
+        local ok,err=pcall(appendOverlappingPots,result,scene,player,seen,boxes,current)
+        if not ok then sources.report("pot-overlap",tostring(err)) end
+        pots,totalPots=appendWorldActors(result,scene,"FieldPotObject",seen,boxes,current,showChests,showGather)
         appendWorldActors(result,scene,"FieldExamineBase",seen,boxes,current,showChests,showGather)
         appendWorldActors(result,scene,"FieldPlantBase",seen,boxes,current,showChests,showGather)
-        if not registryReady then
-            appendWorldActors(result,scene,"FieldContactGetObject",seen,boxes,current,showChests,showGather)
-        end
+        -- A live registry can still be incomplete for the next streamed
+        -- level. appendActor requires item data for unregistered contacts.
+        appendWorldActors(result,scene,"FieldContactGetObject",seen,boxes,current,showChests,showGather)
     end
-    sources.report("mini-source",string.format("world=%s fieldWorld=%s sheet=%s area=%s levels=%d streaming=%d maps=%d registry=%s directChests(current/all)=%d/%d excluded(level/state/eligible)=%d/%d/%d records=%d",
+    sources.report("mini-source",string.format("world=%s fieldWorld=%s sheet=%s area=%s levels=%d streaming=%d maps=%d registry=%s directChests(current/all)=%d/%d excluded(level/state/eligible)=%d/%d/%d records=%d pots(current/all)=%d/%d promptPots=%d",
         world:GetFName():ToString(),scope.physical:GetFName():ToString(),tostring(scope.sheet),tostring(scope.area),scene.levelCount,scene.streamCount,#maps,tostring(registryReady),direct,unfiltered,
-        scene.rejectedLevel,scene.rejectedState,scene.rejectedEligible,#result))
+        scene.rejectedLevel,scene.rejectedState,scene.rejectedEligible,#result,pots,totalPots,scene.promptPots))
     if #result == 0 and not registryReady then
         M.reason = #maps == 0 and t("未找到区域物件层", "Area object layer not found") or t("区域物件列表暂未就绪", "Waiting for the area object list")
     end

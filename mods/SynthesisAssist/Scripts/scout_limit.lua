@@ -57,7 +57,7 @@ end
 -- dragon" can pay for an invisible, rank-specific dragon first and make
 -- the player catch more than 100 to finish their first batch.
 local function priority(r)
-    if r.mode=="training" or r.mode=="talent" then return end
+    if r.mode=="training" or r.mode=="talent" or r.mode=="build" then return end
     if r.mode=="optional" then return 4 end
     if not r.family then return 1 end
     return r.rank and 2 or 3
@@ -174,7 +174,7 @@ function M.hud(plan,items,refresh)
             later=later+n
             if n<row.count then
                 current[#current+1]=portion(row,row.count-n)
-                if row.mode~="training" and row.mode~="talent" then done=false end
+                if priority(row) then done=false end
             end
         end
         if refresh and done then current,later,plan.deferred,done=items,0,nil,false end

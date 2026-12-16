@@ -5,6 +5,7 @@ local speciesGraph=require("species_route_graph")
 local routeStatus=require("rare_route_status")
 local picture=require("route_picture")
 local trees=require("plan_tree")
+local countLabel=require("synthesis_count").label
 local M={}
 local grades={"G","F","E","D","C","B","A","S","X"}
 local familyNames={
@@ -171,7 +172,7 @@ function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,c
             -- respect the same protected individuals as the exact recipe.
             if (route.blocked or {})[m.id] or
                 (policy.protectTeam~=false and (m.party or m.reserve)) or
-                (policy.protectFavorite~=false and m.favorite) then ledger.used[m.id]=true end
+                m.completed or (policy.protectFavorite~=false and m.favorite) then ledger.used[m.id]=true end
         end
     end
     local targets,others={},{}
@@ -236,7 +237,7 @@ function M.reserveGroups(raw,db,targets,route,scan,settings)
     if not raw or not db then return end
     local context=scan and scan.input and scan.input.parentContext
     local policy=context and context.policy or (scan and scan.policy)
-    local builds=(settings or policy or {}).builds or {}
+    local builds=require("parent_policy").activeBuilds(settings or policy)
     local goals=raw.registered and type(route)=="table" and route.goals and speciesGraph.goals(db,targets,raw.registered) or {}
     if #goals==0 and not next(builds) then return end
     local automatic=speciesGraph.xGoals(db,goals,raw.registered)
@@ -289,12 +290,13 @@ function M.reserveGroups(raw,db,targets,route,scan,settings)
                     local item=member(group,uid)
                     if not item then return end
                     item.builds=item.builds or {}
-                    item.builds[#item.builds+1]={slot=n,name=name,skills=b.skills,finished=finished,cap=cap}
+                    item.builds[#item.builds+1]={slot=n,name=name,skills=b.skills,finished=finished,cap=cap,
+                        policy=bound and bound.builds and bound.builds[n] and bound.builds[n].focus and bound or nil}
                 end
                 for uid,slot in pairs(locks) do if slot==n then reserve(uid,true) end end
                 for uid,slot in pairs(anchors) do
                     if slot==n and not (report and report.enhancing) then
-                        reserve(uid,false,bound.buildCaps[slot].cap)
+                        reserve(uid,false,bound.buildCaps and bound.buildCaps[slot] and bound.buildCaps[slot].cap)
                     end
                 end
                 for uid in pairs(report and report.held or {}) do
@@ -311,10 +313,16 @@ end
 -- same species in the paddock can be free, scheduled to breed, or reserved.
 function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
     local model={screen="routeReserves",reserveCards=true,title=tr("毕业和图鉴预留","Build & dex reserves")}
+    model.monsterCatalog=db
     local dex=settings.wantedEnabled and not settings.onlyTwoSkills
-    local builds=next(settings.builds or {})~=nil
+    local builds=next(require("parent_policy").activeBuilds(settings))~=nil
     if not dex and not builds then
-        model.description=tr("定向开图鉴已关闭，也没有毕业制作方案。","Targeted entries are turned off and no builds are set.")
+        if settings.buildsEnabled==false then
+            local t=require("reserve_controls").words()
+            model.description=t[9].." · "..t[8]
+        else
+            model.description=tr("定向开图鉴已关闭，也没有毕业制作方案。","Targeted entries are turned off and no builds are set.")
+        end
         return model
     end
     local targets=dex and raw and db and speciesGraph.goals(db,settings.wantedSpecies,raw.registered) or {}
@@ -377,6 +385,10 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
                 local status=b.finished and tr("已完成并锁定","Completed and protected") or tr("制作材料","Build material")
                 if b.cap then
                     status=tr("配装已齐，待强化","Build ready for enhancement")..(" · +%d / +%d"):format(m.plus,b.cap)
+                    if b.policy then
+                        local short,detail=require("build_peak").describe(b.policy,b.slot,m)
+                        status=short.." · "..detail
+                    end
                 end
                 local title=tr("制作 #%d","Build #%d"):format(b.slot).." · "..b.name
                 local content=status.."\n"..table.concat(skills," / ")
@@ -385,6 +397,10 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
             end
             local gate=plan and plan.gateTrainingById and plan.gateTrainingById[uid]
             local level=plan and plan.minLevel or (build and not build.finished and settings.minLevel)
+            if not plan and build and build.policy and build.cap then
+                local c=require("build_peak").check(build.policy,build.slot,m)
+                if not (c.breed and c.direct and build.policy.buildMaxPlus) then level=nil end
+            end
             if gate and m.level<gate then
                 sections[#sections+1]={label=routeStatus.gateLabel(),text=m.level.." / "..gate,role="warn"}
             elseif level and m.level<level then
@@ -393,7 +409,7 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
             local entryData=db.species[m.kind]
             local grade=entryData and speciesGraph.grade(entryData.rank)
             group[#group+1]={id=uid,portraitKind=m.kind,level=m.level,plus=m.plus,reserveGoalId=entry.id,
-                reserveOrigin=origin,reserveBuildSlot=build and build.slot,reserveAction=entry.id and "viewReserveGoal" or "viewReserveBuild",
+                facets={dex=entry.id~=nil,builds=build~=nil},reserveOrigin=origin,reserveBuildSlot=build and build.slot,reserveAction=entry.id and "viewReserveGoal" or "viewReserveBuild",
                 reserveGrade=grade and ("GFEDCBASX"):sub(grade,grade),reserveTarget=goal,label=name,displayLabel=name.."  #"..uid,heading=name,sections=sections,
                 keywords=keywords,cells={{text=goal}}}
         end
@@ -409,6 +425,15 @@ function M.reserves(raw,db,settings,route,selectedRows,scanPedigree,scan)
         model.emptyText=tr("当前路线没有预留的亲本。","No parents are reserved for the current routes.")
     else
         model.queryable,model.pageSize=true,8
+        local dexCount,buildCount=0,0
+        for _,row in ipairs(model.rows) do
+            if row.facets.dex then dexCount=dexCount+1 end
+            if row.facets.builds then buildCount=buildCount+1 end
+        end
+        local t=require("reserve_controls").words()
+        model.facets={{id="all",label=tr("全部","All").." "..#model.rows},
+            {id="dex",label=t[3].." "..dexCount},{id="builds",label=t[4].." "..buildCount}}
+        model.emptyText=tr("当前路线没有预留的亲本。","No parents are reserved for the current routes.")
         model.searchHint=tr("搜索怪物、个体编号或目标","Find a monster, individual ID or goal")
         model.columns={{label=tr("怪物","Monster")},{label=tr("目标","Target"),width=120}}
     end
@@ -494,7 +519,7 @@ local function futureSteps(context,plan)
     return table.concat(lines,"\n")
 end
 
-local function sections(context,id,selected,plan,byUid,settings,tree,automatic)
+local function sections(context,id,selected,plan,byUid,settings,tree,automatic,estimate)
     local db,graph,stock,rows=context.db,context.graph,context.stock,context.rows
     local parts={}
     local function section(label,text,role)
@@ -509,6 +534,9 @@ local function sections(context,id,selected,plan,byUid,settings,tree,automatic)
         return parts
     end
     local title=tr("图鉴解锁条件","Unlock requirements")
+    local function summary()
+        parts[#parts+1]={label=title,text=estimate,countSummary=true}
+    end
     if not plan then
         section(tr("下一步","Next step"),selected and tr("按 F6 扫描牧场，查看缺料和捕获建议。","Press F6 to scan your paddock for missing ingredients and scouting tips.") or
             tr("先加入目标，再按 F6 扫描牧场。","Add the goal, then press F6 to scan your paddock."))
@@ -557,7 +585,7 @@ local function sections(context,id,selected,plan,byUid,settings,tree,automatic)
         if final then
             section(status,tr("本批可解锁图鉴","Can unlock this batch"),"ok")
             showBirths()
-            section(title,tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(1))
+            summary()
         elseif shortageProof then
             if not (advice and advice.scoutGuide and advice.complete) then section(status,shortageProof,"warn") end
             if not progress then showBirths() end
@@ -616,7 +644,7 @@ local function sections(context,id,selected,plan,byUid,settings,tree,automatic)
                 section(routeStatus.gateLabel(),routeStatus.gateLevels(db,plan.gateTraining),"warn")
             end
             if plan.remaining and plan.remaining>0 and not (advice and advice.shortcut) then
-                section(title,tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(plan.remaining))
+                summary()
             end
             if not plan.manual and plan.rejected then
                 section(tr("配对规则","Pairing rules"),tr("本批已移除未通过最终核对的路线配对。","Route pairs that failed the final check were removed from this batch."),"warn")
@@ -668,16 +696,71 @@ function M.controls(settings)
             tr("图鉴路线也遵守强化上限和技能点差。","Monsterpedia routes also respect the enhancement cap and SP gap."),
         onToggle={id="toggleWantedLimits",disabled=not enabled}}
     model.fields[3]={id="buildMaxPlus",type="toggle",value=settings.buildMaxPlus==true,
-        label=tr("毕业制作持续强化","Enhance builds to cap"),section=tr("毕业制作","Monster builds"),
-        caption=tr("保留指定技能，继续合成到该评级的强化上限。X 级为 +100，其他评级按各自上限。","Keep the requested talents and breed to the rank cap. X reaches +100. Other ranks have lower caps."),
+        label=require("training_text").words().blood,section=tr("毕业制作","Monster builds"),
+        caption=require("build_peak").caption(),
         onToggle={id="toggleBuildMaxPlus"}}
+    local seed=require("build_seed_mode")
+    local l=seed.words()
+    model.fields[4]={id="buildTrain",type="toggle",value=settings.buildTrain~=false,
+        label=l[9],caption=l[10],help=l[10],onToggle={id="toggleBuildTrain"}}
+    model.fields[5]={id="buildSeedMode",type="choice",label=l[1],caption=l[5],help=l[5],
+        value=settings.buildSeedMode or "light",options=seed.modes,names={l[2],l[3],l[4]},onChoose={id="setSeedMode"}}
     local hide=tr("隐藏怪物内容","Hide monster details")
     local pause=tr("关闭后暂停图鉴目标和毕业制作，保留方案。再次进入怪物页时会提示剧透。","Turning this off pauses goals and builds and keeps your plans. Opening Monsters again will show the spoiler warning.")
-    model.fields[4]={id="monsterConsent",type="toggle",value=true,
+    require("training_text").settings(model.fields,settings)
+    local reserve=require("reserve_controls").words()
+    table.insert(model.fields,3,{id="buildsEnabled",type="toggle",value=settings.buildsEnabled~=false,
+        section=model.fields[3].section,label=reserve[4],caption=reserve[8],help=reserve[8],
+        onToggle={id="reserveBuild"}})
+    model.fields[4].section=nil
+    model.fields[#model.fields+1]={id="monsterConsent",type="toggle",value=true,
         section=tr("怪物","Monsters"),label=tr("显示怪物内容","Show monster details"),caption=pause,
         onToggle={id="hideMonsters",label=hide,destructive=true,confirmTitle=hide,
             confirmText=pause,confirmLabel=hide,cancelLabel=tr("取消","Cancel")}}
     return model
+end
+
+-- Share a per-snapshot reference index across the at most four targets.
+-- Pair preview must use the same checked rows, locks and scouting choices
+-- as the detailed goal, without constructing the entire catalog UI.
+function M.estimator(raw,db,lastRoute,selectedRows,scanPedigree,moleDlc,claims,adviceById,locks)
+    local reference={}
+    local function project(id,plan,countOnly)
+        return trees.build(raw,db,id,plan and lastRoute or nil,plan and selectedRows or nil,
+            plan and claims or {},{locked=locks[id] and plan and plan.held or {},pedigree=raw.pedigree or scanPedigree,
+                moleDlc=moleDlc,countOnly=countOnly,reference=reference})
+    end
+    -- One total, including the current batch, for the goal and every page
+    -- of its plan. A catch can replace an entire checked subtree. Never
+    -- print the old plan's length after that or after a failed proof.
+    local function remaining(row,plan,tree)
+        if row.facets.collected or row.advisory then return 0 end
+        local id=row.id
+        local shortage
+        local advice=adviceById[id] or {}
+        if plan then
+            for _,step in ipairs(selectedRows or lastRoute and lastRoute.rows or {}) do
+                if step.species==id then return 1 end
+            end
+            shortage=routeStatus.shortageMessage(db,plan,true)
+            if shortage and not (advice.scoutGuide and advice.complete) then return end
+        end
+        local shortcut=shortage or advice.shortcut or (claims.shortcuts or {})[id]
+        local scanned=plan and plan.remaining
+        local partial=plan and (plan.unresolved or (plan.missing or 0)>0 or (plan.blockers or {}).missing)
+        if scanned and scanned>0 and not partial and not shortcut then return scanned end
+        tree=tree or project(id,plan,true)
+        if not tree or tree.truncated then return end
+        local n=tree.steps or 0
+        if scanned and not shortcut then n=math.max(n,scanned) end
+        if n>0 then return n,tree.incomplete end
+    end
+    local function estimate(row,plan,tree)
+        local n,bound=remaining(row,plan,tree)
+        row.remaining,row.lowerBound,row.scanned=n,not not bound,not not plan
+        row.estimate=countLabel(n,row.lowerBound,row.scanned)
+    end
+    return estimate,project
 end
 
 function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
@@ -690,7 +773,10 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
         if not fields[1].disabled then model.actions[2]={id="enableWanted",label=fields[1].label} end
         return model
     end
+    model.monsterCatalog=db
     model.routeCaption=fields[2].caption
+    model.routeLabel=fields[2].value and tr("忽略强化与 SP 限制","Ignoring enhancement and SP limits")
+        or tr("遵守强化与 SP 限制","Enhancement and SP limits apply")
     local selected,count={},0
     local goals=speciesGraph.goals(db,settings.wantedSpecies,raw.registered)
     local automatic=speciesGraph.xGoals(db,goals,raw.registered)
@@ -714,15 +800,18 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
     context.adviceById={}
     local claims={}
     if lastRoute then M.scouting(raw,db,settings,lastRoute,selectedRows,scanPedigree,context.adviceById,claims) end
+    local estimate,project=M.estimator(raw,db,lastRoute,selectedRows,scanPedigree,settings.moleDlc,
+        claims,context.adviceById,locks)
     model.planTree=function(row)
         if not row or row.facets.collected or row.advisory then return end
         local id=row.id
         local scanned=selected[id] and lastRoute and lastRoute.goals[id]
         local locked=locks[id]
-        local tree=trees.build(raw,db,id,scanned and lastRoute or nil,scanned and selectedRows or nil,
-            scanned and claims or {},{locked=locked and scanned and scanned.held or {},pedigree=raw.pedigree or scanPedigree,moleDlc=settings.moleDlc})
+        local tree=project(id,scanned,false)
         if not tree or not tree.rows or not tree.rows[1] then return end
+        estimate(row,scanned,tree)
         local model={screen="guide",treeGoal=id,title=row.label.." · "..tr("方案树","Plan tree"),
+            monsterCatalog=db,routeEstimate=row.estimate,
             rows=tree.rows,pageSize=8,columns={{label=tr("怪物","Monster")},{label=tr("评级","Rank"),width=50}},
             actions={{id="back",label=tr("返回","Back")}}}
         if not selected[id] then
@@ -735,16 +824,11 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
                 model.actions[2]={id="treeLock",label=locked and tr("解除整树锁定","Unlock tree") or tr("锁定整棵树","Lock tree")}
             end
         end
-        if tree.truncated then model.description=tr("路线未查完","Search incomplete").." · "..model.description
-        else
-            local steps=tree.steps
-            if scanned and not scanned.shared and not (context.adviceById[id] or {}).shortcut and scanned.remaining and scanned.remaining>0 then
-                steps=scanned.remaining
-            end
-            if steps and steps>0 and not (scanned and routeStatus.shortageMessage(db,scanned,true)) then
-                table.insert(model.rows[1].sections,{label=tr("当前进度","Current progress"),
-                    text=tr("预计还需合成 %d 次","Estimated syntheses left: %d"):format(steps)})
-            end
+        if tree.truncated then model.description=tr("路线未查完","Search incomplete").." · "..model.description end
+        local root=model.rows[1]
+        root.estimate,root.remaining,root.lowerBound,root.scanned=row.estimate,row.remaining,row.lowerBound,row.scanned
+        if row.remaining then
+            table.insert(root.sections,{label=tr("当前进度","Current progress"),text=row.estimate,countSummary=true})
         end
         return model
     end
@@ -753,6 +837,8 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
     function model.ensureDetails(row)
         if not row or row.sections or row.detail then return end
         local id=row.id
+        local plan=selected[id] and lastRoute and lastRoute.goals[id]
+        estimate(row,plan)
         if row.facets.collected then
             row.detail=tr("已登记图鉴。","Entry unlocked.")
             local guide=require("scout_limit").preview(require("route_advice").preview(context,id))
@@ -773,9 +859,8 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
             if guide then row.sections[2]=guide end
             return
         end
-        local plan=selected[id] and lastRoute and lastRoute.goals[id]
         row.routePicture=picture.build(context,id,plan)
-        row.sections=sections(context,id,selected[id],plan,byUid,settings,row.routePicture,automatic[id])
+        row.sections=sections(context,id,selected[id],plan,byUid,settings,row.routePicture,automatic[id],row.estimate)
         if plan and plan.finishedLineage and search.lineagePair(raw,db,settings,lastRoute,id,context.pedigree) then
             row.lineagePreview={id="lineagePreview",label=tr("单对预览","Preview pair")}
             row.sections[#row.sections+1]={label=row.lineagePreview.label,role="warn",
@@ -800,9 +885,11 @@ function M.model(raw,db,settings,lastRoute,selectedRows,scanPedigree)
             local collected=raw.registered[id]==true
             local grade=speciesGraph.grade(species.rank)
             local row={id=id,portraitKind=id,label=species.name,heading=species.name,grade=grade,rank=grades[grade],
+                familyLabel=familyName(speciesGraph.entryFamily(db,id)),
                 facets={collected=collected,selected=selected[id],unselected=not collected and not selected[id]},
                 cells={{text=grades[grade]}},actions={}}
             if collected then
+                estimate(row)
                 row.brief=tr("持有","Owned").." "..(context.stock[id] or 0)
             else
                 missing=missing+1

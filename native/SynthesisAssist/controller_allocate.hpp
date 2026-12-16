@@ -29,6 +29,8 @@ extern "C" __declspec(dllexport) int mating_allocate(lua_State* s) {
     Ptr table{};
     SpendingMethods methods{};
     if (!save || !spendingMethods(base,methods,table)) return finish(lua,"local skill allocation unavailable",{});
+    Ptr parents[2]{};
+    if ((error=checkPlannedParents(base,save,row.choice,parents))) return finish(lua,error,{});
     // Re-run the exact native preview on isolated parent copies before spending.
     int slots=0;
     ProjectedParent projected[2];

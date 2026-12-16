@@ -50,7 +50,7 @@ class BuildViewTests(unittest.TestCase):
     def test_all_playable_species_distinct_ids_and_exact_skill_tiers(self):
         self.vm.execute("""
             local model=show()
-            assert(model.tabs[4].active and model.subtabs[3].active and #model.rows==4)
+            assert(model.tabs[4].active and model.subtabs[2].active and #model.rows==4)
             assert(model.actions[2].disabled and not press('buildSearch'))
             assert(not press('buildEdit',5) and press('buildEdit',4)=='refresh')
             local s=P.bind(nil,show(),press)
@@ -136,6 +136,65 @@ class BuildViewTests(unittest.TestCase):
 
 
 class BuildEntryTests(unittest.TestCase):
+    def test_menus_read_holds_once_per_visit_and_never_persist_them(self):
+        vm=test_batch_review_entry.BatchReviewEntryTests.fixture(self,mouse=True)
+        vm.execute("""
+            local store=require("synthesis_settings").open()
+            ui.dispatch("builds")
+            P.confirm(ui,true)
+            ui.dispatch("buildEdit",1)
+            ui.dispatch("buildPick","done")
+            ui.dispatch("buildAdd","hp3")
+            P.action(ui,action("buildSave"))
+            local before=store:read().generation
+            local locks,journal=require("goal_reserve").open(),require("resume_journal").open()
+            local reads,history=0,0
+            function locks:inspect()
+                reads=reads+1
+                return {held={a=true}}
+            end
+            function journal:inspect()
+                history=history+1
+                return {held={c=true}}
+            end
+            local function verify(p)
+                assert(p.blockedParents.a and p.blockedParents.c and not p.blockedParents.b)
+            end
+            local planner,view,dex=require("build_planner"),require("goal_view"),require("wanted_view")
+            local report,build,reserves=planner.report,view.build,dex.reserves
+            function planner.report(...)
+                local entries,p=report(...)
+                verify(p)
+                return entries,p
+            end
+            function view.build(...)
+                verify(select(9,...))
+                return build(...)
+            end
+            function dex.reserves(...)
+                verify(select(3,...))
+                return reserves(...)
+            end
+            local open=io.open
+            function io.open(path,mode)
+                assert(not mode or not mode:find("[wa+]"),path)
+                return open(path,mode)
+            end
+            ui.dispatch("goals")
+            assert(ui.model.screen=="goals" and reads==1 and history==1)
+            ui.dispatch("select","hp3")
+            assert(reads==1 and history==1)
+            ui.dispatch("builds")
+            ui.dispatch("buildEdit",1)
+            ui.dispatch("buildBack")
+            assert(ui.model.screen=="builds" and reads==2 and history==2)
+            ui.dispatch("routeReserves")
+            assert(ui.model.screen=="routeReserves" and reads==3 and history==3)
+            local saved=store:read()
+            assert(saved.generation==before and not saved.blockedParents)
+            assert(started==0 and backupGates==0 and discarded==0)
+        """)
+
     def test_swap_saves_both_slots_once_without_starting_synthesis(self):
         vm=test_batch_review_entry.BatchReviewEntryTests.fixture(self,mouse=True)
         vm.execute("""
@@ -203,7 +262,7 @@ class BuildEntryTests(unittest.TestCase):
             ui.dispatch('monsters')
             assert(ui.confirm and ui.confirm.action.id=='allowMonsters')
             P.confirm(ui,true)
-            P.action(ui,ui.model.subtabs[3])
+            P.action(ui,ui.model.subtabs[2])
             assert(ui.model.screen=='builds' and ui.model.tabs[4].active and #ui.model.rows==4)
             P.action(ui,ui.model.rows[4].actions[1],4)
             assert(ui.model.key=='buildSpecies')

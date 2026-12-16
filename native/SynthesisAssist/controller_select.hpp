@@ -41,6 +41,9 @@ bool selectionSpeciesEquals(TextFor kind, int id, std::string_view expected) {
            std::memcmp(value,expected.data(),expected.size())==0;
 }
 
+struct ParentSelection { Ptr model; int32_t uid; };
+static_assert(offsetof(ParentSelection,uid)==8 && sizeof(ParentSelection)==16);
+
 struct NormalMenuMethods {
     int (*cursor)(Ptr);
     void (*move)(Ptr,int);
@@ -51,7 +54,28 @@ struct NormalMenuMethods {
     bool (*needsWarning)(Ptr,Ptr);
     void (*decideSound)(int);
     void (*continueToSkills)(Ptr*,Ptr);
+    int (*parentCursor)(Ptr);
+    bool (*parentSelectable)(Ptr);
+    bool (*parentFavorite)(Ptr);
+    void (*acceptParent)(const ParentSelection*);
 };
+
+// The Yes handler for the favorite prompt queues a capture of {model, UID}.
+// Its invoke thunk and the normal no-warning path (05b8dfa3) both call
+// 05b80f60. Never dispatch a generic dialog, change the favorite flag, or
+// issue a button press that could land on another screen.
+bool supportedParentContinuation(Ptr base) {
+    constexpr unsigned char thunk[]={0x48,0x83,0xc1,0x08,0xe9,0xc7,0xdb,0xff,0xff};
+    constexpr unsigned char entry[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0x48,0x8b,0xd9,0x48,0x8b,0x88,0x98};
+    unsigned char bytes[sizeof(entry)];
+    const Ptr table=base+0x99113c0;
+    return finalField(table+0x10,base+0x5b850f0) && finalField(table+0x20,base+0x5b85e00) &&
+        finalField(table+0x28,base+0x5b85eb0) && finalField(table+0x38,base+0x5b85fb0) &&
+        finalField(table+0x68,base+0x5b8fef0) && finalField(table+0x70,base+0x5b8e1e0) &&
+        finalField(base+0x99121f0+0x10,base+0x5b83390) &&
+        copy(base+0x5b83390,bytes,sizeof(thunk)) && !std::memcmp(bytes,thunk,sizeof(thunk)) &&
+        copy(base+0x5b80f60,bytes,sizeof(entry)) && !std::memcmp(bytes,entry,sizeof(entry));
+}
 
 bool nativeMenuCanDecide() {
     const Ptr base=image();
@@ -72,12 +96,12 @@ bool nativeMenuCanDecide() {
 
 // One call performs one observable action. The UI rebuilds its published pair on its own tick.
 // No menu state field is edited, and this helper cannot commit a synthesis.
-SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, U64 first, U64 second,
+SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, const FinalChoice& choice,
                                      std::string_view child, TextFor kind, bool confirmParent,
-                                     bool confirmChild,const NormalMenuMethods& methods,unsigned maxPlus=0) {
+                                     bool confirmChild,const NormalMenuMethods& methods) {
     constexpr SelectResult blocked={"blocked","normal synthesis menu is not active"};
     constexpr SelectResult settling={"wait","waiting for the game to refresh its selected parents"};
-    if (!base || !root || !save || !first || !second || first==second || !kind ||
+    if (!base || !root || !save || !kind ||
         child.empty() || child.size()>255) return {"blocked","invalid synthesis selection"};
     Ptr controller,ui,ownedUi,upper,model,childList,parentList,pending;
     int controlStage,upperStage,upperFrames;
@@ -98,16 +122,9 @@ SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, U64 first, U6
     SelectVector selected,published,choices;
     if (!selected.load(model+0x68,4,2) || !published.load(model+0xe8,16,2))
         return {"blocked","selected parent list layout unavailable"};
-    const U64 ids[]={first,second};
-    Ptr plannedParents[2];
-    for (size_t i=0;i<2;++i) {
-        plannedParents[i]=pairMember(save,ids[i]);
-        U64 actualId;
-        uint32_t encodedPlus[2];
-        if (!selectionParentUID(plannedParents[i],base,actualId) || actualId!=ids[i] ||
-            !read(plannedParents[i]+0xc0,encodedPlus) || (encodedPlus[0]^encodedPlus[1])>maxPlus)
-            return {"blocked","a planned parent exceeds the approved enhancement limit"};
-    }
+    const U64 ids[]={choice.first,choice.second};
+    Ptr plannedParents[2]{};
+    if (auto error=checkPlannedParents(base,save,choice,plannedParents)) return {"blocked",error};
     for (size_t i=0;i<selected.count;++i) {
         int32_t id;
         if (!read(selected.first+i*4,id) || U64(int64_t(id))!=ids[i])
@@ -183,13 +200,26 @@ SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, U64 first, U6
         }
         if (!confirmParent) return {"parent_ready","native parent cursor matches the planned individual"};
         if (!methods.canDecide()) return {"blocked","native input is suspended or cancel is active"};
-        // The regular confirm route calls select(true), notifies the child list of the
-        // new parent count, and redraws. Each call above has already checked the exact UID.
-        const bool accepted=methods.decide(model,true);
-        if (!accepted) return {"blocked","the native menu rejected the parent"};
+        const bool favorite=(choice.favoriteMask & (1u<<selected.count))!=0;
+        if (favorite) {
+            // Native Decide checks +20 (eligible) before +28 (favorite). Both
+            // query the same cursor in a 0x4c-byte row built from the roster.
+            // Reject a stale cursor, a disabled row or a different warning.
+            SelectVector rows;
+            if (!methods.acceptParent || !rows.load(parentList+0x18,0x4c,maxRows) ||
+                size_t(match)>=rows.count || methods.parentCursor(parentList)!=match ||
+                !methods.parentSelectable(parentList) || !methods.parentFavorite(parentList) ||
+                !finalField(wantedParent+0xc8,uint8_t{1}) || !finalField(model+0x170,Ptr{}))
+                return {"blocked","favorite parent approval no longer matches this menu"};
+            const ParentSelection selection{model,int32_t(ids[selected.count])};
+            methods.decideSound(8);
+            methods.acceptParent(&selection);
+        } else if (!methods.decide(model,true)) return {"blocked","the native menu rejected the parent"};
         SelectVector next;
-        if (!next.load(model+0x68,4,2) || next.count!=selected.count+1)
+        if (!next.load(model+0x68,4,2) || next.count!=selected.count+1) {
+            if (favorite) return {"blocked","favorite parent selection was not confirmed"};
             return {"parent_prompt","the native parent selection needs the player's confirmation"};
+        }
         int32_t added;
         if (!read(next.first+(next.count-1)*4,added) || U64(int64_t(added))!=ids[selected.count])
             return {"blocked","native parent selection changed unexpectedly"};
@@ -202,9 +232,9 @@ SelectResult normalSelectionWithMenu(Ptr base, Ptr root, Ptr save, U64 first, U6
     }
 }
 
-SelectResult normalSelectionStep(Ptr base, Ptr root, Ptr save, U64 first, U64 second,
+SelectResult normalSelectionStep(Ptr base, Ptr root, Ptr save, const FinalChoice& choice,
                                  std::string_view child, TextFor kind, bool confirmParent,
-                                 bool confirmChild=false,unsigned maxPlus=0) {
+                                 bool confirmChild=false) {
     NormalMenuMethods methods{
         reinterpret_cast<decltype(NormalMenuMethods::cursor)>(base+0x5b84f10),
         reinterpret_cast<decltype(NormalMenuMethods::move)>(base+0x5b8f4f0),
@@ -214,6 +244,11 @@ SelectResult normalSelectionStep(Ptr base, Ptr root, Ptr save, U64 first, U64 se
         nativeMenuCanDecide,
         reinterpret_cast<decltype(NormalMenuMethods::needsWarning)>(base+0x5b57ff0),
         reinterpret_cast<decltype(NormalMenuMethods::decideSound)>(base+0x5ebfca0),
-        reinterpret_cast<decltype(NormalMenuMethods::continueToSkills)>(base+0x5b56a90)};
-    return normalSelectionWithMenu(base,root,save,first,second,child,kind,confirmParent,confirmChild,methods,maxPlus);
+        reinterpret_cast<decltype(NormalMenuMethods::continueToSkills)>(base+0x5b56a90),
+        reinterpret_cast<decltype(NormalMenuMethods::parentCursor)>(base+0x5b850f0),
+        reinterpret_cast<decltype(NormalMenuMethods::parentSelectable)>(base+0x5b85e00),
+        reinterpret_cast<decltype(NormalMenuMethods::parentFavorite)>(base+0x5b85eb0),
+        choice.favoriteMask && supportedParentContinuation(base)
+            ? reinterpret_cast<decltype(NormalMenuMethods::acceptParent)>(base+0x5b80f60) : nullptr};
+    return normalSelectionWithMenu(base,root,save,choice,child,kind,confirmParent,confirmChild,methods);
 }

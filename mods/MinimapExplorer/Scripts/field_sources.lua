@@ -1,4 +1,13 @@
 local M = {}
+local postgameAreas={}
+do
+    local known={}
+    for _,area in pairs(require("field_map_names")) do known[area]=true end
+    for area in pairs(known) do
+        local base=area:match("^(.+)_クリア後$")
+        if base and known[base] then postgameAreas[area]=base end
+    end
+end
 local okHelpers, helpers=pcall(require,"UEHelpers")
 local cache, hooks, reports = {}, {}, {}
 local lastWorld
@@ -45,6 +54,15 @@ function M.scope(world,ctx,area)
     local sheet=ctx and (ctx.physicalSheetKey or ctx.sheetKey or ctx.sheetBaseKey)
     local scope={world=world, physical=valid(physical) and physical or world, area=area,
         sheet=sheet and sheet:lower()}
+    -- Only pair known pre/post-story areas. Never rewrite the loot key.
+    if scope.sheet and area then
+        scope.baseArea=postgameAreas[area]
+        scope.baseSheet=scope.baseArea and scope.sheet:match("^(.+)_after$")
+        -- Hub interiors share the town's physical world.
+        if area:match("^拠点_") and scope.sheet:match("^wm000_town_") then
+            scope.parent=scope.baseSheet and "wm000_town_after" or "wm000_town"
+        end
+    end
     scope.key=table.concat({world:GetAddress(),scope.physical:GetAddress(),scope.sheet or "",area or ""},"|")
     return scope
 end
@@ -52,7 +70,8 @@ end
 local function placement(obj,name)
     local value
     if name=="FieldSpawner" then value=obj.ExplorerSpawnerPlacementId
-    elseif name=="FieldTresureBoxObject" or name=="FieldExamineBase" or name=="FieldContactGetObject" then
+    elseif name=="FieldTresureBoxObject" or name=="FieldExamineBase" or name=="FieldPotObject"
+            or name=="FieldContactGetObject" then
         value=obj.MinimapExplorerPlacementId or obj.ExplorerChestPlacementId
     end
     if type(value)=="userdata" or type(value)=="table" then value=value:ToString() end
@@ -66,20 +85,33 @@ end
 local function belongs(scope,obj,name)
     if name=="FieldSpawner" and obj._spawn_type~=3 and obj._spawn_type~=4 then return false end
     local area=scope.area and sourceKey(obj,name)
-    if area and area~=scope.area then return false end
+    local sharedPot=name=="FieldPotObject" and (scope.parent or scope.baseArea)
+    if area and area~=scope.area and not (sharedPot and area==scope.baseArea) then return false end
     local owner=obj:GetWorld()
     local level=obj:GetLevel()
     if not valid(level) and not valid(owner) then return false end
-    if scope.sheet and not area then
-        local declared=namedSheet(nameOf(owner)) or namedSheet(fullName(level))
-        if declared and declared~=scope.sheet then return false end
-    end
     local a,b=scope.world:GetAddress(),scope.physical:GetAddress()
     local function direct(w)
         return valid(w) and (w:GetAddress()==a or w:GetAddress()==b)
     end
-    if direct(owner) then return true end
-    if valid(level) and direct(level.OwningWorld) then return true end
+    local attached=direct(owner) or (valid(level) and direct(level.OwningWorld))
+    if sharedPot then
+        -- A room level is more specific than its shared town world. Never
+        -- accept a neighbouring room, even for a keyless actor in overlap.
+        local sub=namedSheet(fullName(level))
+        local parent=namedSheet(nameOf(owner))
+        local function shared(key)
+            return scope.parent and (key==scope.parent or key=="wm000_town")
+        end
+        local declared=(not shared(sub) and sub) or (not shared(parent) and parent)
+        if declared and declared~=scope.sheet and declared~=scope.baseSheet then return false end
+        if area~=scope.area then return attached or
+            (valid(level) and scope.loaded and scope.loaded[level:GetAddress()]) or false end
+    elseif scope.sheet and not area then
+        local declared=namedSheet(nameOf(owner)) or namedSheet(fullName(level))
+        if declared and declared~=scope.sheet then return false end
+    end
+    if attached then return true end
     -- A streaming package can own the UObject wrapper while its actors are
     -- attached to the controller's field. An exact package or a native map
     -- prefix on a live actor identifies the selected floor across worlds.
@@ -128,7 +160,15 @@ function M.actors(world, name, scope)
             if not seen[addr] then
                 seen[addr] = true
                 keep[#keep+1] = obj
-                if belongs(scope,obj,name) then result[#result+1] = obj end
+                local matched=belongs(scope,obj,name)
+                if matched then result[#result+1] = obj end
+                if name=="FieldPotObject" and #keep<=3 and (scope.parent or scope.baseArea) then
+                    local level=obj:GetLevel()
+                    M.report("pot-scope/"..#keep,string.format(
+                        "sheet=%s source=%s owner=%s level=%s visible=%s matched=%s",
+                        scope.sheet,sourceKey(obj,name) or "-",nameOf(obj:GetWorld()),
+                        namedSheet(fullName(level)) or "-",tostring(valid(level) and level.bIsVisible),tostring(matched)))
+                end
             end
         end
     end
@@ -176,6 +216,7 @@ function M.scene(world, mapClass, fieldClass, scope)
     end
     inspect(world)
     if scope.physical:GetAddress()~=world:GetAddress() then inspect(scope.physical) end
+    scope.loaded=scene.visible
     if #scene.maps==0 then
         for _, map in ipairs(M.actors(world,"FieldMapLevel",scope)) do
             local level=map:GetLevel()

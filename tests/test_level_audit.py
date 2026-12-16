@@ -132,6 +132,8 @@ class LevelAuditTests(unittest.TestCase):
         test_scout_tasks.FieldShortcuts.setUp(self)
         self.vm.execute("""
             keys[6]();nextTick()
+            assert(reads==1 and not displayed)
+            keys[2]();nextTick()
             assert(reads==1 and #displayed.items==1 and displayed.items[1].kind==d)
             inField=false
             assert(table.remove(raw.monsters,1).kind==k)

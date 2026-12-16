@@ -99,8 +99,14 @@ class BatchReviewTests(TestCase):
                 local action=model.actions[#model.actions]
                 assert(action.xReserveWarning:find('HP提升1',1,true) and
                     not action.xReserveWarning:find('HP提升2',1,true),code)
-                assert(action.confirmText:find(action.xReserveWarning,1,true) and
-                    action.reviewSummary.training:find(action.xReserveWarning,1,true),code)
+                assert(action.confirmText:find(action.xReserveWarning,1,true),code)
+                local report=action.reviewSummary
+                assert(report.reserveTitle==warning.label and #report.reserveDetails==1,code)
+                -- H2 is replenished by the other birth. Its net change is
+                -- zero, yet its reserve cost must still be visible.
+                assert(report.reserveDetails[1]:find(warning.text,1,true),code)
+                assert(report.reserveDetails[1]:find(L.t('将失去最后一份','Last copy lost')..'  HP提升1',1,true),code)
+                assert(not entries(action.skillChanges.decreases):find('HP提升2',1,true),code)
                 local plain=ui.batchConfirmation(search,{second})
                 assert(not plain.xReserveWarning and plain.confirmLabel~=action.confirmLabel,code)
                 local guide=require('workshop_guide').model('wanted')
@@ -150,12 +156,21 @@ class BatchReviewTests(TestCase):
                 assert(review.buildReserveWarning:find('HP提升3',1,true) and not review.buildReserveWarning:find('HP提升1',1,true),code)
                 assert(review.xReserveWarning:find('HP提升1',1,true) and not review.xReserveWarning:find('HP提升3',1,true),code)
                 assert(model.description:find(review.reserveWarning,1,true) and review.confirmText:find(review.reserveWarning,1,true),code)
-                assert(review.reviewSummary.training:find(review.reserveWarning,1,true),code)
+                local summary=review.reviewSummary
+                assert(summary.reserveTitle==review.reserveBrief and #summary.reserveDetails==2,code)
+                assert(summary.reserveDetails[1]:find(x.label,1,true) and summary.reserveDetails[1]:find(x.text,1,true),code)
+                assert(summary.reserveDetails[2]:find(build.label,1,true) and summary.reserveDetails[2]:find(build.text,1,true),code)
+                local seen=false
+                for _,item in ipairs(review.skillChanges.decreases) do
+                    if item.id=='H3' then seen=item.contributions[1].reserveUse==build.label end
+                end
+                assert(seen,code)
                 assert(review.reserveBrief:match('2.*1') and model.routeNotice.brief:find(review.reserveBrief,1,true)==1,code)
                 p.rows,p.scope.byParent={second},{c=second}
                 local only=ui.preview(p)
                 local action=only.actions[#only.actions]
                 assert(not action.xReserveWarning and action.buildReserveWarning==action.reserveWarning,code)
+                assert(action.reviewSummary.reserveTitle==build.label and #action.reviewSummary.reserveDetails==1,code)
                 assert(not action.reserveBrief and only.routeNotice.brief:find(action.reserveWarning,1,true)==1,code)
                 assert(action.confirmLabel==review.confirmLabel and not only.description:find(x.label,1,true),code)
                 p.rows,p.scope.byParent={first},{a=first}

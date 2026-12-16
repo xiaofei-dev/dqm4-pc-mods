@@ -64,9 +64,13 @@ end
 -- A recipe must be able to register the species for the first time. Test
 -- this against the complete recipe catalogue, never the player's inventory,
 -- the current pair offers or the set of ingredients already loaded by a UI.
-local entries,outputs,usable={},{},{}
+local entries,outputs,usable,familiesByKind={},{},{},{}
 for _,s in pairs(data.species) do
     entries[s[1]]=ranks[s[3]]
+    familiesByKind[s[1]]=s[2]
+end
+function M.entryFamily(db,id)
+    return familiesByKind[db.species[id].catalogId or id]
 end
 local function possible(out,slot,rank)
     if type(slot)=="number" then return slot~=out and data.species[slot]~=nil end

@@ -3,7 +3,7 @@
 -- graph, callback or confirmation. A new scan supersedes this entire plan.
 local M={}
 local plan,visible,due,overlay,reload
-local override,notice,expires
+local notice,expires
 local locale=require("synth_locale")
 local party=require("scout_party")
 local limits=require("scout_limit")
@@ -39,14 +39,8 @@ function M.invalidate()
 end
 
 function M.useDefault(show)
-    override=nil
     M.hide()
     if show and not plan then reload=true end
-end
-
-function M.enabled(default)
-    if override~=nil then return override end
-    return default
 end
 
 function M.page(delta)
@@ -88,7 +82,11 @@ function M.remember(p,model,moleDlc)
             if type(t)=="table" then points[i]=t.points end
         end
         monsters[#monsters+1]={id=m.id,kind=m.kind,level=m.level,party=m.party,reserve=m.reserve,
-            protected=m.protected,favorite=m.favorite,plus=m.plus,skills=trees,points=points,pairIdentity=m.pairIdentity}
+            protected=m.protected,favorite=m.favorite,completed=m.completed,completionToken=m.completionToken,plus=m.plus,skills=trees,points=points,pairIdentity=m.pairIdentity,
+            buildIdentity=m.buildIdentity,size=m.size,personality=m.personality,trainingNotice=m.trainingNotice,
+            baseStats=m.baseStats and {table.unpack(m.baseStats)},
+            parents=m.parents and {m.parents[1],m.parents[2]},
+            grandparents=m.grandparents and {m.grandparents[1],m.grandparents[2],m.grandparents[3],m.grandparents[4]}}
         original[m.id]=m.kind
     end
     local sections=allSections(model)
@@ -100,17 +98,19 @@ function M.remember(p,model,moleDlc)
         claims={owners={},incomplete=previous.incomplete,deferred=previous.deferred}
         for uid,owner in pairs(previous.owners or {}) do claims.owners[uid]=owner end
         sections={table.unpack(sections)}
-        builds.append(raw,search.db,buildPolicy,route,rows,claims,sections,moleDlc)
+        builds.append(raw,search.db,buildPolicy,route,rows,claims,sections,moleDlc,search.buildReport,search.index)
         talents.append(raw,search.db,buildPolicy or search.policy,goal,claims,sections,moleDlc)
     end
     plan={db=search.db,targets=targets,generation=search.prefsGeneration or route.generation,
-        incomplete=claims and claims.incomplete,buildNeeds=claims and claims.buildNeeds,trackTalents=claims and claims.trackTalents,
+        incomplete=claims and claims.incomplete,trackTalents=claims and claims.trackTalents,
         route={goals=goals,rows=rows,held=route.held,blocked=route.blocked or {},field=route.field,
+            checkedBuilds=claims and claims.checkedBuilds,
             taskSlots=route.taskSlots,scoutPolicy=route.scoutPolicy or buildPolicy or search.policy or {},
             trackBuilds=buildPolicy~=nil,buildPolicy=buildPolicy,treeLocksByUid=route.treeLocksByUid,talentGoal=goal},
         session=raw.pairSession,original=original,monsters=monsters,pedigree=raw.pedigree,
         registered=raw.registered,language=locale.current(),moleDlc=moleDlc,
         sections=sections,deferred=claims and claims.deferred or limits.start(sections)}
+    plan.carrierWatch=talents.watch(raw,search.db,buildPolicy or plan.route.scoutPolicy,goal,claims and claims.buildNeeds)
     party.pin(plan,claims)
 end
 
@@ -118,13 +118,52 @@ local function refresh(s,registered,moleDlc,paid)
     local raw={monsters=s.monsters,pedigree=s.pedigree,registered=registered,pairSession=s.session}
     local claims={paid=paid}
     local sections=require("scout_tasks").sections(raw,s.db,s.activeTargets or s.targets,s.route,moleDlc,claims)
-    s.buildNeeds,s.trackTalents=claims.buildNeeds,claims.trackTalents
+    s.trackTalents=claims.trackTalents
+    s.carrierWatch=talents.watch(raw,s.db,s.route.buildPolicy or s.route.scoutPolicy,s.route.talentGoal,claims.buildNeeds)
     s.sections,s.registered,s.language,s.moleDlc=sections,registered,locale.current(),moleDlc
     if not paid then
         s.locations,s.groupOrder,s.rowOrder,s.paid=nil,nil,nil,nil
         s.deferred=limits.start(sections)
     end
     party.pin(s,claims)
+end
+
+-- Field F6 builds the task list before the native offers have been checked.
+-- Merge only verified conditioning and replacement training holds into
+-- that same inventory generation.
+-- A field preview must not consume or rewrite an unrelated workshop route.
+function M.seedTasks(search)
+    local s=plan
+    if not (s and s.route.trackBuilds and search and search.raw and search.buildReport
+        and search.raw.pairSession==s.session and s.generation==search.prefsGeneration
+        and not s.recheck) then return end
+    local checked=s.route.checkedBuilds or {}
+    local changed=false
+    for i=1,4 do
+        local r=search.buildReport[i]
+        local old=checked[i]
+        local pair=r and (r.condition or r.replacement)
+        if pair and (r.training or pair.blocked) and s.original[pair.a] and s.original[pair.b] then
+            checked[i]={body=r.body,condition=r.condition,replacement=r.replacement,training=r.training}
+            changed=true
+        elseif s.route.field and r and r.pair and r.pair.final and s.original[r.pair.a] and s.original[r.pair.b] then
+            -- The field estimate may have picked a different, over-budget mate.
+            -- Retain only the checked UIDs, never the preview or native offer.
+            checked[i]={checkedPair={a=r.pair.a,b=r.pair.b}}
+            changed=true
+        elseif old and (old.condition or old.replacement or old.checkedPair) and r and not pair then
+            -- A new scan can replace an impossible adult pair with a young,
+            -- trainable partner before that partner has a native offer.
+            checked[i]=nil
+            changed=true
+        end
+    end
+    if changed then
+        s.route.checkedBuilds=checked
+        refresh(s,s.registered,s.moleDlc)
+        notice,expires=nil,nil
+        return true
+    end
 end
 
 -- Only a change to a previously expanded ingredient needs its lower
@@ -186,12 +225,14 @@ function M.remaining(live,moleDlc,unlimited)
         if not include then return end
         local row=byKind[key]
         if not row then
-            row={name=member.name,location=member.location,kind=member.kind,count=0,
+            -- The scrolling F6 list has room for both parents and the budget
+            -- explanation. Keep only the compact action on the field HUD.
+            row={name=member.name,location=unlimited and member.blockedDetail or member.location,kind=member.kind,count=0,
                 mole=member.mole,grade=member.grade,familyName=member.familyName,
                 mode=member.mode,action=member.action,reason=member.reason,
                 partyCount=member.partyCount,groupOrder=s.groupOrder[place],order=s.rowOrder[key],
-                uid=member.uid,threshold=member.threshold,
-                family=member.family,rank=member.rank}
+                uid=member.uid,mateUid=member.mateUid,threshold=member.threshold,estimated=member.estimated,
+                family=member.family,familyKeys=member.familyKeys,rank=member.rank}
             byKind[key]=row
             order[#order+1]=row
         end
@@ -223,24 +264,48 @@ function M.remaining(live,moleDlc,unlimited)
     end
     for _,member in ipairs(party.replace(s,delta,live)) do add(member,true) end
     table.sort(order,function(a,b) return a.order<b.order end)
-    local ranked,open,optional={},{},{}
+    local ranked,open,oneOf,optional={},{},{},{}
     for _,row in ipairs(order) do
         if row.mode=="training" then
             local level=levels[row.uid]
-            if not seen[row.uid] or delta.blocked[row.uid] or (level and level>=row.threshold) then row.count=0
+            if not seen[row.uid] or delta.blocked[row.uid] then row.count=0
+            elseif level and level>=row.threshold then
+                row.count=0
+                -- At an estimate, read the actual stats before retiring the training hold.
+                if row.estimated then s.recheck=true end
             elseif level then row.reason="Lv."..level end
         elseif row.mode=="optional" then optional[#optional+1]=row
-        elseif row.mode=="talent" then -- An egg cannot be credited by monster species.
+        elseif row.mode=="build" then
+            -- Locked graduates can train in the party or as favorites.
+            -- Keep the task tied to the original UID, even for duplicates.
+            local level=levels[row.uid]
+            if not seen[row.uid] or seen[row.uid].kind~=row.kind or
+                row.mateUid and (not seen[row.mateUid] or seen[row.mateUid].kind~=s.original[row.mateUid]) then
+                row.count=0
+                s.recheck=true
+            elseif level then row.reason="Lv."..level end
+        elseif row.mode=="talent" then -- One species cannot pay for a talent.
         elseif not row.family then credit(row,row.kind)
         elseif row.rank then ranked[#ranked+1]=row
+        elseif row.familyKeys and #row.familyKeys>1 then oneOf[#oneOf+1]=row
         else open[#open+1]=row end
     end
-    if ranked[1] or open[1] or optional[1] then
+    if ranked[1] or open[1] or oneOf[1] or optional[1] then
         s.domains=s.domains or {}
         local graph=require("species_route_graph").build(s.db)
-        for _,group in ipairs({ranked,open,optional}) do
+        local membersOf=require("scout_path").members
+        for _,group in ipairs({ranked,open,oneOf,optional}) do
             for _,row in ipairs(group) do
-                local members=s.domains[row.kind] or (row.family and require("scout_path").members(graph,row.kind) or {row.kind})
+                local members=s.domains[row.kind]
+                if not members and row.familyKeys then
+                    members={}
+                    for _,key in ipairs(row.familyKeys) do
+                        for _,id in ipairs(membersOf(graph,"\0f"..key..":*")) do
+                            members[#members+1]=id
+                        end
+                    end
+                end
+                members=members or (row.family and membersOf(graph,row.kind) or {row.kind})
                 s.domains[row.kind]=members
                 for _,id in ipairs(members) do
                     credit(row,id)
@@ -252,8 +317,9 @@ function M.remaining(live,moleDlc,unlimited)
     local items={}
     for _,row in ipairs(order) do
         if row.count>0 then
-            if row.mode~="talent" then party.label(delta,row) end
-            if moleDlc and row.mode~="training" and row.mode~="talent" and not row.family and live.registered[row.kind] and not s.registered[row.kind] then
+            local task=row.mode=="talent" or row.mode=="build"
+            if not task then party.label(delta,row) end
+            if moleDlc and row.mode~="training" and not task and not row.family and live.registered[row.kind] and not s.registered[row.kind] then
                 s.locations=s.locations or {}
                 if s.locations[row.kind]==nil then
                     local where,item=require("wanted_view").recruitLocation(s.db,live.registered,row.kind)
@@ -272,7 +338,7 @@ function M.remaining(live,moleDlc,unlimited)
     end
     -- A completed list goes dormant. Its last available parent may
     -- move to the party a minute later. Legacy snapshots cannot tell.
-    if not delta.flags and s.sections[1] then M.reset() end
+    if not delta.flags and s.sections[1] and not s.recheck then M.reset() end
 end
 
 -- A field-only forecast cannot disprove a checked pairing or a talent
@@ -285,6 +351,10 @@ local function compatible(search,locks,moleDlc)
         or s.generation~=route.generation or s.moleDlc~=moleDlc or s.language~=locale.current()
         or s.route.trackBuilds~=(builds.policy(search)~=nil)
         or #s.targets~=#search.wanted then return end
+    -- The standalone talent and quantity can change without changing the
+    -- saved preferences or the ranch. The older, shorter list cannot win.
+    local previous,current=s.route.talentGoal or {},search.talentGoal or {}
+    if previous.target~=current.target or previous.copies~=current.copies then return end
     for _,id in ipairs(s.targets) do if not route.goals[id] then return end end
     for id in pairs(s.registered) do if not raw.registered[id] then return end end
     local by={}
@@ -294,16 +364,39 @@ local function compatible(search,locks,moleDlc)
         if locks[m.id]~=s.route.blocked[m.id] or not s.original[m.id] and route.blocked[m.id] then return end
         by[m.id]=m
     end
+    local conditioning={}
+    for _,r in pairs(s.route.checkedBuilds or {}) do
+        local pair=r.condition or r.replacement or r.checkedPair
+        if pair then conditioning[pair.a],conditioning[pair.b]=true,true end
+    end
     for _,old in ipairs(s.monsters) do
         local m=by[old.id]
-        if not m or m.kind~=old.kind or m.pairIdentity~=old.pairIdentity
+        if not m or m.kind~=old.kind or m.completed~=old.completed or m.completionToken~=old.completionToken
+            or m.pairIdentity~=old.pairIdentity
             or m.plus~=old.plus or m.level<old.level then return end
+        if s.route.trackBuilds then
+            if old.buildIdentity~=m.buildIdentity or old.personality~=m.personality or old.size~=m.size then return end
+            local policy=s.route.buildPolicy
+            local seedParent=policy and policy.buildSeedMode and policy.buildSeedMode~="ignore"
+                and (s.partners[m.id] or (policy.buildAnchors or {})[m.id])
+            if conditioning[m.id] or seedParent or policy and (policy.buildLocks or {})[m.id] then
+                if seedParent and m.level~=old.level then return end
+                if (m.level==100)~=(old.level==100) then return end
+                for i=1,6 do if (m.baseStats or {})[i]~=(old.baseStats or {})[i] then return end end
+            end
+            for _,key in ipairs({"parents","grandparents"}) do
+                local a,b=old[key],m[key]
+                if (not a)~=(not b) then return end
+                if a then for i=1,4 do if a[i]~=b[i] then return end end end
+            end
+        end
         if #old.skills~=#(m.skills or {}) then return end
         for i,t in ipairs(m.skills or {}) do
             local tree,points=t,nil
             if type(t)=="table" then tree,points=t.id,t.points end
             if tree~=old.skills[i] or points~=old.points[i] then return end
         end
+        if talents.changed(s.carrierWatch,m,s.route.buildPolicy or s.route.scoutPolicy) then return end
         if s.route.field and (m.party~=old.party or m.reserve~=old.reserve or m.favorite~=old.favorite) then return end
     end
     return true
@@ -312,7 +405,9 @@ end
 local function cost(items)
     local n,training=0,0
     for _,r in ipairs(items or {}) do
-        if r.mode=="training" then training=training+r.count else n=n+r.count end
+        if r.mode=="training" or r.mode=="build" or r.mode=="talent" then
+            training=training+r.count
+        else n=n+r.count end
     end
     return n,training
 end
@@ -321,7 +416,7 @@ local function keepWorkshop(search,locks,moleDlc)
     local s=plan
     if not s or s.route.field or not compatible(search,locks,moleDlc) then return end
     local due=M.remaining(search.raw,moleDlc,true)
-    if plan~=s then return end
+    if plan~=s or s.recheck then return end
     if due then limits.hud(s,due.items,true) end
     local n,t=cost(due and due.items)
     return n+t
@@ -334,7 +429,7 @@ local function retained(search,model,moleDlc)
     if not s or not s.route.field or not model.routeNotice.sections[1]
         or not compatible(search,search.wantedRoute.blocked,moleDlc) then return end
     local due=M.remaining(search.raw,moleDlc,true)
-    if plan~=s then return end
+    if plan~=s or s.recheck then return end
     local a,b=cost(due and due.items)
     local c,d=0,0
     for _,section in ipairs(allSections(model)) do
@@ -349,21 +444,18 @@ local function retained(search,model,moleDlc)
     end
 end
 
--- An explicit command affects only this session. A subsequent change in
--- Mod Hub takes precedence. Hiding retains the ledger and does not rescan.
-function M.command(action,default,prefs,reserve,journal,db,moleDlc,log)
-    if action=="toggle" and M.enabled(default) and (plan or visible) then
-        override=false
-        M.hide()
-        return
-    end
-    override,reload=true,nil
+-- Only the Hub setting controls visibility. F6 still computes a full ledger
+-- for the planner while the HUD is hidden. A toggle retains its progress.
+function M.command(action,show,prefs,reserve,journal,db,moleDlc,log,options)
+    if action=="toggle" and not show then return M.hide() end
+    reload=nil
     due=nil
     if action=="toggle" and plan then
         plan.justShown=true
         return
     end
-    local ok,p,model=pcall(require("scout_tasks").read,prefs,reserve,journal,db,moleDlc,keepWorkshop,chosen)
+    if options and options.setGoal then chosen=options.goal end
+    local ok,p,model=pcall(require("scout_tasks").read,prefs,reserve,journal,db,moleDlc,keepWorkshop,chosen,options and options.raw)
     if not ok then
         log("field task refresh: "..tostring(p))
         notice=locale.t("牧场数据暂不可用，请稍后重试。","Paddock data unavailable. Please try again shortly.")
@@ -387,6 +479,7 @@ function M.command(action,default,prefs,reserve,journal,db,moleDlc,log)
         if plan and count>0 then plan.refreshed=os.time()+2 end
     end
     if notice then expires=os.time()+3 end
+    return ok and p~=nil,notice
 end
 
 -- The old checklist charged the parents, not the resulting child. Rebase
@@ -413,30 +506,23 @@ local function sample(moleDlc,hubVisible,position,prefs,reserve,journal)
         local live=require("roster").scoutSnapshot(plan.watch)
         local report=plan.justShown
         plan.justShown=nil
-        -- A newly caught build may already have every requested talent.
-        -- A different species can also supply the same innate talent as
-        -- the suggested donor. Confirm its actual trees before charging it.
-        -- The lightweight HUD read contains no talents. Recheck on a
-        -- relevant acquisition, not every second or every level gain.
-        -- Egg talents are random and cannot be inferred from a hatchling's
-        -- species. Take one full read on a changed roster, never on a timer.
-        if plan.trackTalents and live and not plan.recheck then
+        -- A field sample has IDs and species but no secondary talents or
+        -- ancestry. Read those once per changed roster, not once per tick.
+        -- Replacing one copy with another can leave the total unchanged.
+        if (plan.route.trackBuilds or plan.route.talentGoal or plan.trackTalents) and live and not plan.recheck then
             if #live.monsters~=#plan.monsters then plan.recheck=true end
-            for _,m in ipairs(live.monsters) do
-                if plan.original[m.id]~=m.kind then plan.recheck=true;break end
+            local locks=plan.route.buildPolicy and plan.route.buildPolicy.buildLocks
+            if locks and next(locks) then
+                local trained={}
+                for _,m in ipairs(plan.monsters) do if locks[m.id] and m.level<100 then trained[m.id]=true end end
+                for _,m in ipairs(live.monsters) do if trained[m.id] and m.level==100 then plan.recheck=true;break end end
             end
-        end
-        if plan.route.trackBuilds and live and not plan.recheck then
+            local policy=plan.route.buildPolicy or plan.route.scoutPolicy
             for _,m in ipairs(live.monsters) do
-                if plan.original[m.id]~=m.kind then
-                    local species=plan.db.species[m.kind]
-                    if species and plan.buildNeeds and plan.buildNeeds[species.innate] then
-                        plan.recheck=true;break
-                    end
-                    for _,b in pairs(plan.route.buildPolicy.builds) do
-                        if b.species==m.kind then plan.recheck=true;break end
-                    end
-                    if plan.recheck then break end
+                if plan.original[m.id]~=m.kind or talents.changed(plan.carrierWatch,m,policy)
+                    or plan.partners[m.id] and m.favorite and policy.protectFavorite~=false
+                        and not (policy.buildAnchors or {})[m.id] then
+                    plan.recheck=true;break
                 end
             end
         end
@@ -479,6 +565,7 @@ function M.tick(show,moleDlc,hubVisible,log,position,prefs,reserve,journal)
     if plan and plan.position~=position then plan.position,due=position,nil end
     if due and now<due and now>=due-1 then return end
     if plan and not notice and not plan.recheck and not plan.justShown and not plan.sections[1] and not next(plan.assigned)
+        and not plan.route.talentGoal and not plan.carrierWatch
         and not next(plan.expanded) and plan.moleDlc==moleDlc then return end
     local ok,result=pcall(sample,moleDlc,hubVisible,position,prefs,reserve,journal)
     if not ok or not result then M.hide() else visible=true end

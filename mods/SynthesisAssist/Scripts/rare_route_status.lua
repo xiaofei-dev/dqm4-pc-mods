@@ -147,7 +147,7 @@ function M.message(db,plan,policy,showSupplyHint,guideShown)
     add("allocated",tr("材料已预留给其他目标","Ingredients reserved for another goal"))
     if nativeOnly then add("native",tr("这对亲本未通过游戏校验","Pair failed the in-game check")) end
     if flags.reserve or step.requiredSlots or step.reserveConflict then
-        local tab=tr("技能","Talents").." / "..tr("技能预留","Reserves")
+        local tab=require("reserve_controls").words()[1].." / "..require("reserve_controls").words()[5]
         local name,conflict=reserveTalent(db,step)
         local detail
         if name then

@@ -18,8 +18,13 @@ local state = object({GetClass=function()
 end})
 local manager = object({_level_field_state=state})
 local field = object({GetWorld=actor.GetWorld, _level_field_data=object({level_field_state_manager=manager})})
-function NotifyOnNewObject(_, callback) assert(not onHud); onHud = callback end
-function FindFirstOf(name) assert(name=="LevelField"); return field end
+function NotifyOnNewObject(name, callback)
+    if name:match("W_BattleTop_C$") then assert(not onHud); onHud = callback end
+end
+function FindFirstOf(name)
+    if name=="BattleUIManager" then return nil end
+    assert(name=="LevelField"); return field
+end
 function StaticFindObject() lookups=lookups+1 end
 local battle = require("tempo.battle")
 local function tick(expected)

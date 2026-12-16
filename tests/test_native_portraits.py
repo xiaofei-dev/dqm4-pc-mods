@@ -95,11 +95,15 @@ class NativePortraitTests(unittest.TestCase):
         self.lua.execute("""
             package.loaded["mh.ui"]=U
             local draws=0
+            function U.pad(slot,l,t,r,b)
+                assert(slot and l==t and t==r and r==b and b==slot.pad)
+                return slot
+            end
             local function panel(role,px,py,radius)
                 draws=draws+1
                 assert(role=="routeNode" and px==py and radius>px)
                 local b={Background={OutlineSettings={}},pad=px}
-                function b:SetContent(image) self.image=image end
+                function b:SetContent(image) self.image=image;return {pad=self.pad} end
                 function b:SetBrush(brush) self.Background=brush end
                 function b:SetVisibility(v) self.visibility=v end
                 return b
@@ -108,6 +112,7 @@ class NativePortraitTests(unittest.TestCase):
             assert(not art.medallion("Unknown",26) and draws==0)
             for _,size in ipairs({24,26,38,46,56,78}) do
                 local b=art.medallion("k3",size)
+                assert(b.width==size and b.height==size)
                 assert(b.visibility==3 and b.image.visibility==3 and b.Background.OutlineSettings.Width>0)
                 assert(b.image.width==b.image.height and b.image.width+2*b.pad==size)
                 assert(art.portrait("k3",size).path==b.image.path)

@@ -22,7 +22,6 @@ class MinimapMedalPositions(unittest.TestCase):
             pot,roll,box=area..'!pot',area..'!roll',area..'!box'
             local function view() return ctx end
             package.loaded['modhub.client']={register=noop,onApply=function(f) apply=f end,status=noop,tick=noop}
-            package.loaded.ui_locale={set=noop,t=function(_,en) return en end,withLanguage=function(x) return x end}
             package.loaded.minimap_view={refresh=view}
             package.loaded.fullmap_view={refresh=function() if areaOpen then return ctx end end,clear=noop}
             package.loaded.mimic_visibility={pollScout=noop,resetScout=noop,visible=function() return disguised end}
@@ -45,8 +44,9 @@ class MinimapMedalPositions(unittest.TestCase):
             RegisterLoadMapPreHook=noop
             LoopInGameThreadWithDelay=function(ms,f) if ms==50 then update=f end end
             dofile(scripts..'/main.lua')
-            function scan()
-                apply({zoom=2,medals=true,mapMedals=true,medalDisplay=display},true)
+            function scan(lootOnly,containers)
+                apply({zoom=2,medals=true,mapMedals=true,medalDisplay=display,
+                    containers=containers,mapContainers=containers,mapLootPotsOnly=lootOnly},true)
                 update()
             end
             scan() -- initialize the cache with a supported executable
@@ -184,6 +184,62 @@ class MinimapMedalPositions(unittest.TestCase):
             assert(#map==0 and stats.encounters==0)
         """)
 
+    def test_loot_filter_in_both_views_with_live_and_cached_pots(self):
+        self.lua.execute("""
+            local info=C.collectibleInfo(roll)
+            info.chest,info.symbol=false,'ツボ'
+            info.itemIndices={[0]=false,[1]=true}
+            local p=pickup(roll,110,120,42)
+            p.kind,p.sprite='gather','pot'
+            areaOpen=true
+            live={pickup(pot,10,20,42),p}
+            raw,choice=1,nil
+            local function verify()
+                scan(nil,true)
+                assert(#hud==1 and #map==1 and hud[1].medal and map[1].id==pot)
+                assert(stats.confirmed==1 and stats.pending==0 and stats.missing==0)
+                scan(false,true)
+                assert(#hud==2 and #map==2 and stats.pending==1 and stats.missing==0)
+                scan(true,true)
+                assert(#hud==1 and #map==1 and stats.pending==0)
+                choice=1
+                scan(true,true)
+                assert(#hud==2 and #map==2 and stats.confirmed==2)
+                raw,choice=1,nil
+            end
+            verify()
+            raw,choice=0,0
+            scan(true,true)
+            assert(#hud==1 and #map==1,"empty slot")
+            info.itemIndices[0]=true
+            scan(true,true)
+            assert(#hud==2 and #map==2 and stats.confirmed==1,"non-medal at slot zero")
+            raw,choice=1,nil
+            live={}
+            verify()
+            taken=pot
+            scan(true,true)
+            assert(#map==0 and #hud==0 and stats.taken==1)
+        """)
+
+    def test_live_pots_require_loot_not_just_an_interaction_cursor(self):
+        self.lua.execute("""
+            local function obj(id,sprite,glow)
+                return {id=id,kind="gather",sprite=sprite,potGlow=glow,x=20,y=30,z=40}
+            end
+            areaOpen=true
+            live={obj('cursor','pot',false),obj('item','pot',true),obj('barrel','barrel'),obj('bag','bag')}
+            scan(nil,true)
+            for _,rows in ipairs({hud,map}) do
+                assert(#rows==3)
+                for _,r in ipairs(rows) do assert(r.id~='cursor') end
+            end
+            scan(false,true)
+            assert(#hud==4 and #map==4)
+            scan(true,false)
+            assert(#hud==0 and #map==0)
+        """)
+
     def test_pot_and_sparse_slots_require_confirmed_reward_even_at_index_zero(self):
         self.lua.execute("""
             local info=C.collectibleInfo(roll)
@@ -196,7 +252,7 @@ class MinimapMedalPositions(unittest.TestCase):
             local p=pickup(roll,15,20,1)
             p.kind,p.sprite="gather","pot"
             live={p}
-            scan()
+            scan(false) -- include unverified rewards for this F7 test
             change()
             assert(#map==1 and map[1].pendingMedal and stats.pending==1)
             live={}

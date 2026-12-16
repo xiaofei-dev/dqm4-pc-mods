@@ -55,6 +55,9 @@ class FieldTests(unittest.TestCase):
     def test_battle_clock_on_reentry_and_world_changes(self):
         self.run_fixture(PACE_SCRIPTS, "battle_clock.lua")
 
+    def test_local_fast_results_and_online_master_roulette(self):
+        self.run_fixture(PACE_SCRIPTS, "battle_results.lua")
+
     def test_encounter_travel_with_expired_and_reused_players(self):
         self.run_fixture(PACE_SCRIPTS, "encounter_recovery.lua")
 

@@ -131,6 +131,53 @@ class ShortcutTests(unittest.TestCase):
             assert(snapshots==n+1 and not ui.confirm and started==0 and backupGates==0)
         """)
 
+    def test_manual_mode_latches_game_readiness_without_polling_language(self):
+        self.vm.execute("""
+            local language=require('game_language')
+            local locale=require('synth_locale')
+            local now,ready,checks,reads=1,false,0,0
+            os.time=function() return now end
+            language.ready=function() checks=checks+1; return ready end
+            language.current=function() reads=reads+1; return 'zh-Hans' end
+            configure('F6','F5',true,'de')
+            for i=1,60 do tick() end
+            assert(checks==1 and reads==0 and locale.current()=='de')
+            now,ready=2,true
+            tick()
+            ready=false
+            for i=3,10 do now=i; tick() end
+            assert(checks==2 and reads==0 and locale.current()=='de')
+            configure('F6','F5',true,'auto')
+            assert(checks==2 and reads==1 and locale.current()=='zh-Hans')
+        """)
+
+    def test_language_change_invalidates_hidden_review_and_cannot_confirm_it(self):
+        self.vm.execute("""
+            local language=require('game_language')
+            local now,game=1,'zh-Hans'
+            os.time=function() return now end
+            language.ready=function() return true end
+            language.current=function() return game end
+            configure('F6','F5',true,'auto')
+            keys[6](); retrieve()
+            keys[9]()
+            assert(ui.confirm and started==0)
+            local room=require('room_view')
+            room.hubVisible=function() return true end
+            configure('F6','F5',true,'ja')
+            assert(not ui and schema.tabs[1]=='設定' and require('synth_locale').current()=='ja')
+            room.hubVisible=function() return false end
+            keys[13](); keys[9](); tick()
+            assert(not ui and started==0 and backupGates==0)
+            configure('F6','F5',false,'auto')
+            game='fr'; now=2; tick()
+            assert(not ui and schema.tabs[1]=='Réglages')
+            configure('F6','F5',true,'auto')
+            keys[6](); retrieve()
+            assert(ui.model.lastBatch.label==require('synth_locale').lastBatchLabel())
+            assert(not ui.confirm and started==0 and backupGates==0)
+        """)
+
     def test_legacy_disabled_search_does_not_override_active_or_bypass_hub(self):
         self.vm.execute("""
             configure(nil,nil,true)

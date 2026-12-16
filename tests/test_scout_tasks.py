@@ -1,4 +1,6 @@
 """Exercise cold field entry, read-only planning and inventory continuity."""
+import os
+from pathlib import Path
 import unittest
 import test_pad_entry
 import test_entry
@@ -406,30 +408,57 @@ class FieldShortcuts(unittest.TestCase):
             now=400
             os.time=function() return now end
             function nextTick() now=now+1;frame(0) end
-            apply({language="zh-Hans",gamepad=true,scoutOverlay=false},true)
+            function setGuide(show)
+                apply({language="zh-Hans",gamepad=true,scoutOverlay=show},true)
+            end
+            -- The full client/registry round trip is covered separately.
+            local hub=require('modhub.client')
+            hub.register=function(s)
+                for _,option in ipairs(s.options) do
+                    if option.id=="scoutOverlay" then
+                        guide=option
+                        if option.kind=="list" then
+                            assert(#option.values==1 and option.values[1]==option.default)
+                            queued=option.default
+                        end
+                    end
+                end
+            end
+            hub.tick=function()
+                if queued~=nil then
+                    setGuide(queued)
+                    queued=nil
+                    assert(guide.kind=="bool")
+                end
+            end
+            setGuide(false)
         """)
 
     def test_keyboard_refresh_toggle_and_change_key(self):
         self.vm.execute("""
             keys[6]();nextTick()
+            assert(reads==1 and not displayed)
+            keys[2]();nextTick()
             assert(reads==1 and displayed and displayed.items[1].kind==d)
             keys[2]();nextTick()
-            assert(not displayed and reads==1)
+            keys[6]();nextTick()
+            assert(not displayed and reads==2)
             keys[2]();nextTick()
-            assert(displayed and reads==1)
+            assert(displayed and reads==2)
             add("5",d,100)
             nextTick()
             assert(not displayed)
-            apply({language="zh-Hans",searchKey="F5",historyKey="F6"},true)
+            apply({language="zh-Hans",searchKey="F5",historyKey="F6",scoutOverlay=true},true)
             keys[6]();nextTick()
-            assert(reads==1)
+            assert(reads==2)
             keys[5]();nextTick()
-            assert(reads==2 and displayed and displayed.status)
+            assert(reads==3 and displayed and displayed.status)
             assert(not ui and started==0 and snapshots==0)
         """)
 
     def test_confirmed_birth_rebases_once_after_returning_to_the_field(self):
         self.vm.execute("""
+            setGuide(true)
             keys[6]();nextTick()
             assert(reads==1 and displayed.items[1].kind==d)
             inField=false
@@ -445,6 +474,7 @@ class FieldShortcuts(unittest.TestCase):
 
     def test_last_registered_birth_closes_tasks_and_stops_polling(self):
         self.vm.execute("""
+            setGuide(true)
             keys[6]();nextTick()
             assert(reads==1 and displayed.items[1].kind==d)
             inField=false
@@ -468,6 +498,7 @@ class FieldShortcuts(unittest.TestCase):
             inField=true;outside=false;stage="skills";keys[6]();nextTick()
             assert(not displayed and reads==0)
             outside=true
+            setGuide(true)
             settings.wantedEnabled=false;keys[6]();nextTick()
             assert(displayed.status and reads==0)
             settings.wantedEnabled=true
@@ -479,14 +510,81 @@ class FieldShortcuts(unittest.TestCase):
 
     def test_field_l3_release_hold_and_transition(self):
         self.vm.execute("""
+            -- Even with the complete planner installed, L3 only toggles.
+            require('search_view').beginPlanSession=function() opened=true end
             gesture(0x80); gesture(0xc0); gesture(0x240); nextTick()
+            frame(L3,55);frame(0,5);nextTick()
             assert(reads==0 and not ui)
             gesture(L3);nextTick()
-            assert(reads==1 and displayed and not ui)
-            frame(L3,55);frame(0,5);nextTick()
+            assert(reads==1 and displayed and not ui and not opened)
+            frame(L3,180);frame(0,6);nextTick()
+            assert(not displayed and reads==1 and not opened)
+            gesture(L3);nextTick()
+            assert(displayed and reads==1)
+            keys[2]();nextTick()
             assert(reads==1 and not displayed)
-            frame(L3,55);frame(0,5);nextTick()
+            keys[2]();nextTick()
             assert(reads==1 and displayed)
-            frame(L3,5);worldId=31;frame(0,8)
-            assert(reads==1 and started==0 and snapshots==0)
+            frame(L3,55);worldId=31;frame(L3,15);frame(0,8)
+            frame(L3,40);inField=false;frame(L3,8);inField=true;frame(L3,40);frame(0,8)
+            frame(L3,40);blocked=true;frame(L3,8);blocked=false;frame(L3,40);frame(0,8)
+            nextTick()
+            assert(displayed and reads==1 and started==0 and snapshots==0 and not opened)
+            frame(L3,55);keys[2]();frame(L3,15);frame(0,8);nextTick()
+            assert(not displayed and reads==1)
+        """)
+
+    @unittest.skipUnless(os.environ.get("DQM4_HUB_SCRIPTS"), "Requires Mod Hub scripts")
+    def test_field_gestures_save_the_same_f4_boolean_across_restarts(self):
+        scripts = Path(os.environ["DQM4_HUB_SCRIPTS"])
+        load = self.vm.eval("function(k,src) package.preload[k]=assert(load(src,'@'..k)) end")
+        for key in ("mh.format", "mh.store", "mh.model", "mh.sv", "mh.registry", "modhub.client"):
+            load(key, (scripts / (key.replace(".", "/") + ".lua")).read_text("utf-8-sig"))
+        self.vm.execute("""
+            -- Use the real Hub transport, registry and settings codec with
+            -- isolated shared variables and an in-memory filesystem.
+            local files,store={},require("mh.store")
+            store.readFile=function(path) return files[path] end
+            store.writeFile=function(path,src) files[path]=src; return true end
+            function restart()
+                unload()
+                require('scout_tracker').reset()
+                package.loaded['modhub.client']=nil
+                package.loaded['mh.registry']=nil
+                keys={}
+                ModRef={GetSharedVariable=function(t,k) return t[k] end,
+                    SetSharedVariable=function(t,k,v) t[k]=v end}
+                registry=require("mh.registry")
+                dofile(scripts.."/main.lua")
+                local update=tick
+                tick=function() update(); registry.tick() end
+                frame(0,8)
+                entry=assert(registry.entries.SynthesisAssist)
+            end
+            function check(show)
+                local row=entry.model.byId.scoutOverlay
+                assert(row.kind=="bool" and row.default==false)
+                assert(entry.model:get(row.id)==show and require("modhub.client").get(row.id)==show)
+                local saved=registry.loadData(entry.id)
+                assert(saved.values.scoutOverlay==show and saved.values.scoutPosition=="left")
+                assert(saved.values.autoBackup==false and saved.values.moleDlc==true)
+            end
+            restart()
+            entry.model:set("scoutPosition","left")
+            entry.model:set("autoBackup",false)
+            registry.changed(entry)
+            frame(0,8)
+            check(false)
+            gesture(L3); check(true); assert(displayed)
+            restart(); check(true); assert(displayed)
+            keys[2](); frame(0,6); check(false); assert(not displayed)
+            keys[6](); frame(0,6); check(false); assert(not displayed)
+            unload(); worldId=12; nextTick(); check(false); assert(not displayed)
+            restart(); check(false); assert(not displayed)
+            keys[2](); frame(0,6); check(true); assert(displayed)
+            gesture(L3); check(false); assert(not displayed)
+            restart(); check(false); assert(not displayed)
+            entry.model:step("scoutOverlay",1); registry.changed(entry); frame(0,6)
+            check(true); assert(displayed)
+            gesture(L3); check(false); assert(not displayed)
         """)
