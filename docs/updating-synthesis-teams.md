@@ -37,6 +37,7 @@ Edit a copy of the [team data](../data/synthesis_teams.json). Use `twincast` or 
 | `members` | List two to four monsters in deployment order. S uses one slot and L uses two. The total must be four slots. |
 | `species`, `size`, `skills` | Use Japanese lookup keys from the [local name table](../mods/SynthesisAssist/Scripts/local_names.lua). Set size to `S` or `L` and choose three distinct talent trees per member. |
 | `focus` | Choose `hp`, `mp`, `atk`, `def`, `agi` or `wis` to set the lineage target and personality book advice. A guide may favor a different personality for automated actions. |
+| `secondary` | Required for each recommendation. Choose a different stat from the same list that supports the role while preserving the primary score. Avoid the opposing pairs HP and Defence, MP and Wisdom, Attack and Agility. See the [lineup choices](secondary-lineage.md). |
 | `role` | Use a function name from the [role library](../mods/SynthesisAssist/Scripts/team_roles.lua) or provide localized text in all nine languages. |
 | `crown`, `traits`, `bossTrait` | Supply the accessory code and two distinct craftable trait IDs. Check for duplicates with innate traits. Use `bossTrait` when the player must choose the boss family for the encounter. The accessory is a recommendation. |
 

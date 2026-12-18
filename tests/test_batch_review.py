@@ -436,7 +436,7 @@ class BatchReviewTests(TestCase):
             local drop=items.I3.contributions[1]
             assert(items.I3.cap==100 and items.I4.cap==200)
             assert(drop.reason:find('进化材料',1,true) and drop.reason:find('智力提升4',1,true))
-            assert(drop.inherited:find('智力提升4（目标、毕业、进化）',1,true))
+            assert(drop.inherited:find('智力提升4（毕业、进化）',1,true) and not drop.inherited:find('目标',1,true),drop.inherited)
             assert(items.I4.contributions[1].reason:find('由智力提升3进化',1,true))
             assert(items.New.contributions[1].reason:find('固有技能',1,true))
             search.db.maxPoints.Ward=1; search.index.recipes.nextSkills.Ward={'I4'}

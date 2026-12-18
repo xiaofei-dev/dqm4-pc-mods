@@ -65,19 +65,17 @@ class ReserveNavigationTests(unittest.TestCase):
             assert(s.buildsEnabled and not s.wantedEnabled)
             P.action(ui,tab('reserves'))
             assert(ui.model.screen=='routeReserves' and tab('reserves').active and tab('routeReserves').active)
-            assert(#ui.model.subtabs==3 and tab('locks') and tab('quotas'))
-            P.action(ui,tab('quotas'))
-            assert(tab('reserves').active and tab('quotas').active)
+            assert(#ui.model.subtabs==2 and tab('locks'))
             P.action(ui,tab('skills'))
-            assert(tab('skills').active and #ui.model.subtabs==2)
+            assert(tab('skills').active and not ui.model.subtabs and ui.model.inlineQuotas)
         """)
 
     def test_talent_minimums_without_spoilers(self):
         self.vm.execute("""
             local s=flip(3)
             assert(s.quotasPaused and not s.monsterConsent)
-            P.action(ui,tab('reserves'))
-            assert(ui.model.screen=='quotas' and tab('reserves').active and tab('quotas').active)
+            P.action(ui,tab('skills'))
+            assert(ui.model.screen=='goals' and tab('skills').active and ui.model.reservesPaused)
             assert(not ui.confirm and not store:read().monsterConsent)
             P.action(ui,modelAction('toggleQuotas'))
             assert(not store:read().quotasPaused and rules()[3].on)

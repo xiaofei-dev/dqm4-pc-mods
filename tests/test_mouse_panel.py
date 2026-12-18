@@ -211,8 +211,7 @@ class MousePanelTests(unittest.TestCase):
             local raw={monsters={}}
             local idx={caps=caps}
             local quota=require('reserve_view').list(items,raw,{thresholds={}},idx)
-            table.insert(items,1,{name='清理牧场'})
-            local goal=require('goal_view').build({items=items,copies=1,cursor=1},raw,{skills=skills},idx)
+            local goal=require('goal_view').reserves(items,raw,{skills=skills},idx)
             local function cb() error('filter dispatched an action') end
             for _,model in ipairs({quota,goal}) do
                 local s=P.bind(nil,model,cb)
@@ -225,11 +224,9 @@ class MousePanelTests(unittest.TestCase):
                 P.filter(s,'技能4')
                 rows,_,n=P.page(s)
                 assert(n==1 and rows[1].cap==150 and s.selected=='t4')
-                if model.screen=='quotas' then
-                    local edit=P.bind(s,{screen='quota-t4'},cb)
-                    local back=P.bind(edit,model,cb)
-                    assert(back.minSkillCost==150 and back.query=='技能4' and back.selected=='t4')
-                end
+                local edit=P.bind(s,{screen='quota-t4'},cb)
+                local back=P.bind(edit,model,cb)
+                assert(back.minSkillCost==150 and back.query=='技能4' and back.selected=='t4')
             end
         """)
 
@@ -658,6 +655,9 @@ class MousePanelTests(unittest.TestCase):
             function props:IsVisible() return self.visibility~=1 and self.visibility~=2 end
             function props:SetContent(child)
                 assert(child.kind,'UMG widget expected')
+                if self.kind=='Button' and self.children[1] and self.children[1].kind=='TextBlock' then
+                    self.displacedCaption=self.children[1]
+                end
                 self.children={child}; child.Slot=w('slot'); child.parent=self; return child.Slot
             end
             function props:AddChild(child)
@@ -689,7 +689,10 @@ class MousePanelTests(unittest.TestCase):
             end
             function props:SetToolTip(value) self.tooltip=value end
             function props:SetStyle(value) self.WidgetStyle=value end
-            function props:SetColorAndOpacity(value) self.fg=value.SpecifiedColor end
+            function props:SetColorAndOpacity(value)
+                assert(self.alive,'color call on a collected widget')
+                self.fg=value.SpecifiedColor
+            end
             local vw,vh,dpi=1920,1080,1.0
             function props:GetViewportSize() return {X=vw,Y=vh} end
             function props:GetViewportScale() return dpi end
@@ -1208,6 +1211,14 @@ class MousePanelTests(unittest.TestCase):
                 physical=-1; assert(not V.canAutoOpen(pc))
                 physical=1; assert(not V.canAutoOpen(pc))
                 physical=0; assert(V.canAutoOpen(pc))
+                do
+                    local original=pc.IsInputKeyDown
+                    pc.IsInputKeyDown=function() return true end
+                    assert(V.canAutoOpen(pc),'stale UE button state blocked physical release')
+                    physical=nil; assert(not V.canAutoOpen(pc))
+                    physical=-1; assert(not V.canAutoOpen(pc))
+                    physical=0; pc.IsInputKeyDown=original
+                end
                 assert(not pick("Button") and not pick("CheckBox") and not pc.bShowMouseCursor)
                 assertBackgroundRestored()
                 V.tick()
@@ -1638,7 +1649,10 @@ class MousePanelTests(unittest.TestCase):
                 local trees={{id='HPアップ1',name='HP提升1'},{id='HPアップ4',name='HP提升4'},
                     {id='かしこさアップ4',name='智力提升4'}}
                 local quotaRules={thresholds={['HPアップ4']=1,['かしこさアップ4']=2}}
-                local function listModel() return reserves.list(trees,{monsters={}},quotaRules) end
+                local function listModel()
+                    local stock={monsters={{skills={{id='HPアップ4'},{id='かしこさアップ4'}}}}}
+                    return reserves.list(trees,stock,quotaRules)
+                end
                 local editing
                 local function quotaEvent(a,id,values)
                     if a=='editQuota' then
@@ -1652,7 +1666,7 @@ class MousePanelTests(unittest.TestCase):
                 end
                 assert(V.panel(pc,listModel(),quotaEvent))
                 assert(pick('TextBlock','持有') and pick('TextBlock','预留'))
-                click('已设预留')
+                click('已持有')
                 assert(not pick('Button','HP提升1') and pick('Button','HP提升4'))
                 local quotaRow=pick('Button','智力提升4')
                 assert(find(quotaRow,'TextBlock','2'),'reserve count must share the row hit target')
@@ -1664,14 +1678,12 @@ class MousePanelTests(unittest.TestCase):
                 assert(quotaRules.thresholds['かしこさアップ4']==3)
                 assert(V.selectedId()=='かしこさアップ4' and pick('EditableTextBox','智力'))
                 click('清空'); assert(pageRow('HP提升1') and pageRow('HP提升4'))
-                click('已设预留'); assert(not pick('Button','HP提升1') and pageRow('智力提升4'))
+                click('已持有'); assert(not pick('Button','HP提升1') and pageRow('智力提升4'))
                 click('全部'); assert(pageRow('HP提升1'))
             end
             local goalRows={}
-            for i=1,7 do goalRows[i]={id='g'..i,label=(i==2 and '别的' or '火焰')..i,
-                actions={{id='target',label='选为目标'}}} end
-            local goals={screen='goals',queryable=true,pageSize=2,rows=goalRows,
-                fields={{id='copies',type='number',label='份数',value=1,min=1,max=99}}}
+            for i=1,7 do goalRows[i]={id='g'..i,label=(i==2 and '别的' or '火焰')..i} end
+            local goals={screen='goals',queryable=true,pageSize=2,rows=goalRows}
             events={}
             local function goalEvent(a,id,values) events[#events+1]={a,id,values} end
             assert(V.panel(pc,goals,goalEvent))
@@ -1681,32 +1693,29 @@ class MousePanelTests(unittest.TestCase):
             assert(V.navigate('page') and V.selectedId()=='g6')
             assert(V.navigate('page') and V.selectedId()=='g1')
             assert(V.navigate('up') and V.selectedId()=='g7')
-            pick('EditableTextBox','1'):SetText('8'); assert(V.acceptTarget())
-            assert(events[#events][1]=='target' and events[#events][2]=='g7' and events[#events][3].copies==8)
+            assert(not pick('EditableTextBox','1') and pick('Button','查看完整技能'))
             pick('EditableTextBox','火焰'):SetText('不存在'); click('搜索')
             local nEvents=#events
-            assert(V.selectedId()==nil and V.navigate('page') and V.acceptTarget() and #events==nEvents)
+            assert(V.selectedId()==nil and V.navigate('page') and #events==nEvents)
             V.close()
-            assert(not V.navigate('up') and not V.acceptTarget() and not V.selectedId())
+            assert(not V.navigate('up') and not V.selectedId())
             local names={w1={name='智力提升1'},w2={name='智力提升2'},w3={name='智力提升3'},w4={name='智力提升4'}}
             local index={caps={w1=100,w2=120,w3=150,w4=200},recipes={nextSkills={w1={'w2'},w2={'w3'},w3={'w4'}}}}
             local items={}
             for i=1,4 do items[i]={id='w'..i,name=names['w'..i].name} end
-            local applied={target='w4',copies=3}
-            local picker=require('target_picker').new(items,applied)
-            local actual=require('goal_view').build(picker,{monsters={{skills={{id='w3'},{id='w3'}}}}},{skills=names},index,applied)
+            local policy={thresholds={w4=3},family={w1='w4',w2='w4',w3='w4',w4='w4'},families={w4={'w1','w2','w3','w4'}}}
+            local actual=require('goal_view').reserves(items,{monsters={{skills={{id='w3'},{id='w3'}}}}},{skills=names},index,policy,'w4')
             assert(V.panel(pc,actual,goalEvent))
-            assert(V.selectedId()=='w4' and pick('TextBlock','智力提升 1 → 2 → 3 → 4'))
-            assert(pick('TextBlock','智力提升3　150 点 · 持有 1 份') and pick('Button','按此目标预览'))
+            assert(V.selectedId()=='w4' and pick('TextBlock','升级顺序与库存'))
+            assert(pick('TextBlock','智力提升3　150 点 · 持有 1 份') and pick('Button','查看完整技能'))
             pick('EditableTextBox',''):SetText('智力提升3'); click('搜索')
-            assert(V.selectedId()=='w3' and pick('TextBlock','智力提升4') and applied.target=='w4')
-            assert(V.adjustGoalCopies(1) and pick('EditableTextBox','4'))
-            assert(V.acceptTarget() and events[#events][1]=='target' and events[#events][2]=='w3' and events[#events][3].copies==4)
-            click('按此目标预览'); assert(events[#events][1]=='target' and not V.confirming())
-            click('查看清理方案')
-            assert(V.selectedId()=='@cleanup' and events[#events][1]=='select' and not pick('EditableTextBox','4'))
-            assert(pick('Button','预览清理方案') and V.acceptTarget() and events[#events][1]=='cleanup')
-            assert(applied.target=='w4' and applied.copies==3)
+            assert(V.selectedId()=='w3' and pick('TextBlock','智力提升2　120 点 · 持有 0 份'))
+            assert(find(pageRow('智力提升3'),'TextBlock','1'))
+            click('+')
+            assert(events[#events][1]=='moreQuota' and events[#events][2]=='w3')
+            click('3')
+            assert(events[#events][1]=='editQuota' and events[#events][2]=='w3')
+            assert(not pick('Button','按此目标预览') and not pick('Button','预览清理方案'))
             V.close()
 
             do
@@ -1718,7 +1727,7 @@ class MousePanelTests(unittest.TestCase):
                     recipes={nextSkills={},groups={d={{'a'},{'b'}}}}}
                 local db={skills={}}
                 for _,tree in ipairs(trees) do db.skills[tree.id]=tree end
-                local goals=require('goal_view').build(require('target_picker').new(trees),raw,db,idx)
+                local goals=require('goal_view').reserves(trees,raw,db,idx)
                 local quotas=require('reserve_view').list(trees,raw,{thresholds={d=1}},idx)
                 do
                     local window=P.window
@@ -1734,20 +1743,14 @@ class MousePanelTests(unittest.TestCase):
                         for i=1,8 do V.tick() end
                         click('火焰 099')
                         assert(V.selectedId()=='a' and ui==V.padOwner(),model.screen..' replaced the list on click')
-                        if model==goals then
-                            assert(ui.edits.copies and ui.numbers.copies and #ui.group.fields==fields+1)
-                            assert(V.adjustGoalCopies(1))
-                        end
+                        assert(not ui.edits.copies and #ui.group.fields==fields)
                         V.resetPad()
                         V.handlePad('down')
                         V.handlePad('down')
                         assert(V.selectedId()~='a' and V.padOwner()==ui,model.screen..' replaced the list on pad move')
                         V.resetPad()
-                        if model==goals then
-                            assert(ui.nav.keys['field:copies'] and tonumber(ui.state.draft.copies)==2)
-                            click(model.rows[1].displayLabel)
-                            assert(not ui.edits.copies and not ui.numbers.copies and not ui.nav.keys['field:copies'])
-                        end
+                        click(model.rows[1].label)
+                        assert(not ui.edits.copies and not ui.nav.keys['field:copies'])
                         assert(ui==V.padOwner() and ui.query==query and ui.listViewport==list and ui.slot==slot)
                         assert(#ui.group.fields==fields and ui.detailScroll~=initial)
                         V.close()
@@ -1761,18 +1764,17 @@ class MousePanelTests(unittest.TestCase):
                     click('100 SP 起')
                     assert(not pick('Button','火焰 099') and pageRow('火焰 100') and pageRow('火焰 149'))
                     assert(pageRow('火焰 150') and not pick('Button','冰霜 200'))
-                    click(model==goals and '已持有' or '路线有库存')
+                    click('已持有')
                     assert(pageRow('火焰 100') and not pick('Button','火焰 149'))
                     click('150 SP 起'); assert(not V.selectedId())
                     click('未持有'); assert(pageRow('火焰 150') and not pick('Button','火焰 149'))
                     click('双材料'); assert(V.selectedId()=='d' and pageRow('火焰 150'))
-                    if model.screen=='quotas' then click('已设预留'); assert(pageRow('火焰 150')) end
+                    assert(#V.padOwner().nav.keys.facets==4)
                     click('清空'); assert(pick('EditableTextBox','') and pageRow('火焰 099'))
                     click('200 SP 起'); assert(pageRow('冰霜 200') and not pick('Button','火焰 150'))
                     V.close()
                 end
-                -- Short windows must keep the action and quantity in the
-                -- same scrollable card, with or without a matching talent.
+                -- A short window keeps the full report inside one scrollable card.
                 local window,detailWidth=P.window
                 P.window=function(state,preferred,...) return window(state,{width=760,height=440},...) end
                 for _,model in ipairs({goals,quotas}) do
@@ -1790,11 +1792,11 @@ class MousePanelTests(unittest.TestCase):
                         assert(node,key..' escaped the talent scroll box')
                     end
                     inDetails('details')
-                    if model==goals then inDetails('field:copies'); assert(V.adjustGoalCopies(1)) end
+                    assert(not ui.nav.keys['field:copies'])
                     pick('EditableTextBox','火焰 099'):SetText('无匹配'); click('搜索')
                     ui=assert(V.padOwner())
                     assert(not V.selectedId() and ui.detailBox and ui.detailScroll and ui.detailBase==detailWidth)
-                    assert(not ui.nav.keys['field:copies'] and #ui.nav.keys.details==2)
+                    assert(not ui.nav.keys['field:copies'] and #ui.nav.keys.details==(model==goals and 1 or 2))
                     for _,item in ipairs(ui.nav.keys.details) do
                         assert(item.enabled==false and item~=ui.nav.focus,"empty talent action must be inert")
                     end
@@ -1903,9 +1905,9 @@ class MousePanelTests(unittest.TestCase):
                     else error(id) end
                 end
                 V.startPad()
-                assert(V.panel(pc,workshop.workspace({screen='quotas',rows={{id='one',label='Talent'}}}),enter))
+                assert(V.panel(pc,workshop.workspace({screen='goals',rows={{id='one',label='Talent'}}}),enter))
                 local before=V.padOwner().nav.focus
-                assert(V.handlePad('prevTab') and V.confirming() and pick('TextBlock',prompt.confirmText))
+                assert(V.handlePad('nextTab') and V.confirming() and pick('TextBlock',prompt.confirmText))
                 assert(not V.requestConfirmation(prompt,'builds') and not allowed)
                 assert(V.handlePad('back') and not V.confirming() and not allowed)
                 assert(V.padOwner().nav.focus.padRow.key==before.padRow.key)
@@ -2429,6 +2431,14 @@ class MousePanelTests(unittest.TestCase):
                             local current=V.padOwner()
                             local b=current.memberButtons[2]
                             assert(b.teamMember.team=='team-daily' and b.teamMember.member==2)
+                            for _,member in ipairs(current.memberButtons) do
+                                if member.w.displacedCaption then
+                                    assert(not member.label,'focus still owns detached portrait caption')
+                                    member.w.displacedCaption.alive=false
+                                else
+                                    assert(member.label and member.label.w.alive,'number fallback missing')
+                                end
+                            end
                             b.w.hover,b.w.pressed=true,true; V.tick()
                             b.w.pressed=false; V.tick()
                             assert(not V.confirming() and V.padOwner()==current and current.state.inspectMember==2,code)
@@ -2772,9 +2782,8 @@ class MousePanelTests(unittest.TestCase):
                     click(tr('重新搜索','Search again'))
                     assert(selected and selected.maxPointGap==-1 and selected.priorities[1]=='enhancement' and selected.protectTeam and selected.protectFavorite,code)
                     local trees={{id='q',name='Q'},{id='r',name='R'},{id='s',name='S'}}
-                    local picker=require('target_picker').new(trees)
                     local db,raw,index={skills={q=trees[1],r=trees[2],s=trees[3]}},{monsters={}},{caps={q=150,r=199,s=200}}
-                    local goal=workshop.workspace(require('goal_view').build(picker,raw,db,index))
+                    local goal=workshop.workspace(require('goal_view').reserves(trees,raw,db,index))
                     local cb=function() end
                     local function checkCostFilter()
                         local owner=V.padOwner()
@@ -2797,7 +2806,7 @@ class MousePanelTests(unittest.TestCase):
                     assert(V.panel(pc,goal,cb))
                     checkCostFilter()
                     pick('EditableTextBox',''):SetText('Q'); click(tr('搜索','Search'))
-                    assert(V.selectedId()=='q' and pick('Button',tr('按此目标预览','Preview this goal')),code)
+                    assert(V.selectedId()=='q' and pick('Button',tr('查看完整技能','View talent details')),code)
                     local reserve=workshop.workspace(require('reserve_view').list(trees,raw,{thresholds={q=1}},index))
                     assert(V.panel(pc,reserve,cb))
                     checkCostFilter()
@@ -2805,26 +2814,10 @@ class MousePanelTests(unittest.TestCase):
                     local head=assert(find(V.padOwner().listColumn,'TextBlock',minimum))
                     assert(head.parent.kind=='ScaleBox',code..' reserve column overflow guard')
                     assert(head.parent.parent.width>=P.buttonWidth(minimum,56),code..' reserve column width')
-                    click(tr('已设预留','With reserves'))
+                    click(tr('未持有','Missing'))
                     assert(pick('Button','Q'),code)
                     assertBackgroundBlocked()
-                    local steps=workshop.workspace(workshop.steps({lines={'Q','P1','P2','P3','P4'},
-                        ownedStart=3,materialStart=4,followStart=5,reserved={a=true}},true),true)
-                    assert(V.panel(pc,steps,cb))
-                    for i=1,4 do assert(pick('TextBlock','P'..i),code) end
-                    local scroll=pick('TextBlock','P1')
-                    while scroll and scroll.kind~='ScrollBox' do scroll=scroll.parent end
-                    assert(scroll)
-                    assert(V.navigate('down') and scroll:GetScrollOffset()>0,code)
-                    assert(V.navigate('up') and scroll:GetScrollOffset()==0,code)
-                    scroll:SetScrollOffset(78)
-                    assert(V.openGuide() and V.guideKey(nil,true),code)
-                    assert(V.padOwner().reportScroll:GetScrollOffset()==78,code)
-                    assert(pick('Button',steps.actions[1].label) and not V.reviewBatch(),code)
-                    assert(V.reviewRelease() and V.confirming(),code)
-                    assert(pick('Button',steps.actions[2].label) and not pick('Button',tr('确认并开始合成','Start synthesis')),code)
-                    assert(V.backFromConfirmation() and not V.confirming(),code)
-                    assert(V.padOwner().reportScroll:GetScrollOffset()==78,code)
+                    assert(not V.reviewBatch() and not V.reviewRelease(),code)
                     local locked=workshop.workspace(workshop.materials(raw,db,{targets={'q','z'},byTarget={q={},z={}}}))
                     assert(V.panel(pc,locked,cb))
                     local locks=V.padOwner()
@@ -3041,7 +3034,7 @@ class MousePanelTests(unittest.TestCase):
                         assert(calls[#calls][1]=='builds',code)
                         pad('nextTab'); assert(calls[#calls][1]=='reserves',code)
                         assert(V.panel(pc,workshop.workspace(lists.reserves(raw,catalog,prefs)),dispatch))
-                        pad('nextSub'); assert(calls[#calls][1]=='quotas',code)
+                        pad('nextSub'); assert(calls[#calls][1]=='locks',code)
                         pad('prevSub'); assert(calls[#calls][1]=='locks',code)
                         pad('prevTab'); assert(calls[#calls][1]=='monsters',code)
                         completedPanel()

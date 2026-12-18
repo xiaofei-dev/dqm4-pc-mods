@@ -4,6 +4,10 @@ Apply this standard to Synthesis Assist, Minimap Explorer, Game Pace and Party S
 
 The current test environment uses the Windows Steam game 1.0.1.0, UE4SS 4.0.0 and [stock Mod Hub 1.3.2](https://github.com/OneCritNick/DQM4-ModHub/releases/tag/v1.3.2). Test stock Hub first, then repeat with the local translation. Public downloads must work with stock Hub. Repeat both checks when adopting another Hub release.
 
+## Latest incident first
+
+Before general QA for each update, replay the latest failing data on the candidate. Preserve the relevant settings, inventory, journal and roster in an offline copy. Record missing fields and assumptions. Exercise the original failure and its next action, including another search, restart and migration where applicable. A dead end must give a truthful reason and release speculative holds. Keep real data outside version control and add a portable, anonymized regression. Replace local replay evidence on every relevant source change. Never waive a failing incident because a larger suite passed.
+
 ## Adding a mod
 
 1. Choose a stable mod ID. Keep runtime files in `mods/<ID>/`, native sources in `native/<ID>/` and the player guide in `docs/<archive-stem>.md` using a lowercase filename. Give each mod its own settings and state.

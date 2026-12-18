@@ -37,6 +37,8 @@ function props:AddChild(child)
     child.Slot=slot
     return slot
 end
+function props:GetChildrenCount() return #self.children end
+function props:GetChildAt(index) return self.children[index+1] end
 props.SetContent,props.AddChildToCanvas=props.AddChild,props.AddChild
 for _,key in ipairs({'Visibility','IsFocusable','BrushColor','Brush','ColorAndOpacity','Text','Font',
                      'Stretch','StretchDirection','HorizontalAlignment','Size','WidthOverride','HeightOverride',
@@ -161,7 +163,7 @@ class ScoutOverlayTests(unittest.TestCase):
             assert(hud.show(pc,data))
             local first=shown()
             local s=texts()
-            for _,word in ipairs({'抓怪指引','杀戮机器2','× 2','选 A 级','物质系',data.note}) do
+            for _,word in ipairs({'任务清单','◎ 捕获','杀戮机器2','× 2','选 A 级','物质系',data.note}) do
                 assert(s:find(word,1,true),s)
             end
             for i=1,30 do assert(hud.show(pc,{items=data.items,note=data.note})) end
@@ -171,6 +173,29 @@ class ScoutOverlayTests(unittest.TestCase):
             data.items[1].count=0
             assert(hud.show(pc,data) and not shown())
             assert(hud.close(pc) and hud.close() and not shown())
+        """)
+
+    def test_replacement_location_action_and_lineage_fit_before_and_after_turning_pages(self):
+        self.vm.execute("""
+            local item={uid="anchor",kind="body",portraitKind="catch",count=1,mode="build",
+                replacement=true,name="抓 骸骨",location="枯木地区 · 荒地洞窟 · 进战斗找随从",
+                action="合成 · 赛尔盖纳斯 → 金属史莱姆",reason="恶魔 × 不死 · MP ≈ 616"}
+            local list={item}
+            for i=2,50 do list[i]={uid=i,order=i,kind="other",name="Other",count=1,mode="training"} end
+            local function clean(s) return (s:gsub("[ |]",""):gsub("·","")) end
+            for _,size in ipairs({{960,540,1},{1280,720,1},{3840,2160,2}}) do
+                vw,vh,dpi=table.unpack(size)
+                assert(hud.show(pc,{items=list}))
+                for i=1,2 do
+                    local text=clean(texts())
+                    for _,key in ipairs({"name","location","action","reason"}) do
+                        assert(text:find(clean(item[key]),1,true),text)
+                    end
+                    assert(hud.page(1) and hud.show(pc,{items=list}))
+                    assert(not texts():find("骸骨"))
+                    assert(hud.page(-1) and hud.show(pc,{items=list}))
+                end
+            end
         """)
 
     def test_family_action_appears_once_on_hud_and_in_task_report(self):
@@ -197,18 +222,18 @@ class ScoutOverlayTests(unittest.TestCase):
             local m={status='正在刷新抓怪任务…'}
             assert(hud.show(pc,m,'left'))
             local first=shown()
-            assert(texts('left')=='抓怪指引|正在刷新抓怪任务…' and not hud.page(1))
+            assert(texts('left')=='任务清单|正在刷新抓怪任务…' and not hud.page(1))
             assert(hud.show(pc,m,'left') and shown()==first)
             m.status='暂无抓怪任务'
             m.items=data.items
             assert(hud.show(pc,m,'right') and not first.visible)
-            assert(texts()=='抓怪指引|暂无抓怪任务')
+            assert(texts()=='任务清单|暂无抓怪任务')
             m.status='A long localized notification about the current scouting tasks'
             assert(hud.show(pc,m) and texts():find('notification') and texts():find('tasks'))
             portraits.page=page
             m.status=nil
             assert(hud.show(pc,m) and texts():find('杀戮机器2|× 2'))
-            assert(hud.show(pc,{status='完成'}) and texts()=='抓怪指引|完成')
+            assert(hud.show(pc,{status='完成'}) and texts()=='任务清单|完成')
             assert(hud.show(pc,{status=' '}) and not shown())
         """)
 
@@ -228,7 +253,7 @@ class ScoutOverlayTests(unittest.TestCase):
                     hud.forget()
                     assert(hud.show(pc,m))
                     local s=texts()
-                    assert(s:find(L.t('抓怪指引','Scouting guide'),1,true))
+                    assert(s:find(require('field_planner').title(),1,true))
                     local pages=assert(tonumber(s:match('|1 / (%d+)|')),s)
                     local n,first=0,shown().WidgetTree.RootWidget.children[1].Slot
                     for page=1,pages do
@@ -255,7 +280,7 @@ class ScoutOverlayTests(unittest.TestCase):
         self.vm.execute("""
             local m={items={{name='B 级 · 恶魔系',count=4},{name='任意龙系',location='',count=2}}}
             assert(hud.show(pc,m))
-            assert(texts()=='抓怪指引|B 级 · 恶魔系|× 4|任意龙系|× 2',texts())
+            assert(texts()=='任务清单|◎ 捕获|B 级 · 恶魔系|× 4|任意龙系|× 2',texts())
             local first=shown()
             local small=first.WidgetTree.RootWidget.children[1].Slot.Size.Y
             second=second+5000
@@ -351,10 +376,10 @@ class ScoutOverlayTests(unittest.TestCase):
                     m.items[1].reason="Lv."..level
                     assert(hud.show(pc,m))
                     local s=texts()
-                    assert(s:find("小丑史莱姆|练到 100 级 · Lv."..level,1,true),s)
-                    assert(s:find("金属史莱姆|练到 100 级 · Lv.90",1,true),s)
-                    assert(s:find("金属史莱姆|≈ Lv.87 · Lv.41",1,true),s)
-                    assert(not s:find("× 1") and not s:find("32cc9") and not s:find("PgDn"),s)
+                    assert(s:find("小丑史莱姆 · ID 32cc9|练到 100 级 · Lv."..level,1,true),s)
+                    assert(s:find("金属史莱姆 · ID 32a1a|练到 100 级 · Lv.90",1,true),s)
+                    assert(s:find("金属史莱姆 · ID 42c00|≈ Lv.87 · Lv.41",1,true),s)
+                    assert(not s:find("× 1") and not s:find("PgDn"),s)
                 end
             end
         """)
@@ -482,6 +507,131 @@ class ScoutOverlayTests(unittest.TestCase):
             assert(hud.show(pc,m) and texts():find('1 / 2') and loads==4)
             assert(not icons():find('003') and hud.page(1))
             assert(hud.show(pc,m) and icons():find('003') and scans==2)
+        """)
+
+    def cold_page(self):
+        self.vm.execute("""
+            local base=StaticFindObject
+            hot,loaded,lookups={},{},0
+            local function tableFor(path)
+                local t=make('table')
+                function t:ForEachRow(fn)
+                    for i=1,32 do
+                        if path:find('MonsterKind') then fn(i,{id='k'..i,model_id='m'..i})
+                        else fn(i,{id='m'..i,model_major_id=i,model_minor_id=1,model_name='Test'}) end
+                    end
+                end
+                return t
+            end
+            function StaticFindObject(path)
+                if path:find('DataTable') then
+                    if coldTables then return hot[path] end
+                    return tableFor(path)
+                end
+                if path:find('IconMonster') then lookups=lookups+1;return hot[path] end
+                return base(path)
+            end
+            function LoadAsset(path)
+                local key=path:match('IconMons_M(%d+)_') or path:match('DT_Monster(%a+)')
+                loaded[#loaded+1]=assert(key)
+                if key==failed then error('missing texture') end
+                local t=path:find('DataTable') and tableFor(path) or make('Texture')
+                t.key=key
+                hot[path]=t
+                return t
+            end
+            function icons()
+                local keys={}
+                local function walk(n)
+                    if n.texture then keys[#keys+1]=n.texture.key end
+                    for _,child in ipairs(n.children) do walk(child) end
+                end
+                walk(shown().WidgetTree.RootWidget)
+                return table.concat(keys,',')
+            end
+            function pump(calls)
+                for i=1,calls do
+                    local before=#loaded
+                    hud.tick()
+                    assert(#loaded<=before+1 and U.tree==original and stale==0)
+                end
+            end
+            m={items={}}
+            for i=1,9 do
+                m.items[i]={name='Monster '..i,kind='k'..i,location='Meadow',count=1}
+            end
+        """)
+
+    def test_field_portraits_fill_in_place_without_a_cold_burst(self):
+        self.cold_page()
+        self.vm.execute("""
+            m.items[10]={name='Repeated',kind='k1',location='Lake',count=2}
+            assert(hud.show(pc,m) and #loaded==0 and icons()=='')
+            local first,labels=shown(),texts()
+            assert(labels:find('Repeated') and labels:find('Monster 9'))
+            for i=1,9 do
+                pump(3)
+                assert(#loaded==i-1)
+                pump(1)
+                assert(#loaded==i and first==shown() and labels==texts())
+                if i==1 then assert(icons()=='001,001') end
+                assert(hud.show(pc,m) and first==shown())
+            end
+            assert(icons()=='001,002,003,004,005,006,007,008,009,001')
+            local warm=lookups
+            pump(200)
+            assert(lookups==warm and #loaded==9 and created==1)
+            assert(hud.close(pc) and hud.show(pc,m) and icons():find('009,001') and #loaded==9)
+            hot={}
+            assert(hud.close(pc) and hud.show(pc,m) and #loaded==9)
+            pump(4)
+            assert(#loaded==10 and icons()=='001,001')
+        """)
+
+    def test_cold_lookup_tables_and_missing_texture_do_not_block_other_rows(self):
+        self.cold_page()
+        self.vm.execute("""
+            coldTables,failed=true,'002'
+            assert(hud.show(pc,m) and #loaded==0)
+            local labels=texts()
+            pump(8)
+            assert(table.concat(loaded,',')=='Model,Kind' and icons()=='')
+            pump(40)
+            assert(#loaded==11 and icons()=='001,003,004,005,006,007,008,009')
+            assert(texts()==labels and created==1)
+        """)
+
+    def test_only_pump_the_current_visible_page_on_the_same_world_and_owner(self):
+        self.cold_page()
+        self.vm.execute("""
+            for i=10,24 do
+                m.items[i]={name='Monster '..i,kind='k'..i,location='Meadow',count=1}
+            end
+            assert(hud.show(pc,m) and hud.page(1))
+            pump(100)
+            assert(#loaded==0 and hud.show(pc,m))
+            pump(4)
+            assert(#loaded==1 and tonumber(loaded[1])>9)
+            assert(hud.close(pc))
+            pump(100)
+            assert(#loaded==1)
+            assert(hud.show(pc,m))
+            local old=shown()
+            old.visible=false
+            old.expired=true
+            pump(100)
+            assert(#loaded==1 and hud.show(pc,m) and shown()~=old)
+            pc.world=make('World')
+            pump(100)
+            assert(#loaded==1 and hud.show(pc,m))
+            local owner=pc
+            pc=make('PC')
+            pc.world=owner.world
+            pump(100)
+            assert(#loaded==1 and hud.show(pc,m))
+            assert(hud.show(pc,{status='Refresh'}))
+            pump(100)
+            assert(#loaded==1 and texts():find('Refresh'))
         """)
 
     def test_maze_ranks_descend_across_pages_before_field_and_training(self):
@@ -630,7 +780,7 @@ class ScoutOverlayTests(unittest.TestCase):
                 local s=texts()
                 local cursor=0
                 for _,label in ipairs({'鼹鼠迷宫 · A 级','怪物A5','鼹鼠迷宫 · B 级',
-                    '鼹鼠迷宫 · C 级','鼹鼠迷宫 · F 级','|山地|','山地二','山地三','|海边|'}) do
+                    '鼹鼠迷宫 · C 级','鼹鼠迷宫 · F 级','· 山地|','山地二','山地三','· 海边|'}) do
                     cursor=assert(s:find(label,cursor+1,true),s)
                 end
                 return s

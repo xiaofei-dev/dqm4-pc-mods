@@ -37,7 +37,7 @@ class EnglishViewTests(TestCase):
             local rows={pair}
             local m=ui.workspace(ui.preview({search=s,rows=rows,scope={mode='all',base=rows,
                 byParent={a=pair}},actionable=true}))
-            assert(m.title=='Pairs' and m.tabs[3].label=='Talents' and m.filters[2].label=='Select evolutions')
+            assert(m.title=='Pairs' and m.tabs[3].label=='Talent reserves' and m.filters[2].label=='Select evolutions')
             assert(#m.tabs==5 and m.lastBatch.label=='F5  Last batch' and m.actions[1].id=='goals')
             local review=m.actions[#m.actions]
             assert(review.label=='Review selected pairs' and review.cancelLabel=='Back to preview')
@@ -119,7 +119,7 @@ class EnglishViewTests(TestCase):
             end
         """)
 
-    def test_english_roman_tiers_and_numeric_aliases_reach_correct_goal_and_reserve(self):
+    def test_english_roman_tiers_and_numeric_aliases_reach_correct_tier_and_shared_minimum(self):
         self.vm.execute("""
             local items,db,nextSkills,caps={}, {skills={}}, {}, {}
             local ranks={'I','II','III','IV'}
@@ -139,14 +139,20 @@ class EnglishViewTests(TestCase):
             P.filter(p,'wisdom3')
             assert(#P.page(p)==1 and P.selected(p).label=='Wisdom Booster IV')
             assert(reserves.rows[1].sections[3].text:find('lower tiers',1,true))
-            table.insert(items,1,{name='Paddock cleanup'})
-            local goals=G.build({items=items,copies=2,cursor=1},raw,db,idx)
+            local final=items[4].id
+            local policy={configuredThresholds={[final]=3},family={},families={[final]={}}}
+            for i,tree in ipairs(items) do
+                policy.family[tree.id]=final
+                policy.families[final][i]=tree.id
+            end
+            local goals=G.reserves(items,raw,db,idx,policy)
             p=P.bind(nil,goals,function() end)
             P.filter(p,'wisdom 3')
             assert(#P.page(p)==1 and P.selected(p).label=='Wisdom Booster III')
-            local details=goals.goalSections(P.selected(p),2)
+            local details=goals.goalSections(P.selected(p))
             local text=''
             for _,section in ipairs(details) do text=text..section.text..' ' end
-            assert(text:find('Wisdom Booster I → II → III',1,true),text)
-            assert(text:find('Still needed: 2.',1,true),text)
+            for _,item in ipairs(items) do assert(text:find(item.name,1,true),text) end
+            assert(details[#details].text:find('Wisdom Booster II',1,true),text)
+            assert(P.selected(p).shared and P.selected(p).quota==3 and not P.selected(p).detailActions,text)
         """)

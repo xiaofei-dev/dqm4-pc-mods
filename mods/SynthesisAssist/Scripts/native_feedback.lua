@@ -34,7 +34,7 @@ local reason={
     ["displayed parent exceeds the approved enhancement limit"]="enhance",
     ["roster parent exceeds the approved enhancement limit"]="enhance",
     ["parent is on a team"]="team", ["newborn or approved parent is on a team"]="team",
-    ["unexpected team change during birth"]="team", ["could not read team slots during birth"]="birth",
+    ["unexpected team change during birth"]="birth", ["could not read team slots during birth"]="birth",
     ["parent count differs from the two-talent filter"]="trees",
     ["parent talent count differs from the approved filter"]="trees",
     ["parent no longer eligible"]="eligible", ["parent no longer meets the native breeding level"]="eligible",
@@ -57,10 +57,18 @@ local reason={
     ["normal synthesis menu is not active"]="room", ["no active synthesis room"]="room",
     ["visible mating room no longer registered"]="room",
 }
-local lastDetail
+local lastDetail,pending
+function M.flush()
+    if not pending then return end
+    local msg=pending
+    pending=nil
+    print(msg)
+end
 function M.report(detail,fallback)
     if detail and detail~=lastDetail then
-        print("[SynthesisAssist] Native "..tostring(fallback)..": "..tostring(detail).."\n")
+        pending="[SynthesisAssist] Native "..tostring(fallback)..": "..tostring(detail).."\n"
+        local _,main=coroutine.running()
+        if main then M.flush() end
         lastDetail=detail
     end
     return (messages[reason[detail] or fallback] or messages.native)()

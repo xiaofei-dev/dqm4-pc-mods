@@ -1,19 +1,21 @@
 # Dragon Quest Monsters: The Withered World · PC mods
 
+**Development snapshot.** The ZIPs below are available for testing. See the [development handoff](DEVELOPMENT-HANDOFF.md) for the accepted checksums, offline results and outstanding gameplay checks.
+
 Choose any combination of these Windows Steam mods. They share [Mod Hub](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) and have independent settings, language choices and downloads.
 
 | Mod and guide | What you can do | Download |
 | --- | --- | --- |
-| [Synthesis Assist](docs/synthesis-assist.md) | Plan up to four builds from 22 teams, train parents, protect completed monsters and review batches. | [3.2.14 ZIP](packages/Synthesis-Assist-3.2.14.zip) |
-| [Minimap Explorer](docs/minimap-explorer.md) | Track treasure, medals and searchable pots with separate filters on each map. | [1.0.11 ZIP](packages/Minimap-Explorer-1.0.11.zip) |
-| [Game Pace](docs/game-pace.md) | Adjust travel, scouting and Fast battle playback through local results. | [1.0.5 ZIP](packages/Game-Pace-1.0.5.zip) |
-| [One-Button Party Swap - Utility Pack](docs/party-swap.md) | Hold F10 or A / × for a second to exchange both party rows. Optional DLC controls and shop quotes. | [1.1.12 ZIP](packages/Party-Swap-1.1.12-docs.1.zip) |
+| [Synthesis Assist](docs/synthesis-assist.md) | Plan up to four builds from [30 teams with secondary lineage](docs/secondary-lineage.md), train parents, protect completed monsters and review batches. | [3.2.46 ZIP](packages/Synthesis-Assist-3.2.46.zip) |
+| [Minimap Explorer](docs/minimap-explorer.md) | Track treasure, medals and searchable pots with separate filters on each map. | [1.0.14 ZIP](packages/Minimap-Explorer-1.0.14.zip) |
+| [Game Pace](docs/game-pace.md) | Adjust travel, scouting and Fast battle playback through local results. | [1.0.6 ZIP](packages/Game-Pace-1.0.6.zip) |
+| [One-Button Party Swap - Utility Pack](docs/party-swap.md) | Hold F10 or A / × for a second to exchange both party rows. Optional DLC controls and shop quotes. | [1.1.13 ZIP](packages/Party-Swap-1.1.13.zip) |
 
-The [optional Steam mode picker](packages/DQM4Launcher-Optional-1.1.12-docs.1.zip) is separate. Read the [setup instructions](docs/launcher.md) before changing Steam launch options. None of the four mod ZIPs contains an EXE.
+The [optional Steam mode picker](packages/DQM4Launcher-Optional-1.1.13.zip) is separate. Read the [setup instructions](docs/launcher.md) before changing Steam launch options. None of the four mod ZIPs contains an EXE.
 
-In the UE4SS startup log, Synthesis Assist uses build **118**, Minimap Explorer uses build **024**, Game Pace uses build **013** and Party Swap uses build **122**. Check [ZIP checksums](docs/release-audit.md#downloads) and [in-game checks](docs/release-audit.md#in-game-checks).
+In the UE4SS startup log, Synthesis Assist uses build **150**, Minimap Explorer uses build **027**, Game Pace uses build **014** and Party Swap uses build **123**. Check [ZIP checksums](docs/release-audit.md#downloads) and [in-game checks](docs/release-audit.md#in-game-checks).
 
-See [what changed in Synthesis Assist 3.2.14](docs/synthesis-validation-3.2.14.md), including batch recovery, roster replay and the first scan with a large paddock.
+In [Synthesis Assist 3.2.46](docs/synthesis-assist.md), set minimums next to owned counts in **Talent reserves**. Choose specific talents for a monster in **Monsters → Monster builds**. Choose [New copy](docs/synthesis-assist.md#new-copy) at any stage to keep the goal and search the current roster again. Existing completion locks stay in place. The plan tree compares six stats across generations. The field guide tracks missing parents, reserve shortages and training. The preview refreshes automatically after a successful batch. The [3.2.16 verification notes](docs/synthesis-validation-3.2.16.md) cover interrupted scans and save changes.
 
 ## Mod Hub 1.3.2
 
@@ -23,7 +25,7 @@ Use the [stock Hub](https://github.com/OneCritNick/DQM4-ModHub/releases/tag/v1.3
 - **Online shopping and prize playback** require the loader to be active and **Pause mods online** off. This setting affects every managed mod. The optional picker's Online mode starts a session without UE4SS. Read the [shop instructions](docs/party-swap.md#buying-limited-items) before attempting a purchase.
 - **Input** uses F4 for the Hub, F2 for tasks, F5 for history, F6 for plans, F7 for area filtering, F8 for help or cancellation, F9 for batch review and F10 for a held swap. Avoid assigning the Hub menu to another mod's shortcut. For diagnostics, open F4, hover over the relevant control and press Ctrl+F9.
 
-**Before using Synthesis Assist**, save manually. A refresh can spend SP on verified completed builds and use size or personality items after the story. These switches start on. Review [automatic training](docs/synthesis-assist.md#use-items-and-train-a-completed-monster) before the first scan. Start with a single pair and check the parents, reserve use and SP in [batch review](docs/synthesis-assist.md#batch-review). Confirming a rebuild that uses the original monster consumes it. **Start fresh** keeps that individual locked. [How to restore a save](docs/synthesis-assist.md#restore-a-save)
+**Before using Synthesis Assist**, save manually. A refresh can spend SP on verified completed builds and use size or personality items from your bag at any point in the story. These switches start on. Review [automatic training](docs/synthesis-assist.md#use-items-and-train-a-completed-monster) before the first scan. Start with a single pair and check the parents, reserve use and SP in [batch review](docs/synthesis-assist.md#batch-review). Confirming a batch consumes the listed parents. Use **Monsters → Completed** to protect a monster you want to keep. [How to restore a save](docs/synthesis-assist.md#restore-a-save)
 
 ## Installation
 

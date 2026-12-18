@@ -402,17 +402,17 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             s=assert(store:setWanted('T','add',s.generation,db,raw.registered))
             assert(prefs.policy(s,db,{},raw.registered).wantedIgnoreLimits)
             local rules=require('workshop_ui').settings(s)
-            for _,f in ipairs(rules.fields) do if f.id=='onlyTwoSkills' then assert(f.disabled and f.caption) end end
+            for _,f in ipairs(rules.fields) do if f.id=='onlyTwoSkills' then assert(not f.disabled and f.caption) end end
             local filters={minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,onlyTwoSkills=true}
-            assert(not store:filters(filters)); assert(not store:read().onlyTwoSkills)
-            s=assert(store:enableWanted(false,s.generation))
+            s=assert(store:filters(filters))
+            assert(store:read().onlyTwoSkills and not s.wantedEnabled and s.pausedWanted[1]=='T')
             assert(not prefs.policy(s,db,{},raw.registered).wantedIgnoreLimits)
             assert(not store:setWantedIgnoreLimits(false,s.generation))
             s=assert(store:filters(filters))
             assert(s.onlyTwoSkills and not store:enableWanted(true,s.generation))
             filters.onlyTwoSkills=false
-            s=assert(store:filters(filters)); s=assert(store:enableWanted(true,s.generation))
-            assert(s.wantedIgnoreLimits)
+            s=assert(store:filters(filters))
+            assert(s.wantedEnabled and s.wantedSpecies[1]=='T' and s.wantedIgnoreLimits)
             s=assert(store:setWantedIgnoreLimits(false,s.generation))
             assert(not prefs.policy(store:read(),db,{},raw.registered).wantedIgnoreLimits)
         """)
@@ -478,26 +478,25 @@ class SpeciesKeepSettingsTests(unittest.TestCase):
             s=assert(store:setWantedIgnoreLimits(true,s.generation))
             local function inspect()
                 local p=prefs.policy(s,db,{},raw.registered)
-                local picker={items={{}},cursor=1,copies=1}
-                local model=require('goal_view').build(picker,raw,db,{},nil,nil,nil,s.wantedSpecies)
-                local detail=model.goalSections(model.rows[1])
+                local goals=require('species_route_graph').goals(db,s.wantedSpecies,raw.registered)
+                local skills=require('priority_view').reserveSummary(raw,db,s.wantedSpecies)
                 local locks=require('workshop_ui').materials(raw,db,{targets={}},s.wantedSpecies)
-                assert(locks.sections[2].text==detail[2].text)
-                return p,detail[1].text,detail[2].text
+                assert(locks.sections[2].text==skills)
+                return p,goals,skills
             end
             require('synth_locale').set('en')
             local both,goals,skills=inspect()
             assert(both.treeLocks.x and both.treeLocks.s and both.xGoals.x and both.wantedIgnoreLimits)
-            assert(goals:find('X goals go first',1,true) and skills:find('selected X goal',1,true))
+            assert(#goals==2 and skills:find('selected X goal',1,true))
             raw.registered.x=true
             local one,left,tip=inspect()
             assert(one.wantedIgnoreLimits and not next(one.xGoals) and one.treeLocks.s and not one.treeLocks.x)
             assert(#one.wantedSpecies==1 and one.wantedSpecies[1]=='s')
-            assert(left:find('Dragonlord',1,true) and not tip:find('selected X goal',1,true))
+            assert(#left==1 and left[1]=='s' and not tip:find('selected X goal',1,true))
             raw.registered.s=true
             local none,empty,restored=inspect()
             assert(not none.wantedIgnoreLimits and not next(none.treeLocks) and #none.wantedSpecies==0)
-            assert(empty:find('No selected goals',1,true) and restored==tip)
+            assert(#empty==0 and restored==tip)
             local unchanged=store:read()
             assert(unchanged.generation==s.generation and unchanged.wantedIgnoreLimits)
             assert(unchanged.treeLocks.s and #unchanged.wantedSpecies==2)

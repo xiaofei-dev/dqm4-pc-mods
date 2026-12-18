@@ -14,11 +14,16 @@ local function narrow(s)
     end))
 end
 
+local function booster(name)
+    local stat,tier=name:match("^(.-)提升(%d+)$")
+    if stat and statOrder[stat] then return statOrder[stat],stat,tonumber(tier) end
+end
+
 local function series(tree)
     -- Prefer the verified catalog spelling when the active locale uses an alias.
     local name=narrow(names[narrow(tostring(tree.id))] or tree.name):gsub("%s+","")
-    local stat,tier=name:match("^(.-)提升(%d+)$")
-    if stat and statOrder[stat] then return statOrder[stat],stat,tonumber(tier) end
+    local group,stat,tier=booster(name)
+    if group then return group,stat,tier end
     local element=name:match("^(.-)之心$")
     if element then return 7,element,1 end
     element=name:match("^(.-)之精髓$")
@@ -28,10 +33,22 @@ local function series(tree)
 end
 
 local boosterTiers={I=1,II=2,III=3,IV=4}
-function M.boosterAlias(name)
-    local stat,tier=name:match("^(.-)%s+[Bb]ooster%s+([IV]+)$")
-    local n=boosterTiers[tier]
-    return n and (stat..n.." "..stat.." "..n.." "..stat.." Booster "..n) or ""
+function M.boosterAlias(name,id)
+    -- Identify the tier from the catalogue, even if a translated title
+    -- uses a different word order or Roman numerals. Keep HP4 / MP4
+    -- available alongside the game's own short stat names (PV4, LP4…).
+    local group,stat,n=booster(names[id] or names[narrow(tostring(id))] or narrow(name))
+    if group then
+        local localStat=require("build_peak_text")()[1][group]
+        local base=narrow(name):match("^(.-)%s+[IV]+$")
+        local aliases=localStat..n.." "..localStat.." "..n
+        if stat~=localStat then aliases=aliases.." "..stat..n.." "..stat.." "..n end
+        return base and aliases.." "..base.." "..n or aliases
+    end
+    -- Some runtime entries have no corresponding catalogue ID.
+    local title,rank=name:match("^(.-)%s+[Bb]ooster%s+([IV]+)$")
+    local tier=boosterTiers[rank]
+    return tier and (title..tier.." "..title.." "..tier.." "..title.." Booster "..tier) or ""
 end
 
 -- Use the same family and tier order wherever a list of skills is shown.
@@ -51,13 +68,6 @@ function M.fusions(index)
         end
     end
     return out
-end
-
-function M.facets(reserves)
-    local list={{id="all",label=tr("全部","All")},{id="owned",label=reserves and tr("路线有库存","In stock") or tr("已持有","Owned")},
-        {id="missing",label=tr("未持有","Missing")},{id="fusion",label=tr("双材料","Fusion")}}
-    if reserves then list[#list+1]={id="reserved",label=tr("已设预留","With reserves")} end
-    return list
 end
 
 function M.sortBySeries(rows)
@@ -131,11 +141,13 @@ local function finishRow(row,chain,paused)
     local aliases,stages,reasons={},{},{}
     local source
     for _,stage in ipairs(chain) do
-        row.memberIds[#row.memberIds+1]=stage.id
-        aliases[#aliases+1]=stage.label.." "..stage.id.." "..(names[narrow(stage.id)] or "").." "..M.boosterAlias(stage.label)
-        if stage.group<7 then aliases[#aliases+1]=stage.family..stage.tier end
-        row.facets.owned=row.facets.owned or stage.held>0
-        row.facets.reserved=row.facets.reserved or stage.quota>0
+        if row.facets then
+            row.memberIds[#row.memberIds+1]=stage.id
+            aliases[#aliases+1]=stage.label.." "..stage.id.." "..(names[narrow(stage.id)] or "").." "..M.boosterAlias(stage.label,stage.id)
+            if stage.group<7 then aliases[#aliases+1]=stage.family..stage.tier end
+            row.facets.owned=row.facets.owned or stage.held>0
+            row.facets.reserved=row.facets.reserved or stage.quota>0
+        end
         local summary=(tr("%s　持有 %d","%s   Owned: %d")):format(stage.label,stage.stageHeld)
         local override=not row.shared and stage~=row and customMinimum(stage)
         if override then summary=summary.."  ·  "..override
@@ -143,7 +155,7 @@ local function finishRow(row,chain,paused)
         stages[#stages+1]=summary
         if stage.info and not row.shared then reasons[#reasons+1]=recommendation(stage) end
         if row.shared and stage.info and stage.info.team and stage.stageSuggestion==row.suggested then source=stage end
-        if not row.shared and stage~=row and (stage.quota>0 or stage.suggested>0) then
+        if row.detailActions and not row.shared and stage~=row and (stage.quota>0 or stage.suggested>0) then
             row.detailActions[#row.detailActions+1]={id="editQuota",targetId=stage.id,label=tr("调整","Edit ")..stage.label..tr("预留"," reserve")}
         end
     end
@@ -163,35 +175,61 @@ local function finishRow(row,chain,paused)
     end
 end
 
-function M.list(items,raw,policy,index)
-    local held=parents.stock(raw.monsters)
-    local quotas=policy.configuredThresholds or policy.thresholds
+function M.list(items,raw,policy,index,inlineStock)
+    local held=inlineStock or parents.stock(raw.monsters)
+    local quotas=policy.configuredThresholds or policy.thresholds or {}
     local paused=policy.quotasPaused
-    local t={screen="quotas",title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,pageSize=8,rows={},reservesPaused=paused,
+    local t={title=tr("技能预留","Talent reserves"),queryable=true,skillCostFilter=true,rows={},reservesPaused=paused,
         searchHint=tr("搜索技能或系列，如「智力」或「HP4」","Find a talent or line, e.g. Wisdom or HP4"),
-        description=paused and tr("全部技能预留已暂停。下表保留你的设置，当前按原优先级配对。","Reserves are paused. Your settings are saved and normal pairing priorities apply.") or
-            (next(quotas) and tr("单线升级的各阶合计持有和预留，双材料技能单独计算。","Linear upgrades share one stock count and minimum. Fusion talents count separately.") or
-            tr("所有预留均为 0，当前按原优先级配对。","All reserves are zero. Normal pairing priorities apply.")),
-        columns={{label=tr("技能树","Talent")},{label=tr("持有","Owned"),width=56},{label=tr("预留","Minimum"),width=56}},
-        facets=M.facets(true),
-        actions={{id="toggleQuotas",label=paused and tr("启用技能预留","Enable reserves") or tr("暂停全部预留","Pause reserves")}}}
+        facets={{id="all",label=tr("全部","All")},{id="owned",label=tr("已持有","Owned")},
+            {id="missing",label=tr("未持有","Missing")},{id="fusion",label=tr("双材料","Fusion")}},
+        actions={{id="toggleQuotas",label=paused and tr("启用技能预留","Enable reserves") or tr("暂停技能预留","Pause talent reserves")}}}
     local byId={}
     for _,tree in ipairs(items) do
-        local group,family,tier=series(tree)
+        if not tree.id then goto continue end
         local shared=policy.families and policy.families[tree.id]~=nil
         local n,quota=shared and parents.poolCount(held,policy,tree.id) or held[tree.id] or 0,quotas[tree.id] or 0
-        byId[tree.id]={id=tree.id,label=tree.name,heading=tree.name,group=group,family=family,tier=tier,
-            pageGroup=group<8 and (group.."/"..family) or nil,
-            cap=index and index.caps and index.caps[tree.id],held=n,stageHeld=held[tree.id] or 0,shared=shared,quota=quota,
+        local row={id=tree.id,label=tree.name,held=n,stageHeld=held[tree.id] or 0,shared=shared,quota=quota,
             suggested=policy.suggested and policy.suggested[tree.id] or 0,
             stageSuggestion=policy.stageSuggestions and policy.stageSuggestions[tree.id],
             custom=policy.custom and policy.custom[tree.id]~=nil,
-            info=policy.reserveDetails and policy.reserveDetails[tree.id],
-            cells={{text=tostring(n),role=n>0 and "title" or "hint"},
-                {text=tostring(quota),role=quota>0 and not paused and "ok" or "hint"}},
-            facets={},
-            detailActions={{id="editQuota",label=tr("调整预留份数","Edit minimum")}}}
+            info=policy.reserveDetails and policy.reserveDetails[tree.id]}
+        if not inlineStock then
+            row.group,row.family,row.tier=series(tree)
+            row.pageGroup=row.group<8 and (row.group.."/"..row.family) or nil
+            row.heading,row.cap=tree.name,index and index.caps and index.caps[tree.id]
+            row.cells={{text=tostring(n),role=n>0 and "title" or "hint"},
+                {text=tostring(quota),role=quota>0 and not paused and "ok" or "hint"}}
+            row.facets={}
+            row.detailActions={{id="editQuota",label=tr("调整预留份数","Edit minimum")}}
+        end
+        byId[tree.id]=row
+        ::continue::
     end
+    -- The reserve list shows each tier separately. Resolve the shared minimum
+    -- from the same native family as the writer, and only format the visible
+    -- card. In particular, a missing final tier is never "owned" by proxy.
+    if inlineStock then
+        function t.minimum(id) return byId[parents.key(policy,id)] end
+        function t.details(id)
+            local row=t.minimum(id)
+            if not row then return {} end
+            if not row.sections then
+                local chain={}
+                for _,member in ipairs(policy.families and policy.families[row.id] or {row.id}) do
+                    if byId[member] then chain[#chain+1]=byId[member] end
+                end
+                finishRow(row,chain,paused)
+            end
+            return row.sections
+        end
+        return t
+    end
+    t.screen,t.pageSize="quotas",8
+    t.columns={{label=tr("技能树","Talent")},{label=tr("持有","Owned"),width=56},{label=tr("预留","Minimum"),width=56}}
+    t.description=paused and tr("全部技能预留已暂停。下表保留你的设置，当前按原优先级配对。","Reserves are paused. Your settings are saved and normal pairing priorities apply.") or
+        (next(quotas) and tr("单线升级的各阶合计持有和预留，双材料技能单独计算。","Linear upgrades share one stock count and minimum. Fusion talents count separately.") or
+        tr("所有预留均为 0，当前按原优先级配对。","All reserves are zero. Normal pairing priorities apply."))
     local fusion=M.fusions(index)
     local chains=index and index.lineage or lineage.build(byId,index and index.recipes or {})
     for id,row in pairs(byId) do

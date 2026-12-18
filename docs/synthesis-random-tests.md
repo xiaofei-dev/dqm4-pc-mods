@@ -1,5 +1,14 @@
 # Synthesis Assist randomized checks
 
+## Blocked graduation routes
+
+Replay [the returning talent carrier](../tests/test_seed_branch_ownership.py) before general QA. Preserve both donor IDs when the carrier reaches the requested species before the final cross. Use [the cold workshop](../tests/test_cold_workshop.py) to check an eligible individual on the first F6 and cancellation before any write. Test each integer in a verified range with a second, more expensive copy in the ranch. A completed slot may still need training or items, but must not request a new donor.
+
+Before the wider campaign run the [talent source checks](../tests/test_scout_random_boosters.py), [first-item observations](../tests/test_birth_adjustment.py) and [verified retry checks](../tests/test_seed_retry.py). Include the [random ranch boundary](../tests/test_seed_ranch_rescan.py) in the full suite. The boundary supplies a qualified body and tests whether it remains protected. A separate end-to-end simulation must acquire and train the body.
+
+For private replays keep the captured settings and archived monsters. Compare the incident ranch with independently seeded replacement stock, including lower-tier talents on favorites and party members. Repeat the single-talent and three-talent versions. Check real inventory changes after a task. Require the same completed ID and no additional build pair over three shuffled rescans. Record a stalled path before trying a manual control. Never count a manual rescue as an automatic pass.
+
+
 The [scenario runner](../tools/random_synthesis.py) runs production Lua with simulated game responses. Use it to check interactions between features, replay a report and compare two builds. Test runs use temporary files for settings, history and completed monsters. They do not start the game, spend real items or write saves.
 
 ## Run from the repository root

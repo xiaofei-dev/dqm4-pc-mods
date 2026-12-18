@@ -21,7 +21,8 @@ class PagedLayoutTests(unittest.TestCase):
                 if screen=='wanted' or screen=='routeReserves' then
                     model=require('workshop_ui').workspace(model)
                     assert(#model.tabs==5 and model.tabs[screen=='wanted' and 4 or 5].active)
-                    assert(#model.subtabs==(screen=='wanted' and 4 or 3))
+                    assert(#model.subtabs==(screen=='wanted' and 4 or 2))
+                    if screen=='routeReserves' then assert(model.subtabs[2].id=='locks') end
                     assert(model.subtabs[1].id==screen and model.subtabs[1].active)
                 end
                 for i=1,n do model.rows[i]={id=i,label='Item '..i} end

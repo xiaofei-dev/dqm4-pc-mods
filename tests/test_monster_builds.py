@@ -117,6 +117,32 @@ class MonsterBuildTests(unittest.TestCase):
             for _,r in ipairs(rows) do assert(r.a~='done' and r.b~='done') end
         """)
 
+    def test_direct_build_waits_for_a_spare_instead_of_stripping_a_sibling(self):
+        self.vm.execute("""
+            local body=mon('1','Q','extra','b')
+            local mate=mon('2','Z','rare','a')
+            local train=mon('4','P','other','low')
+            local spare=mon('3','P','b','high')
+            local one=goal('Q','extra','b','other')
+            local two=goal('D','b','c','rare')
+            for _,mode in ipairs({'best','strict','ignore'}) do
+                for _,i in ipairs({1,3}) do
+                    local j=4-i
+                    local goals={[i]=one,[j]=two}
+                    local policy={buildSeedMode=mode}
+                    local rows,s=scan({body,mate,train},goals,policy)
+                    assert(s.buildReport[i].held[body.id])
+                    assert(not s.buildReport[j].pair)
+                    for _,r in ipairs(rows) do assert(r.a~=body.id and r.b~=body.id) end
+                    rows=scan({body,mate,train,spare},goals,policy)
+                    assert(rows[1].buildSlot==j and rows[1].a==mate.id and rows[1].b==spare.id)
+                    goals[i]=nil
+                    rows=scan({body,mate,train},goals,policy)
+                    assert(rows[1].buildSlot==j and rows[1].a==body.id and rows[1].b==mate.id)
+                end
+            end
+        """)
+
     def test_preparation_with_evolution_and_existing_target(self):
         self.vm.execute("""
             local base=mon('t','D','a','other')
@@ -453,7 +479,10 @@ class MonsterBuildTests(unittest.TestCase):
             local base=mon('base','D','a')
             local _,s=scan({base},{goal('D','b')})
             assert(s.buildReport[1].status=='Need talent' and s.buildReport[1].missingSkills[1]=='b')
-            local _,blocked=scan({base,b},{goal('D','a','b')},{minLevel=10,onlyTwoSkills=true})
+            -- Two-tree mode pauses all builds. Use an over-cap parent to
+            -- exercise the eligibility message while builds are active.
+            base.plus=55
+            local _,blocked=scan({base,b},{goal('D','a','b')},{minLevel=10,maxPlus=50})
             local report=blocked.buildReport[1]
             assert(report.status=='Check parents',report.status)
             assert(not report.detail:find('talent reserves',1,true))

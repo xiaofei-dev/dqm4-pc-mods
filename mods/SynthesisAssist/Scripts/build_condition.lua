@@ -39,44 +39,54 @@ function M.caption() return locale.keys(M.words()[2]) end
 function M.warning(g,mode)
     if g.level~=100 or g.target or not g.seedTotal then return end
     local b=require("build_seed_mode")
-    if not b.accepts(mode or "light",b.count(g.rows)) then return M.words()[6]:format(g.seedTotal) end
+    if not b.accepts(mode or "best",b.count(g.rows)) then return M.words()[6]:format(g.seedTotal) end
 end
 
-local function ceiling(m,base,i,map)
-    if m.level>=100 then return base[i] end
-    local score=peak.score(i,m.parents,m.grandparents,map)
-    return peak.limit(peak.catalogKey(m.kind,map),i,m.size,m.plus,score,m.personality)
-end
 
 local budget=require("build_seed_mode")
+local band=require("build_seed_band")
 -- Short labels are also used in the field overlay. A missing projection
 -- is distinct from a verified pair whose best case still exceeds the cap.
 local limits={
-    ["zh-Hans"]={"预计至少 %d 颗","现在合成，子代到 Lv.100 预计需 %d 颗。亲本练满最多省 %d 颗，仍至少需 %d 颗。","要求 0 颗","最多 2 项，每项不超过 9 颗"},
-    ["zh-Hant"]={"預計至少 %d 顆","現在配種，子代到 Lv.100 預計需 %d 顆。親本練滿最多省 %d 顆，仍至少需 %d 顆。","要求 0 顆","最多 2 項，每項不超過 9 顆"},
-    en={"Est. at least %d seeds","At Lv.100 the child would need about %d seeds. Training both parents could save up to %d, leaving at least %d.","Zero seeds","Up to 2 stats, at most 9 seeds each"},
-    ja={"最低でも約%d個","今配合すると子はLv.100で約%d個必要です。親を育てても最大%d個しか減らせず、最低%d個必要です。","種は0個","2項目まで、各9個以内"},
-    ko={"최소 약 %d개","지금 배합하면 자식은 Lv.100에 약 %d개가 필요합니다. 부모를 키워도 최대 %d개만 절약되어 최소 %d개가 필요합니다.","씨앗 0개","능력치 2개까지, 각각 9개 이하"},
-    fr={"Au moins %d graines","Au niv. 100, le petit aurait besoin d’environ %d graines. Entraîner les parents en économiserait au plus %d. Il en faudrait encore au moins %d.","Aucune graine","2 stats au plus, 9 graines par stat maximum"},
-    it={"Almeno %d semi","Al liv. 100 il figlio richiederebbe circa %d semi. Allenando i genitori si risparmiano fino a %d semi. Ne servirebbero ancora almeno %d.","Nessun seme","Fino a 2 statistiche, massimo 9 semi ciascuna"},
-    de={"Mind. ca. %d Samen","Auf Stufe 100 bräuchte der Nachwuchs etwa %d Samen. Training der Eltern spart höchstens %d. Mindestens %d bleiben nötig.","Keine Samen","Bis zu 2 Werte mit je höchstens 9 Samen"},
-    es={"Al menos %d semillas","Al nv. 100 la cría necesitaría unas %d semillas. Entrenar a los padres ahorraría como máximo %d. Aún harían falta al menos %d.","Cero semillas","Hasta 2 atributos con 9 semillas como máximo por atributo"},
+    ["zh-Hans"]={"预计至少 %d 颗","现在合成，子代到 Lv.100 预计需 %d 颗。亲本练满最多省 %d 颗，仍至少需 %d 颗。","要求 0 颗"},
+    ["zh-Hant"]={"預計至少 %d 顆","現在配種，子代到 Lv.100 預計需 %d 顆。親本練滿最多省 %d 顆，仍至少需 %d 顆。","要求 0 顆"},
+    en={"Est. at least %d seeds","At Lv.100 the child would need about %d seeds. Training both parents could save up to %d, leaving at least %d.","Zero seeds"},
+    ja={"最低でも約%d個","今配合すると子はLv.100で約%d個必要です。親を育てても最大%d個しか減らせず、最低%d個必要です。","種は0個"},
+    ko={"최소 약 %d개","지금 배합하면 자식은 Lv.100에 약 %d개가 필요합니다. 부모를 키워도 최대 %d개만 절약되어 최소 %d개가 필요합니다.","씨앗 0개"},
+    fr={"Au moins %d graines","Au niv. 100, le petit aurait besoin d’environ %d graines. Entraîner les parents en économiserait au plus %d. Il en faudrait encore au moins %d.","Aucune graine"},
+    it={"Almeno %d semi","Al liv. 100 il figlio richiederebbe circa %d semi. Allenando i genitori si risparmiano fino a %d semi. Ne servirebbero ancora almeno %d.","Nessun seme"},
+    de={"Mind. ca. %d Samen","Auf Stufe 100 bräuchte der Nachwuchs etwa %d Samen. Training der Eltern spart höchstens %d. Mindestens %d bleiben nötig.","Keine Samen"},
+    es={"Al menos %d semillas","Al nv. 100 la cría necesitaría unas %d semillas. Entrenar a los padres ahorraría como máximo %d. Aún harían falta al menos %d.","Cero semillas"},
 }
 local function minimum(c)
     if c and c.cost and c.saving then return c.minimum or c.cost-c.saving end
 end
-function M.blockedAction(c)
+local pending={
+    ["zh-Hans"]="性格或体型调整尚未确认，暂按亲本保守估算。请检查自动调整设置和道具库存。",
+    ["zh-Hant"]="性格或體型調整尚未確認，暫依親本保守估算。請檢查自動調整設定和道具庫存。",
+    en="Size or personality adjustment is unconfirmed. This estimate uses the parents’ traits. Check auto-adjust settings and stock.",
+    ja="性格かサイズの調整が未確認のため、親の条件で推定しています。自動調整の設定と道具の所持数を確認してください。",
+    ko="성격 또는 크기 조정이 확인되지 않아 부모 기준으로 추정합니다. 자동 조정 설정과 도구 수량을 확인하세요.",
+    fr="La taille ou la personnalité reste à confirmer. Estimation selon les parents. Vérifiez les réglages automatiques et le stock.",
+    de="Größe oder Wesen noch unbestätigt. Die Schätzung beruht auf den Eltern. Prüfe Automatik und Vorrat.",
+    it="Taglia o carattere da verificare. Stima basata sui genitori. Controlla le impostazioni automatiche e le scorte.",
+    es="Falta confirmar el tamaño o la personalidad. La estimación se basa en los padres. Revisa los ajustes automáticos y las existencias.",
+}
+function M.adjustmentNote() return pending[locale.current()] or pending.en end
+function M.blockedAction(c,label)
     local n=minimum(c)
     if not n then return require("build_peak_text")()[11] end
     local l=limits[locale.current()] or limits.en
-    return budget.words()[6].." · "..l[1]:format(n)
+    return (label or require("build_strategy").actions()[1]).." · "..l[1]:format(n)
 end
 function M.blockedDetail(c)
     local n=minimum(c)
     if not n then return budget.words()[8] end
     local l=limits[locale.current()] or limits.en
     local note=c.original and (require("build_strategy").original(c.original).."\n") or ""
-    return note..l[2]:format(c.cost,c.saving,n).."\n"..l[c.mode=="strict" and 3 or 4].." · "..budget.words()[7]
+    local limit=c.mode=="best" and require("build_seed_band_text").blocked(c) or l[3]
+    return note..l[2]:format(c.cost,c.saving,n).."\n"..limit.." · "..budget.words()[7]
+        ..(c.adjustmentPending and "\n"..M.adjustmentNote() or "")
 end
 local inherit=require("build_inheritance")
 local grade=require("species_route_graph").grade
@@ -89,10 +99,10 @@ local function parent(m,map,db)
     local base=inherit.base(m,map)
     local species=db.species[m.kind]
     local rank=species and grade(species.rank)
-    local limit,gain={},{}
+    local limit=m.level>=100 and base or inherit.caps(m,map)
+    if not limit then return end
+    local gain={}
     for i=1,6 do
-        limit[i]=ceiling(m,base,i,map)
-        if not limit[i] then return end
         gain[i]=forecast(0,limit[i],i,rank,1) or 0
     end
     return function(i,levels,optimistic)
@@ -101,57 +111,117 @@ local function parent(m,map,db)
     end
 end
 
-local function baseline(p,slot,a,b,child)
+-- A final candidate must pass both lineage targets, enhancement and the
+-- selected budget. This is separate from an optional progress annotation.
+function M.intermediate(p,slot,a,b)
+    local spec=p.builds and p.builds[slot]
+    if not (spec and (spec.rework or budget.stages(p,spec)) and spec.focus and a and b) then return false end
+    return not (p.buildCaps and p.buildCaps[slot] and require("build_rework").freshFits(p,slot,a,b))
+end
+
+local function baseline(p,slot,a,b,child,reference)
     local spec=p.builds[slot]
-    if not (spec.rework and p.buildMaxPlus and p.buildSeedMode and child
+    if not ((spec.rework or budget.stages(p,spec)) and p.buildMaxPlus and p.buildSeedMode and child
         and child.score and child.score>=peak.goalScore(spec,p.buildFamilies)
+        and (not spec.secondary or require("build_dual").canPair(spec,a,b,p.buildFamilies))
         and child.plus>=p.buildCaps[slot].cap) then return end
+    -- A released, usable same-species parent can establish a baseline,
+    -- but cannot give us permission to consume an archived individual.
+    if budget.stages(p,spec) then
+        local best,uncertain
+        for _,m in ipairs({a,b}) do
+            if spec.copySource and not m.completed and m.kind~=spec.species
+                and require("completed_store").identityToken({saveKey=m.buildSaveKey},m)==spec.copySource then
+                if not best or spec.copyCost<=best then best,uncertain=spec.copyCost,nil end
+            elseif not m.completed and m.kind==spec.species then
+                local cost,estimate=require("build_growth").progressCost(m,p,slot)
+                if cost and (not best or cost<best or cost==best and not estimate) then
+                    best,uncertain=cost,estimate and m or nil
+                end
+            end
+        end
+        if best and best>0 then return best,uncertain,best end
+        return
+    end
     local matches=require("build_rework").matches
     local body=matches(spec,a) and a or matches(spec,b) and b
-    if not body then return end
-    local t,estimate=require("build_growth").reworkTarget(body,p,slot)
+    if not body then
+        local pin=p.autoFresh and p.autoFresh[slot]
+        if not reference and pin and pin.improving and pin.token==spec.rework and pin.a==a.id and pin.b==b.id then
+            reference=p.buildBodies and p.buildBodies[slot]
+            if not reference or pin.original~=reference.id then return end
+        end
+        if not matches(spec,reference) then return end
+        body=reference
+    end
+    local t,estimate,best,miss=require("build_growth").reworkTarget(body,p,slot)
     if not (t and t.seedTotal) then return end
-    if budget.accepts(p.buildSeedMode,budget.count(t.rows)) then return nil,nil,t.seedTotal end
-    return t.seedTotal,estimate and body or nil,t.seedTotal
+    if band.rows(p,slot,t.rows) then return nil,nil,best end
+    -- A failed forecast is a threshold, never a measured improvement.
+    return math.min(best,miss or math.huge),estimate and body or nil,best
+end
+
+-- An independent intermediate must beat the best observed result and
+-- every failed forecast without spending any finishing items. Its parents
+-- still need their own native offer, complete skills and an exact F9 pin.
+function M.freshProgress(p,slot,body,a,b)
+    local spec=p.builds[slot]
+    if not (spec and spec.rework and spec.focus and not spec.bridgeKind and p.buildMaxPlus
+        and p.buildSeedMode and p.buildSeedMode~="ignore" and a and b and not a.completed and not b.completed
+        and require("build_rework").matches(spec,body) and a.id~=body.id and b.id~=body.id
+        and require("build_rework").lineageFits(p,slot,a,b)) then return end
+    local child=inherit.project(spec,a,b,p,slot,true)
+    local before,uncertain,original=baseline(p,slot,a,b,child,body)
+    if before and not uncertain and child.seedTotal and child.seedTotal<before then
+        return {before=original,after=child.seedTotal,adjustmentPending=child.adjustmentPending or nil}
+    end
 end
 
 -- This is a preview annotation only. The batch validates both parents and
 -- repeats assess() on the live snapshot before each irreversible operation.
 function M.progress(p,slot,a,b)
     local spec=p.builds and p.builds[slot]
-    if not (spec and spec.rework and spec.focus and p.buildSeedMode and p.buildSeedMode~="ignore") then return end
+    if not (spec and (spec.rework or budget.stages(p,spec)) and spec.focus and p.buildSeedMode and p.buildSeedMode~="ignore") then return end
     local child=inherit.project(spec,a,b,p,slot)
-    local before,uncertain=baseline(p,slot,a,b,child)
-    if before and not uncertain and child.seedTotal<before and not budget.accepts(p.buildSeedMode,budget.count(child.rows))
+    if not child or band.accepts(p,slot,child.seedTotal,child.count,child.largest) then return end
+    child=inherit.material(spec,a,b,p,slot)
+    local before,uncertain,original=baseline(p,slot,a,b,child)
+    if before and not uncertain and child and child.seedTotal and child.seedTotal<before
         and not M.assess(p,slot,a,b) then
-        return {before=before,after=child.seedTotal}
+        return {before=original,after=child.seedTotal,adjustmentPending=child.adjustmentPending or nil}
     end
 end
 
-local function checkpoints(mode,a,b,map,child,db,last,before,uncertain)
+local function checkpoints(mode,a,b,map,child,db,last,before,uncertain,ceiling)
     local x,y=parent(a,map,db),parent(b,map,db)
     if not x or not y then return end
+    local profiles=child.profiles or {child.rows}
     local function usage(left,right,optimistic)
         local count,largest,total=0,0,0
-        for i,r in ipairs(child.rows) do
-            if r.gap>0 then
-                local born=math.max(1,(x(i,left,optimistic)+y(i,right,optimistic))//4)
-                local n=(math.max(0,r.gap+r.now-born)+2)//3
-                total=total+n
-                if n>0 then count=count+1; largest=math.max(largest,n) end
+        for _,rows in ipairs(profiles) do
+            local sum,affected=0,0
+            for i,r in ipairs(rows) do
+                if r.gap>0 then
+                    local born=inherit.born(x(i,left,optimistic),y(i,right,optimistic),r.bonus)
+                    -- Training a parent cannot overcome a deferred cap.
+                    local n=(math.max(r.floor,r.minimum-born)+2)//3
+                    sum=sum+n
+                    if n>0 then affected=affected+1; largest=math.max(largest,n) end
+                end
             end
+            total,count=math.max(total,sum),math.max(count,affected)
         end
-        return budget.accepts(mode,count,largest),total
+        return budget.accepts(mode,count,largest,total,ceiling),total
     end
     local possible,best=usage(0,0,true)
     local saving=child.seedTotal-best
     if last and not possible and (not before or best>=before) then return {},saving,true end
     local improving=last and not possible and before~=nil
-    if saving<=0 and not (improving and uncertain) then return {},0,false end
     local left,right=100-a.level,100-b.level
     local fits,low=usage(left,right)
+    if last and not fits and before and low>=before then return {},saving,true end
     if last and not fits and before and low<before then improving=true end
-    if improving and low>=before then return {},saving,true end
+    if saving<=0 and not (improving and uncertain) then return {},0,false end
     -- Find the shortest shared training interval. Both parents can gain
     -- levels together. Trim unnecessary levels from either parent's task.
     local function first(upper,ok)
@@ -174,10 +244,12 @@ local function checkpoints(mode,a,b,map,child,db,last,before,uncertain)
         -- Unknown rank or a flat average near Lv.100. Only train a parent
         -- that can still contribute to one of the deficient attributes.
         local l,r=false,false
-        for i,row in ipairs(child.rows) do
-            if row.gap>0 then
-                l=l or x(i,0,true)>x(i,0)
-                r=r or y(i,0,true)>y(i,0)
+        for _,rows in ipairs(profiles) do
+            for i,row in ipairs(rows) do
+                if row.gap>row.floor then
+                    l=l or x(i,0,true)>x(i,0)
+                    r=r or y(i,0,true)>y(i,0)
+                end
             end
         end
         if not l then left=0 end
@@ -187,7 +259,7 @@ local function checkpoints(mode,a,b,map,child,db,last,before,uncertain)
     if left>0 then training[a.id]=a.level+left end
     if right>0 then training[b.id]=b.level+right end
     if improving and uncertain then training[uncertain.id]=100 end
-    return training,saving,false,improving
+    return training,saving,false,improving,fits,low
 end
 
 function M.assess(p,slot,a,b,db)
@@ -202,21 +274,37 @@ function M.assess(p,slot,a,b,db)
     local child=inherit.project(spec,a,b,p,slot)
     local score=child and child.score or peak.predict(spec,a,b,map)
     local plus=child and child.plus or select(3,require("synthesis_priorities").enhancement(a,b,cap.rank))
+    local dual=spec.secondary and require("build_dual")
     local last=plus and plus>=cap.cap and (not score or score>=goal)
+        and (not dual or not score or dual.canPair(spec,a,b,map))
     if not last and not p.buildTrain then return end
-    local training,saving,blocked,improving,original
+    if not last and (spec.rework or budget.stages(p,spec)) then child=inherit.material(spec,a,b,p,slot) end
+    local ceiling=last and band.ceiling(p,slot) or nil
+    local training,saving,blocked,improving,original,trainedCost
     if child then
-        if budget.accepts(mode,budget.count(child.rows)) then return end
-        local before,uncertain
+        if budget.accepts(mode,child.count,child.largest,child.seedTotal,ceiling) then return end
+        local before,uncertain,fits
         before,uncertain,original=baseline(p,slot,a,b,child)
-        training,saving,blocked,improving=checkpoints(mode,a,b,map,child,db,last,before,uncertain)
+        training,saving,blocked,improving,fits,trainedCost=checkpoints(mode,a,b,map,child,db,last,before,uncertain,ceiling)
+        -- Prefer training for a verified final birth. Otherwise model the
+        -- intermediate using only items available for this material.
+        if last and (spec.rework or budget.stages(p,spec)) and not fits then
+            child=inherit.material(spec,a,b,p,slot)
+            if child then
+                training,saving,blocked,improving,fits,trainedCost=checkpoints(mode,a,b,map,child,db,last,before,uncertain,ceiling)
+            else
+                training=nil
+            end
+        end
         -- Intermediate crosses may be necessary to improve the foundation.
         -- Never block them on an unreachable final budget.
         if training and not blocked and not next(training) then return end
     end
-    local condition={a=a.id,b=b.id,cost=child and child.seedTotal,saving=saving,score=score,mode=mode}
+    local condition={a=a.id,b=b.id,cost=child and child.seedTotal,saving=saving,score=score,mode=mode,ceiling=ceiling}
+    condition.adjustmentPending=child and child.adjustmentPending or nil
     condition.minimum=minimum(condition)
     condition.improving,condition.original=improving,original
+    if improving then condition.trainedCost=trainedCost end
     local l,t=M.words(),budget.words()
     local lines={budget.title(mode)}
     local status=l[3]
@@ -230,7 +318,7 @@ function M.assess(p,slot,a,b,db)
         lines[#lines+1]=t[8]
     else
         if blocked then
-            status=t[6]
+            status=require("build_strategy").actions()[1]
         else
             for _,m in ipairs({a,b}) do
                 if training[m.id] then
@@ -246,14 +334,22 @@ function M.assess(p,slot,a,b,db)
             local current=body and peak.score(spec.focus,body.parents,body.grandparents,map)
             if current then lineage=current.."/"..goal.." → "..lineage end
         end
+        if dual then
+            lineage=lineage.." · "..labels[spec.secondary].." "..(child.rows[spec.secondary].score or "?")..
+                "/"..(dual.target(spec,map) or "?")
+        end
         lines[#lines+1]=name(a).." × "..name(b).." → "..name({kind=spec.species}).." +"..child.plus..
             " · "..labels[spec.focus].." "..require("build_peak_text")()[6].." "..lineage
         for i,row in ipairs(child.rows) do
             if row.seeds>0 then items[#items+1]=labels[i].." × "..row.seeds end
         end
+        if mode=="best" and child.seedLow then
+            lines[#lines+1]=require("build_seed_band_text").pair(child)
+        end
         if not blocked and original then lines[#lines+1]=require("build_strategy").original(original) end
         lines[#lines+1]=blocked and M.blockedDetail(condition) or l[4]:format(child.seedTotal,saving)
         lines[#lines+1]=table.concat(items," / ")
+        if not blocked and condition.adjustmentPending then lines[#lines+1]=M.adjustmentNote() end
         if not blocked then lines[#lines+1]=locale.keys(improving and require("build_strategy").words()[3] or l[5]) end
     end
     condition.blocked,condition.estimated=blocked,not blocked
@@ -267,8 +363,12 @@ end
 -- offer. A final result outranks a useful intermediate, then a dead end.
 function M.trainingStage(p,slot,a,b,db)
     local r=M.assess(p,slot,a,b,db)
-    if r then return r.condition.blocked and 2 or r.condition.improving and 1 or 0 end
-    return M.progress(p,slot,a,b) and 1 or 0
+    if r then
+        local c=r.condition
+        return c.blocked and 2 or c.improving and 1 or 0,c.trainedCost or c.minimum
+    end
+    local progress=M.progress(p,slot,a,b)
+    return progress and 1 or 0,progress and progress.after
 end
 
 -- A matching branch can be known before both parents are eligible for

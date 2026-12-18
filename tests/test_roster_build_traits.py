@@ -83,6 +83,20 @@ class RosterBuildTraitsTests(unittest.TestCase):
             end
         """)
 
+    def test_gold_run_traits_use_native_equipment_numbers(self):
+        self.vm.execute(r"""
+            local rec=require("team_accessories")
+            local check=require("team_equipment").check
+            local function gear(a,b)
+                return assert(read("E\t9\t14\t"..a.."\t"..b.."\n"))
+            end
+            local killer,heal=gear(41,46),gear(46,53)
+            assert(check(killer,rec.get("goldboss",1)) and not check(killer,rec.get("goldboss",2)))
+            assert(check(heal,rec.get("goldboss",2)) and not check(heal,rec.get("goldboss",1)))
+            assert(gear(78,41).accessory.traits[1]==245)
+            assert(gear(77,41).accessory.traits==false)
+        """)
+
     def test_equipment_mappings_cover_every_recommendation(self):
         self.vm.execute(r"""
             local crowns,traits={},{}

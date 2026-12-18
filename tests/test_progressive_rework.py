@@ -15,7 +15,9 @@ class Progressive(unittest.TestCase):
             p.buildSeedMode,p.buildTrain='strict',true
             body.level,matter.level=100,100
             function stats(value) return {value,value,value,value,value,value} end
-            body.baseStats,matter.baseStats=stats(650),stats(600)
+            -- Keep the original six birth thresholds after the +70
+            -- enhancement grants 94, 44, 46, 41, 38 and 56 points.
+            body.baseStats,matter.baseStats=stats(650),{224,314,266,436,418,376}
             cond=require("build_condition")
             strategy=require("build_strategy")
         """)
@@ -34,7 +36,8 @@ class Progressive(unittest.TestCase):
             end
             local job=plan()
             assert(job.rows[1].reworkProgress.after==87)
-            body.baseStats,matter.baseStats=stats(1200),stats(50)
+            -- The live body now needs 21 seeds and the checked cross 36.
+            body.baseStats,matter.baseStats=stats(1300),stats(50)
             assert(not B.recheck(job,raw))
             assert(not B.prepare(rows,raw,"room",s.policy))
             assert(cond.assess(p,1,body,matter,db).condition.blocked)
@@ -48,9 +51,10 @@ class Progressive(unittest.TestCase):
             assert(train.training[body.id]==100 and train.condition.improving)
             assert(not cond.progress(p,1,matter,body))
             body.level=100
-            for _,mode in ipairs({'strict','light'}) do
+            for _,mode in ipairs({'strict','best'}) do
                 p.buildSeedMode=mode
-                assert(cond.progress(p,1,body,matter).after==87)
+                -- With no verified book the intermediate covers all birth rolls.
+                assert(cond.progress(p,1,body,matter).after==(mode=='best' and 171 or 87))
                 body.completionUnverified=true
                 assert(cond.assess(p,1,body,matter,db).condition.blocked)
                 body.completionUnverified=nil
@@ -63,11 +67,12 @@ class Progressive(unittest.TestCase):
             assert(cond.assess(p,1,body,matter,db).condition.blocked)
         """)
 
-    def test_fresh_request_persists_exclusion_but_no_consent_and_cancels(self):
+    def test_fresh_request_persists_exclusion_without_consumption_and_can_repeat(self):
         self.vm.execute("""
             local prefs=require('synthesis_settings').open(root)
             local editor=require('build_view')
-            local result,builds=editor.optimize({},'freshBuild',1,p.builds,{monsters={body,matter}},{{body=body.id}})
+            local locked=p.builds
+            local result,builds=editor.optimize({},'freshBuild',1,locked,{monsters={body,matter}},{{body=body.id,finished=true}})
             assert(result=='save' and builds[1].fresh==body.completionToken and not builds[1].rework)
             assert(prefs:setBuilds(builds,prefs:read().generation,db))
             local restored=prefs:read()
@@ -77,12 +82,12 @@ class Progressive(unittest.TestCase):
             local rows,s=scan({body,matter},restored.builds,p)
             assert(not S.anchorEligible(body,s.policy) and not S.flags(body,s.policy))
             for _,r in ipairs(rows) do assert(r.a~=body.id and r.b~=body.id) end
-            local result,items=editor.optimize({},'cancelOptimizeBuild',1,{b},{monsters={body}},nil)
-            assert(result=='save' and not items[1].fresh and not items[1].redo)
-            assert(R.match(items,{body})[1]==body.id)
+            local result,items=editor.optimize({},'freshBuild',1,{b},{monsters={body}},nil)
+            assert(result=='save' and items[1].redo[body.completionToken] and not items[1].rework)
+            assert(not R.match(items,{body})[1])
         """)
 
-    def test_fresh_button_after_cancel_row_is_keyboard_pad_and_mouse_reachable(self):
+    def test_raise_another_on_locked_slot_is_keyboard_pad_and_mouse_reachable(self):
         import test_mouse_panel
         harness = test_mouse_panel.MousePanelTests()
         harness.setUp()
@@ -90,21 +95,20 @@ class Progressive(unittest.TestCase):
             local editor=require('build_view')
             local db={species={gem={name='Gem',rank='A'}},skills={a={name='Talent'}},maxPoints={a=100}}
             local uid='0123456789abcdef'
-            local builds={[3]={species='gem',skills={'a'},rework=uid,redo={[uid]=true}}}
+            local builds={[3]={species='gem',skills={'a'}}}
             local src={id='one',kind='gem',completed=true,completionToken=uid,level=100,plus=70,size='S',skills={{id='a',points=100}}}
             local raw={monsters={src}}
             for _,code in ipairs({'zh-Hans','zh-Hant','en','fr','it','de','es','ja','ko'}) do
                 require('synth_locale').set(code)
-                local model=editor.model({slot=3},raw,db,{},builds)
-                local title=require('build_strategy').words()[4]
+                local model=editor.model({slot=3},raw,db,{},builds,{[3]={finished=true,body='one',status='Done'}},{buildLocks={one=3}})
+                local title=require('build_strategy').another().label
                 local slot=model.rows[3]
-                assert(slot.canStartFresh and slot.optimizing and not slot.freshMode)
-                slot.freshAlternative='A × B'
+                assert(slot.canStartFresh and slot.bodyId==src.id and slot.reworkToken==uid)
                 assert(V.panel(pc,require('workshop_ui').workspace(model),cb))
                 local ui=assert(V.padOwner())
                 local alternative=assert(ui.nav.keys.previewFresh[1])
                 assert(alternative.padScroll==ui.detailScroll and alternative.padRow.owner==3)
-                ui.nav.focus=ui.nav.keys.previewPlan[1]
+                ui.nav.focus=ui.nav.keys.buildSections[1]
                 assert(V.handlePad('down') and ui.nav.focus==alternative,code)
                 local count=#events
                 assert(V.handlePad('accept') and #events==count+1 and events[#events][1]=='freshBuild')
@@ -130,6 +134,7 @@ class Progressive(unittest.TestCase):
                     local job=plan()
                     job.pairSession,raw.pairSession='live','live'
                     local prefs=require('synthesis_settings').open(root..born..'prefs')
+                    prefs.read=prefs.readLegacy  -- receipt recorded before migration
                     local settings=assert(prefs:setBuilds(p.builds,prefs:read().generation,db))
                     local child=known(mon("ab","D","a","b","c"),{"D","Q"},{"D","Q","P","Z"})
                     child.plus,child.level,child.baseStats=70,1,stats(born)

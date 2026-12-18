@@ -1,9 +1,9 @@
-DQM4Launcher · Optional Steam mode picker for Party Swap 1.1.12
+DQM4Launcher · Optional Steam mode picker for Party Swap 1.1.13
 ===============================================================
 
 Windows x64 · .NET Framework 4.x · Manual installation
 
-This separate tool is optional. The main Party Swap mod runs without it.
+This separate tool is optional. The main Party Swap mod runs without it. If you already use the 1.1.12 picker, keep your existing executable and Steam options. The executable is unchanged.
 The picker can work without Party Swap. Its F4 controls need Party Swap
 and Mod Hub. This tool installs neither UE4SS nor any mods.
 

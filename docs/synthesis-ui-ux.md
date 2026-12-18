@@ -1,12 +1,39 @@
 # Synthesis Assist UI and UX specification
 
-**Scope**  Windows, UE4SS and Mod Hub. The current baseline is Synthesis Assist 3.2.14, build 118.
+**Scope**  Windows, UE4SS and Mod Hub. The current baseline is Synthesis Assist 3.2.46, build 150.
+
+A blocked build shows the current candidate when available, a partner example, both requested lineage scores and a practical acquisition step. Distinguish the first scouting ingredient from the prepared partner. Show the relevant base stat estimates and keep the original cost comparison in scrollable details. The field task must respond to roster changes without requiring the player to dismiss a monster. Only a verified offer may enter batch review.
 
 **Design goal**  Players should always be able to find the row they were inspecting after reading the details. Repeated actions should keep the mouse target in place and use a predictable controller path.
+
+**Build 140 checks**
+
+- Verify the plan tree and field guide agree on the next missing parent, training level or talent reserve. Trade a weak parent for a trained one and check the new branch at F6. Check that a protected individual cannot be offered for a talent transfer. Confirm each generation separately and compare the final measured stats to the displayed range.
+
+- Offer **New copy** on the overview and growth tabs of every active saved slot. Exercise a slot without a body, an unfinished candidate, a locked graduate, a secondary lineage mismatch and a slot that already requested another copy. Keep the action off recommended team portraits and empty slots.
+- Verify the live roster, selected ID and slot before saving. Clear earlier progress estimates and parent assignments. The next search uses the ordinary build planner. Show the concrete next task in the slot and field guide, with a level, missing ingredient or available pair when known. A stale status must never obscure that task.
+- Keep completion locks in place and exclude existing locked matches from the new count. Test the second and third copy after rescanning and restarting. Confirm that eligible unlocked monsters can still supply talents. The F9 review must name both parents and retain all applicable reserve, favourite and online warnings.
+- From **Completed**, test **New copy** on a linked graduate, an unlinked graduate and a manually locked monster with incomplete training. Reuse the linked slot or select the first free one. For an unlinked individual use the archived target when available, otherwise the recorded talents. With no free slot and no linked plan, explain how to proceed and preserve all four builds.
+- Check mouse and controller input in every supported language. Move controller focus away from the action after activation. Confirm that **Remove from completed** still requires confirmation and works after a new request. The former rebuild and cancellation actions must remain inaccessible.
+- Open older active and paused plans. Verify that any old permission to consume a completed parent is discarded. If historical recovery presents a verified birth receipt, show the child ID and block conflicting changes while the receipt is pending.
+
+**Build 126 checks**
+
+- Prioritize a verified pending birth over a stale plan. Show the specific offspring ID and prevent duplicate actions. Distinguish talents coming from the replacement pair from those on the protected original.
+
+- Show primary and optional secondary ancestry scores separately. Keep the original protected while it remains in **Completed**. Test the picker with the mouse and controller across supported locales.
+- A replacement preview must distinguish the original that stays locked from the two parents the player would spend.
+
+- After replacing a button caption with a portrait or talent row, discard the displaced caption. Focus changes must leave detached controls untouched, including when returning from a member preview.
+- Show task text independently of portrait loading. Discard a delayed update when the roster, world, language or settings change. Explicit F6 searches and batch confirmation always validate their own data.
+- Check the identity of every approved team parent and newborn. Allow same-row replacement or compaction when the corresponding parents were approved. Stop and direct the player to the last batch if another member changes unexpectedly.
+- Offer **Link verified offspring** only for a matching historical receipt. Show the exact ID, then recheck the archive, roster, approval and receipt on selection. Never rerun the pair.
 
 [01 Using this specification](#01-using-this-specification) · [02 Page structure](#02-page-structure) · [03 Windows and columns](#03-windows-and-columns) · [04 Visual design](#04-visual-design) · [05 Shared components](#05-shared-components) · [06 Monsterpedia and reserves](#06-monsterpedia-and-reserves) · [07 Monster builds](#07-monster-builds) · [08 Pairs and talents](#08-pairs-and-talents) · [09 Input and focus](#09-input-and-focus) · [10 State and safety](#10-state-and-safety) · [11 Copy and localization](#11-copy-and-localization) · [12 Implementation guide](#12-implementation-guide) · [13 Regression and acceptance checks](#13-regression-and-acceptance-checks) · [14 Change template](#14-change-template)
 
 ## 01 Using this specification
+
+After the last verified birth, keep the pending return independent of the passive report. Require two matching probes of empty parent selection, foreground input and a current roster containing the last newborn. Reopen the full preview once. A build-only selection or a resumed batch must never constrain that preview. F8 cancels the return even after the report fades.
 
 Apply the [development and acceptance standards for all four mods](mod-standard.md) alongside this specification. The stock version of Mod Hub 1.3.2 may return to the first settings page when the language changes. It must preserve the option values. Test rebinding **F4**, running **Ctrl+F9** diagnostics, switching windows, pausing and resuming. During a scan or batch synthesis, an **F8** emergency stop must still take effect if another shortcut changes in the same frame. Discard pending input and previous confirmations when resuming or starting a new batch.
 
@@ -36,7 +63,7 @@ This specification is for designers, developers and testers. For player actions 
 ```text
 Window
 ├─ Title bar       Name and version    Controller hints    Theme / Last batch / Guide / Close
-├─ Main tabs       Pairs    Pairing rules    Talents    Monsters    Reserves
+├─ Main tabs       Pairs    Pairing rules    Talent reserves    Monsters    Reserves
 ├─ Secondary tabs  Fixed destinations for the current module, shown as needed
 ├─ Toolbar         Search / filters / batch actions, with space for the rows this page needs
 ├─ Content
@@ -51,9 +78,9 @@ The order of the main tabs and the purpose of each button **must** stay consiste
 |---|---|---|
 | Pairs | Batch totals, filters, pair list, offspring details, review | Keep checking a pair separate from inspecting it. If there are no pairs, explain why and identify the rules the player can adjust. |
 | Pairing rules | Parent filters, switches under Fixed reserve order, Ordinary pair order | Align labels, descriptions and controls in shared columns for related options. Keep the current item visible while reordering. |
-| Talents | Talent goal, Breeding steps | With no goal selected, keep Breeding steps in place and disable it. |
+| Talent reserves | Exact tier counts, shared minimums, SP and effects | Make minimums editable in every filter. Keep specific talent choices in **Monsters → Monster builds**. |
 | Monsters | Monsterpedia goals, Monster builds, Completed, Monster settings | Spoiler consent applies to the entire module. Hide Monsterpedia entries and presets until the player opts in. |
-| Reserves | Build & dex reserves, Talents, Locked parents | Let players filter build and Monsterpedia ingredients by source. Count a shared individual only once. Open Talents first if the player has yet to accept spoilers. |
+| Reserves | Build & dex reserves, Locked parents | Filter ingredients by source. Count a shared individual once and show every protection reason. Open Locked parents first before spoiler consent and under the two-tree filter. |
 | Last batch, Guide, reference pages, Plan tree | Open from the current view and return to it | Viewing history must never resume a batch. Going back restores the selected item, scroll position and uncommitted edits. |
 
 **Scrolling** follows the region that owns the content. Use page controls for paginated lists and avoid nested vertical scrolling within the same list. In Monster builds, the slots and team list share the left scroll area. Players must always be able to reach the slots at the top. The body on the right scrolls independently. Each overlay handles only input directed to that layer.
@@ -81,7 +108,7 @@ Let `Δ = W - 920`. Round the right column width down to a whole unit and give t
 | Two-column Monsterpedia and reserve views | `min(floor(578 + Δ × 0.5), W - 368)` | 392 | 552 | 688 |
 | Monster builds | `floor(439 + Δ × 0.5)` | 359 | 439 | 549 |
 | Two-column pair preview | `floor(383 + Δ × 0.5)` | 303 | 383 | 493 |
-| Talent goal, talent reserves, Locked parents and the monster, talent and lineage pages in the build editor | `floor(353 + Δ × 0.5)` | 273 | 353 | 463 |
+| Talent reserves, Locked parents and the monster, talent and lineage pages in the build editor | `floor(353 + Δ × 0.5)` | 273 | 353 | 463 |
 | Plan tree | `min(W - 288, floor(578 + Δ × 0.65))` | 472 | 578 | 721 |
 
 The Monsterpedia calculation starts at 578. At the default window size, the space required for the left column limits the right column to 552. For the pair filters, subtract the frame (32), column gap (14), list padding (12) and right column width from the window width. Dividing the full window width into six cells would push the last filter, **Evolution**, past the border.
@@ -93,7 +120,8 @@ The Monsterpedia calculation starts at 578. At the default window size, the spac
 | W ≥ 840 / W ≥ 920 | The first threshold allows icons on the five main tabs. The second also allows icons on secondary tabs and the rules bar. | Keep the destinations in order, preserve action IDs and keep each hit area assigned to the same control. |
 | W < 1000 | Place the workspace title and controller hints on separate lines. | Switching to a controller must never add a line that pushes the content down. |
 | H ≥ 480 | Show a hint below the Monsterpedia list. | Filtering must leave the page controls in place. A taller window must never reduce the number of visible rows. |
-| H < 510 | Use compact headings for Monster builds and Talents. | Keep tabs, details and actions accessible. |
+| H < 510 | Use compact headings for Monster builds and Talent reserves. | Keep tabs, details and actions accessible. |
+| W ≥ 900 | Include the SP column in the Talent reserves list. | The SP badge in the selected talent's details stays visible at every size. Align numeric minimums and mark shared ones with a branch. |
 | W ≥ 900 and H ≥ 550 | Show the expanded pair preview toolbar when the model allows it. | Keep the control for showing more options or collapsing them in the same position. |
 | H ≥ 600 | Increase the height of the main tabs. The action area can use more spacing. | Preserve the order of the controls. |
 | W ≥ 980 and H ≥ 650 | Increase the row pitch in the spacious pair list from 52 to 60. | At a given window size, use the same row pitch for every pair filter. |
@@ -260,8 +288,8 @@ Let players open the unlock details for each talent. Label recommended gear, gea
 | Pair preview | Keep **Select all** and its expand button. Size the categories to the measured width of the left pane. Wrap to two rows if necessary, preserving the order. | All six categories remain visible through the last item. Expanding the explanation leaves the toggle in place. Switching categories preserves checked pairs. |
 | Offspring details | Show the offspring, goal and estimated syntheses left first, followed by inheritance, omitted talents, parents, SP and risks. | Selecting a different row on the same page updates only the card. If a complex offspring card fails to render, fall back to text and keep the window and selected row in place. |
 | Pairing rules | Align the title, description and action columns. Wrap each description within its row. Use consistent feedback for saves and errors. | Test new long translations, reordered priorities, rapid key presses and leaving and reopening the page. |
-| Talent goal | Keep search, SP thresholds, ownership filters and the list in place. Provide separate actions to inspect and adopt a goal. | Switch repeatedly between **Cleanup + reserves**, owned talents and missing talents. Players can still clear the filters when nothing matches. |
-| Breeding steps, Reserves, Locked parents | Lead with the current goal and next step. Place the copy count editor below common actions. Give the reason for each protection. | Editing a count leaves primary actions in place. The gamepad cannot activate disabled controls. |
+| Talent reserves | Start with actual talents. Align exact tier counts, minimums and step buttons. Keep search and SP filters in place. | Switch among **All**, **Owned**, **Missing** and **Fusion**. Verify each filter supports the same edits and clearing an empty search restores the list. |
+| Reserves, Locked parents | Give the reason for each protection. Offer release for locks from earlier versions. | Releasing a lock requires confirmation. A parent protected for another reason stays in the list. The gamepad cannot activate disabled controls. |
 | Monster settings | Use the same controls, label styles and enabled appearance for switches in a group. Keep descriptions separate. | Make on, off and focus visually distinct. Each switch stays in its column after a change. |
 | Plan tree, Stats & traits, Scouting guide | Identify the current monster and how to return. Reserve space in diagrams for the title, legend and readable step labels. | Check deep trees, missing ingredients, unavailable routes, completed tasks, missing portraits, long names and returning to the original position. |
 | Search progress, Last batch | Show background search status without taking control away from the game when displaying details. Distinguish **Completed**, **Skipped** and **Needs verification** in the history. | Viewing history must never resume synthesis. Rescan after the paddock or rules change. |
@@ -277,11 +305,15 @@ Give the explanation its own scroll area when expanded or when a tip needs to st
 - Reserve enough space for the longer of the initial and reset labels for **Select all**. With no pairs checked, keep F9 visible but disabled and F6 in its usual position. Create placeholders only in the view, without generating execution commands. Even if the current category is empty, enable review according to the checked pairs across the entire batch.
 - Keep the confirmation header and summary at fixed heights. Constrain both review tabs to the available row width. At W < 960, start a new row of detail statistics at item 4. Let the warning text scroll independently. Reserve the portrait width when images are missing to keep numbers and member names aligned.
 
-**Talents, reserves and the build editor**
+**Talent reserves, individual protections and the build editor**
 
-- Keep search, SP thresholds, paging and the right pane in place as the results go from some to none. If nothing matches, disable and gray out actions that require a selection. Clear the previous selection and copy count field so the previous goal cannot carry over. When **Locked parents** is empty, explain the reserve rules in the right pane and keep the footer shortcut to **Build & dex reserves**.
+- Opening a talent shows its tier, costs, effects and related talents. Keep the list steady as edits invalidate the preview. Choosing specific talents belongs to **Monster builds**. Reserve edits must leave saved builds and any selected Monsterpedia goals intact.
+
+- Keep search, SP thresholds, paging and the right pane in place as the results go from some to none. If nothing matches, disable and gray out actions that require a selection. Clear the previous selection and its details so edits cannot affect hidden rows. Keep the link to **Parent filters** available even when **Locked parents** is empty.
+- Place the minus, minimum and plus controls next to the exact tier count. Label shared minimums explicitly. A change to a minimum invalidates the old preview while retaining the selected tier. Verify all tiers update together and that a separate fusion talent keeps its own value.
+- When the two-tree filter is enabled, disable dependent route switches, tabs and edits for all input devices. Keep completed monsters, manual locks and talent minimums protected. Restore saved route settings when the filter is cleared.
 - Leave room for the input field and **Search** when sizing the SP label and buttons. If space runs short, move the entire SP group to the next row. Subtract the space for the description, gaps and frame first. Divide the remaining width in proportion to the label widths and keep the last item within bounds.
-- Give **Pause reserves** and **Enable reserves** the same width. Put the talent name on its own line in the copy count editor so the main heading and input hint stay in place. Above search in the build editor, show only the first line of the lineage summary. Keep the full information in tips and details.
+- Give **Pause talent reserves** and **Enable reserves** the same width. Put the talent name on its own line in the minimum editor so the main heading and input hint stay in place. Above search in the build editor, show only the first line of the lineage summary. Keep the full information in tips and details.
 - Reuse the current page capacity when searching or clearing a query at the same window size. On resize, recalculate pagination from the measured dimensions. Test all nine languages with multiple matches, one match, no matches and cleared filters in that order.
 
 **Synthesis counts**
@@ -308,7 +340,7 @@ Interpret each shortcut in the context of the current page. The table lists the 
 | Switch tabs and subtabs | Click a tab. | LB / RB for tabs, LT / RT for subtabs. | The current view determines whether to switch subtabs or filters. Disabled controls cannot activate. |
 | Select and inspect | Click a row, portrait or team name. | Move with the D-pad or left stick. Press A to activate. | Moving through the list updates only the details. B returns one level. |
 | Read long content | Use the wheel or **Previous** / **Next**. | Scroll with the right stick or focus a paging button and press A. | Scroll details first. With the preview explanation expanded, scroll the area that has focus. |
-| Change a copy count | Use the number field or step buttons. | Press A to edit, left or right for ±1 and A or B to finish. | Allow repeat input for number steps. Never repeat confirmations or destructive actions. |
+| Change a minimum | Use the number field or step buttons. | Press A to edit, left or right for ±1 and A or B to finish. | Allow repeat input for number steps. Never repeat confirmations or destructive actions. |
 | Toggle a selection or use a secondary action | Use the checkbox or Insert. | X | Toggle inclusion in the preview. In **Monster builds**, follow the action hint beside the focused control. |
 | Show tips or help | Hover or open **Guide**. | Y for a tip, View for the guide. | Keep gamepad tips available when mouse tips are off. |
 | Search or toggle the guide | With both parent slots empty, F6 searches. Elsewhere, if the paddock is readable, F6 opens plans and refreshes tasks. In the field, F2 toggles the guide and saves the setting. | Center the sticks and hold L3 alone for 1 second. Toggle the guide in the field or search at empty parent selection. | Prevent accidental activation while busy, during text entry or on unrelated screens. |
@@ -318,11 +350,11 @@ Interpret each shortcut in the context of the current page. The table lists the 
 
 **Planning only**
 
-Outside parent selection, replace the pair preview with **Tasks** and keep **Pairing rules**, **Talents** and **Monsters** available. Open **Monster builds** first if the player has accepted spoilers. Refresh tasks when the player selects **Tasks** or presses F6 again. Disable **Last batch**, pair execution and automatic marking of favorites. On return to empty parent selection, recheck the save, individuals and rules. Show progress only when reliable data is available.
+Outside parent selection, replace the pair preview with **Tasks** and keep **Pairing rules**, **Talent reserves**, **Monsters** and **Reserves** available. Open **Monster builds** first if the player has accepted spoilers. Refresh tasks when the player selects **Tasks** or presses F6 again. Disable **Last batch**, pair execution and automatic marking of favorites. On return to empty parent selection, recheck the save, individuals and rules. Show progress only when reliable data is available.
 
 **Keyboard**
 
-In ordinary lists, PgUp / PgDn move the selected row and F7 selects the first entry on the next page. Reports, the guide and the field scouting guide each use their own paging behavior. When reserves are present in the preview, Tab opens them. Inside the panel, F6 follows the current task. It can save on the rules page or adopt the selection on the talents page. Label only the action available in the current context.
+In ordinary lists, PgUp / PgDn move the selected row and F7 selects the first entry on the next page. Reports, the guide and the field scouting guide each use their own paging behavior. From the pair preview, Home opens **Talent reserves**, F2 opens **Locked parents** and Tab opens reserved materials when present. On the rules page, Home restores the default priority order. F6 follows the current task. Label only the action available in the current context.
 
 **Gamepad**
 
@@ -364,7 +396,7 @@ In the field, F2 and L3 share the persistent **Keep scouting guide visible** set
 
 ### Reporting build completion accurately
 
-- **Build match** uses the planner's result for a single individual. Check species, required talent tiers, the primary stat's lineage target and any applicable enhancement requirements. Show the actual target denominator for that monster and primary stat. Never assume a lineage target of 10 for every stat or an enhancement target of +100 for every rank.
+- **Build match** uses the planner's result for a single individual. Check species, required talent tiers, both requested lineage targets and any applicable enhancement requirements. Show the actual target denominator for that monster and primary stat. Never assume a lineage target of 10 for every stat or an enhancement target of +100 for every rank.
 - **Growth progress** lists level, current values and caps for all six stats, Lv.100 estimates and seed shortfalls separately. Give a book task for the recommended personality and guidance on adjusting size. Exclude gear recommendations from the build match. A monster can be **Bred** while some of its six stats remain below their caps.
 - **Protection status** distinguishes reserves, protection for completed monsters, in-game favorites and starred teams. Show success only after verifying the corresponding data. Each match indicator must identify the monster and explain the match. A single lock icon in one color cannot convey every state.
 - **Route priority** belongs exclusively to the planner. Selected, unregistered X goals take priority. If ingredients are missing, reserve at most one individual per goal. With all ingredients available, reserve the quantities the recipe requires. Release the corresponding reserve on registration. Each scan uses the current paddock and rules. Switch to a better feasible route and keep the previous route on a tie. Restoring UI focus must never reinstate stale results.
@@ -489,7 +521,7 @@ python -B tools/check_release.py
 
 | Area | What to verify | Tests |
 |---|---|---|
-| Workspace | All nine languages at minimum, default and wide window sizes. Clear search, edit copy counts, lock, switch rules, deselect the last pair and restore it. | [Layout and input simulation](../tests/fixtures/workspace_layout.lua), [input switching](../tests/test_ui98_input.py) |
+| Workspace | All nine languages at minimum, default and wide window sizes. Clear search, edit minimums, lock a monster route, switch rules, deselect the last pair and restore it. | [Layout and input simulation](../tests/fixtures/workspace_layout.lua), [input switching](../tests/test_ui98_input.py) |
 | Builds and review | Swap slots with the mouse, move into an empty slot with a gamepad, check growth table columns, review tabs and warning placement, and verify that canceling executes nothing. | [Slots and growth](../tests/test_ui98_build.py), [two-line layout and individual verification](../tests/test_ui100_cards.py), [batch review](../tests/test_review_layout.py) |
 | Monsterpedia | Row spacing, portraits, main heading, button width and order, pagination and gamepad prompts for each language, size and state. | `test_catalog_layout_contract` in [test_mouse_panel.py](../tests/test_mouse_panel.py) and [synthesis_layout.lua](../tests/fixtures/synthesis_layout.lua) |
 | Height changes | At every integer height from 440 through 1080, Monsterpedia and Reserves must fit whole rows. Capacity must never decrease as height increases. | `test_catalog_layout_depends_on_viewport_not_filter_or_count` |
@@ -508,7 +540,7 @@ Simulated controls can verify size constraints and event dispatch. Record actual
 - [ ] Check narrow, default and wide windows at 720p, 1080p and high DPI or 4K. Drag all four edges and the corners, then close and reopen the window. Verify that its position stays fixed.
 - [ ] Cycle through the three Monsterpedia categories. Test with and without a single-pair preview and with filters that yield no results. Keep the pointer over the same button and check its bounds, label, enabled state and tooltip.
 - [ ] From **Reserves**, open a Monsterpedia goal or build, then return. Check the search, rank, page number and selected individual. Verify that the messages distinguish a pending scan from a completed scan with no results.
-- [ ] Repeatedly select talents, switch to cleanup, edit copy counts and collapse and expand descriptions. Move through 20 consecutive rows with the mouse and another 20 with the arrow keys. The left list, header and background must stay steady. Long text on the right must scroll.
+- [ ] Switch among all four talent filters, edit minimums, inspect SP details and return to the selected row. Move through 20 consecutive rows with the mouse and another 20 with the arrow keys. The left list, header and background must stay steady. Long text on the right must scroll.
 - [ ] In **Monster builds**, inspect an empty slot, a saved build, a whole team, a member and the stats card in sequence. Use test builds to drag in a single member, swap slots, cancel by dragging outside, cancel a whole-team replacement and distinguish two individuals of the same species. Clicking a portrait must leave the slots unchanged.
 - [ ] In one batch, select both ordinary offspring and offspring with lineage or seed hints. Open review with **F9**, inspect talent details and cancel. Verify that the selection remains, no parents are consumed and the window stays open.
 - [ ] Finish a search, close and reopen the window, then change maps and reopen it again. Check for `hit` and `travel-hit` in the log. Switching saves must discard old results. While preparing other talents, check prompts for missing egg and scouting sources. Obtain the missing sources and verify that a rescan updates the prompts.
@@ -519,25 +551,26 @@ Simulated controls can verify size constraints and event dispatch. Record actual
 
 For each issue, record the version, actual window width and height, game resolution and DPI, language, theme, input device, initial selection, shortest reproduction steps and expected result. For layout issues, capture the same window before and after the change. State the scope covered and mark the result **Automated checks passed**, **Passed in game**, **Pending in-game verification** or **Failed**.
 
-### 3.2.8 Rebuilding across generations and scouting tasks
+### 3.2.8 Planning across generations and scouting tasks
 
-- First check pairs that can meet the goal this generation, either immediately or after training. Only an explicit rebuild may use an intermediate cross once lineage and enhancement meet the target. The projected seed count must strictly decrease under the target configuration. Recheck each generation. Never subtract the same training savings again in later generations.
+- First check pairs that can meet the goal this generation, either immediately or after training. Compare all six projected seed gaps under the target configuration. Recheck each generation. Never subtract the same training savings again in later generations.
 - When training can reduce the gap, name the parent and target level in the task. If the original individual beats the pair's best possible result, recommend changing parents and explain the seed cost. Show a verification prompt when data is missing.
-- If an independent pair can meet the goal this batch, list both parents as an option. **Start fresh** revokes permission to use the original individual, preserves its lock and starts a new search. Allow cancellation of the rebuild before confirmation.
+- Show both proposed parents before confirmation. Verify that the replacement matches the correct slot and the locked original stays excluded.
 - Load bundled translations for in-game help, strategy guides and acquisition notes in the chosen language. Check new guides for entire source passages left in another language. External sites remain unchanged.
 
 ### 3.2.7 Reserves and items
 
 - Place **Reserves** to the right of **Monsters**. From the preview, **Tab** opens reserved materials directly. For a shared parent filtered by Monsterpedia goal or build, the details action must open the corresponding source.
 - Pin **1. Monsterpedia**, **2. Builds** and **3. Talents** at the top of **Pairing rules → Synthesis priorities**. Give unregistered X-rank Monsterpedia goals priority. Allocate the remaining parents to builds and check talent minimums. Moving entries up or down and restoring defaults affect only the five ordinary criteria below.
-- Keep the first two switches in sync with **Monster settings** and the third with talent reserves. Pausing builds preserves plans. Pausing talent reserves preserves custom copy counts. Completed individuals and manual locks stay protected. Clear the old preview and recheck the paddock after any switch changes.
+- Keep the first two switches in sync with **Monster settings** and the third with talent reserves. Pausing builds preserves plans. Pausing talent reserves preserves custom minimums. Completed individuals and manual locks stay protected. Clear the old preview and recheck the paddock after any switch changes.
 - After focus returns, a single click must open or leave the item list from both **Completed** and **Monster builds**. Require an explicit action to consume an item. If the same button receives both press and release but misses activation, show only a confirmation dialog naming the individual and item. If stock changes, refresh the quantity, explain the change and wait for another manual action.
 
 ### 3.2.6 Completed and Monster builds
 
 - Save the comparison build per individual. After paging, changing monsters, returning to **Auto match** or restarting, the list and detail portraits must refer to the same build and update colors, check marks and gear badges together. If no talents match, fall back to **Custom**, keep the original portrait and all six stats, and hide comparison badges.
-- While **Rebuilding**, show the slot number, pause automatic item use and SP allocation, and block removal from **Completed**. Other builds, Monsterpedia routes and ordinary synthesis cannot use the original individual. The verified offspring inherits the comparison choice and lock. A legacy request to breed another copy never grants permission to consume the original.
-- Cover these behaviors with `test_completed_badges.py`, `test_build_rework.py` and `test_click_recovery.py`. The item page must verify the actual individual and inventory. Never replay item use after losing focus.
+- Display both lineage targets in team and member guides. A protected slot below its secondary target shows a warning and **New copy**. Opening a comparison never changes the archive. Check the new request after removal of a slot and after a restart.
+- Keep training tasks for eligible parents and show the actual book or size item for each verified build birth. When stock runs out, the task names the missing item. When automation is disabled, the task names the manual step. A common synthesis row cannot consume an item. Protect stock promised to later selected final births. Check available stock before allocating SP and before submitting the next pair.
+- Cover these behaviors with `test_completed_badges.py`, `test_raise_another.py` and `test_click_recovery.py`. The item page must verify the actual individual and inventory. Never replay item use after losing focus.
 
 ### 3.2.5 Single clicks and focus in the F6 window
 
@@ -546,7 +579,7 @@ For each issue, record the version, actual window width and height, game resolut
 
 ### 3.2.4 Recommended team portraits and selection feedback
 
-- Keep portrait space fixed. Show training progress in the upper left and gear independently in the lower right. A blank upper corner means no individual is available for that slot or a scan is pending. A blue plus means the species matches but talents are missing. An orange check means all talents match but training or verification remains. A green check requires all target talents, primary stat lineage, rank enhancement, personality and size to match, with all six measured unbuffed stats at their caps at Lv.100. Count green checks for the team's **Fully trained** total.
+- Keep portrait space fixed. Show training progress in the upper left and gear independently in the lower right. A blank upper corner means no individual is available for that slot or a scan is pending. A blue plus means the species matches but talents are missing. An orange check means all talents match but training or verification remains. A green check requires all target talents, primary and any requested secondary lineage, rank enhancement, personality and size to match, with all six measured unbuffed stats at their caps at Lv.100. Count green checks for the team's **Fully trained** total.
 - For a matching individual, a blank lower corner means the assistant verified that no accessory is equipped. A gold gem requires that same individual to wear the recommended crown at ++ with both traits in either order. A cross indicates a mismatch and a question mark indicates insufficient data. Refresh with **F6** after changing gear. Use a distinct individual for each slot within a team. Other teams may compare the same individual again. Team comparisons are read-only. Badges must leave reserves, completion locks, pairings and items unchanged.
 - Limit badges to the two portrait corners. Give them no extra click area, focus stop or drop target. Use 10 units for small badges and 11 for large ones. Fall back to text symbols when textures are missing. Hover tips, team details and member cards must give the same explanation. Never replace the member's own stats or gear with those of another individual in a projected build.
 - Apply the chosen theme to the guide background, position indicator, focus and body text together. Reuse a fixed list background texture and change only its tint when switching. The priority explanation under **Pairing rules** follows the current row. Give checked draft values and the current browsing focus different markers. The header and Mod Hub must show the same version.
@@ -557,13 +590,13 @@ For each issue, record the version, actual window width and height, game resolut
 - Keep the **Monsters** tabs on one row in the order specified in section 02. Give each tab a weight of 1 and 2 units of padding on each side. Use shorter labels for long translations when space is limited and retain full tooltips. **LT / RT** cycle in visible order. The item page highlights its source tab.
 - Give **Completed** and **Add from paddock** half the width each. Use separate columns for portrait, name, level and ID. Let the name column resize with the window and keep full details available when space is tight. Give the current level priority in the scouting guide.
 - Restore the old row's unselected background immediately when the selection changes. Hovering, leaving the row, switching to the gamepad, paging, changing categories or rescanning the same page must never repaint the previous focus as selected. See `test_list_selection.py` for textured and fallback styles.
-- Changing a comparison manually changes only the build on display. Identify the original archived build separately in any shortage notice. Bind **Optimize stats** to the current completed individual and slot. Review must warn that confirmation consumes parents and allow cancellation before confirmation.
+- Changing a comparison manually changes only the build on display. Identify the original archived build separately in any shortage notice. Bind **New copy** to the verified individual and its linked slot. A comparison choice never changes the target used by this action.
 
 ### 3.2.1–3.2.2 Tasks and review
 
 - In the field, **F6** only plans. If new training results arrive while the task list is open, update it in place when input is idle. Preserve focus and scroll position. Continue refreshing the hidden guide and respect the **F4** visibility setting.
 - Keep progress that concerns only lineage, enhancement or pending verification in the details pane. For training tasks, show the current level and estimated target. Identify the actual parents for each alternative pair. Recalculate from measured values when the target level is reached.
-- **Seed budget** offers **Ignore** for no limit, **Zero** for strictly zero seeds and **Small** for at most two stats needing 1–9 items each. Separate current values from level-cap projections. Use mid-training estimates only as guidance. Automatic use of personality and size items after the story remains subject to each item's own switch.
+- **Seed budget** offers **Best range** by default and **Ignore** for no limit. Saved Zero preferences migrate to Best range. Keep display positions separate from storage codes. Separate current values from level-cap projections. Automatic use of personality and size items remains subject to each item's own switch.
 - Show reserve risks, losses and gains on the same review page. Keep warnings for actual use of reserved copies visible even when the net change is zero.
 
 ### 3.2.0 Item use and build training
@@ -571,7 +604,7 @@ For each issue, record the version, actual window width and height, game resolut
 - Pin **Use items** to the upper right of the build slot. Enable it only for a verified individual ID. Recommended teams are read-only. **Completed** and **Add from paddock** share an action at the bottom. Manual item use requires no prior lock.
 - On the left, filter current stock by size items, personality books, seeds and fruit. On the right, show the individual's ID, size, personality and selected item. Use one item per press. Keep a depleted row in place and disable it so repeated input cannot consume an adjacent item.
 - On a gamepad, move right from the current row to **Use one**. Press **A** to use the item or move left to return to the same row. Recheck identity and inventory when switching individuals. Stop and request verification if the result is uncertain.
-- In **Monster settings**, provide separate controls for lineage and enhancement, training parents, automatic SP allocation, automatic size adjustment and automatic personality adjustment. Use records of post-story maps to determine story completion. Switching comparisons on **Completed** must preserve the automatic training target. For missing items, show the item, shop and how to check again. Never buy items automatically.
+- In **Monster settings**, provide separate controls for lineage and enhancement, training parents, automatic SP allocation, automatic size adjustment and automatic personality adjustment. Allow matching items in the bag at any story stage. Switching comparisons on **Completed** must preserve the automatic training target. For missing items, show the item, shop availability after story completion and how to check again. Never buy items automatically.
 - Cover individuals of the same species, empty inventory, using the last copy, restocking, insufficient points, incomplete story progress, formation overflow, interrupted input and narrow and wide layouts in all nine languages.
 
 ### 3.1.0 Completed and comparisons
@@ -614,3 +647,11 @@ Installation scope, backup location and rollback procedure
 - When code changes an entry point, control size, shortcut, confirmation behavior or the meaning of a displayed value, update this file, its tests and affected player guides together. Documentation-only clarifications require no runtime version change.
 - Keep interaction requirements in this file, usage instructions in the [player guide](synthesis-assist.md), tool dependencies in the [build instructions](building.md) and verification results for each version in the [release audit](release-audit.md).
 - Run `./tools/render_synthesis_ui.ps1` in PowerShell 7 to generate an offline copy. Edit this Markdown source when changing the specification. Exclude the generated file from game packages.
+
+## Parent selection and past build records
+
+Test partners of every rank from G through X. Include a lower-ranked partner that improves more of the target stats than an eligible S or X partner. Check the six stat gaps, both lineage targets, talent inheritance and enhancement against the live roster. Show training levels only for parents that a plan can use. Reject any parent locked for another goal.
+
+When an eligible unlocked parent can take a species detour, show the intermediate, proposed return partner and projected seed gap. Require a verified offer before each birth. After the first birth, rescan the current roster. The recorded cost can inform a later comparison only if the actual offspring matches. An intermediate never gains a completion lock merely for taking part in the route.
+
+Load a plan saved during a species change in an earlier version. Verify that it retains the target species and talents, clears stale return-parent requirements and excludes the old protected individual from the new request. A historical receipt can explain a past birth. It cannot grant a new permission to use that parent.

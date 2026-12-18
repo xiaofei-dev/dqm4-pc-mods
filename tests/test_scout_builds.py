@@ -168,7 +168,9 @@ class BuildScouting(unittest.TestCase):
                 raw.registered[gift]=known or nil
                 local list,p,model=refresh()
                 expect(list,d,1)
-                assert(#list.items==1)
+                assert(#list.items==2)
+                local promo=list.items[1].mode=="gift" and list.items[1] or list.items[2]
+                assert(promo.mode=="gift" and promo.name:find("FamilyMart",1,true) and not promo.mole)
                 local claims=model.scoutClaims
                 assert(not next(claims.owners or {}) and not next(claims.buildNeeds or {}))
 
@@ -179,7 +181,7 @@ class BuildScouting(unittest.TestCase):
                 tracker.remember(p,preview,true)
                 local hud=tracker.remaining(raw,true)
                 expect(hud,d,1)
-                assert(#hud.items==1)
+                assert(#hud.items==2)
             end
             add("gift",gift,4)
             local list=refresh()
@@ -364,7 +366,7 @@ class BuildScouting(unittest.TestCase):
             assert(not tracker.remaining(raw,true))
         """)
 
-    def test_finished_build_hud_refreshes_each_copy_level_without_exposing_ids(self):
+    def test_finished_build_hud_refreshes_each_copy_with_its_own_id_and_level(self):
         self.vm.execute("""
             require("synth_locale").set("zh-Hans")
             raw.monsters={}
@@ -385,8 +387,10 @@ class BuildScouting(unittest.TestCase):
                 end
                 assert(not next(levels))
                 local status=require("field_planner").status(hud)
-                for _,s in ipairs(status.sections) do
-                    assert(s.text:find("Lv.",1,true) and not s.text:find("ID "))
+                for i,s in ipairs(status.sections) do
+                    local uid=hud.items[i].uid
+                    assert(s.label:find("ID "..uid,1,true) and s.text:find("槽位 ",1,true))
+                    assert(s.text:find("Lv."..(uid==a.id and a.level or b.level),1,true))
                 end
             end
             check(list)

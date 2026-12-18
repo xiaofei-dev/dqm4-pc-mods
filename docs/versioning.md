@@ -6,9 +6,46 @@ The `-docs.1` downloads for Party Swap 1.1.12 and its optional launcher update o
 
 | Build | Mod Hub version | Identification |
 | --- | --- | --- |
+| 123 | 1.1.13 | Party Swap. Cancel stale quotes when the shop interface changes. Keep saved DLC choices through pauses and language changes. |
+| 014 | 1.0.6 | Game Pace. Retry failed travel and encounter subscriptions without duplicating active listeners or delaying other controls. |
+| 027 | 1.0.14 | Minimap Explorer. Use separate projections for moving and browsed maps and reuse unchanged filter captions. |
 | 122 | 1.1.12 | Party Swap. Keep the Hub menu key separate from the hold shortcut. Cancel stale orders when the game recreates a shop button. |
 | 013 | 1.0.5 | Game Pace. Recover from temporarily unavailable battle settings and restore playback when leaving a scene. |
+| 026 | 1.0.13 | Minimap Explorer. Keep pots and barrels fixed to the terrain and show live postgame pots beyond cursor range. |
+| 025 | 1.0.12 | Minimap Explorer. Show interactive pots with reused placement IDs on both maps when the loot filter is off. |
 | 024 | 1.0.11 | Minimap Explorer. Refresh map state across world and floor changes. Release pending filter input when paused. |
+| 150 | 3.2.46 | Synthesis Assist. Allocate scarce parents across builds, retry valid alternatives after failed inheritance and identify the trainee and slot in F2 and F6. Migrate zero-only settings to Best range. Check approved party members for personality books, require the paddock for size changes and count ordinary pairs separately from exceptions. |
+| 149 | 3.2.45 | Synthesis Assist. Carry verified intermediate pairs through point allocation and keep unsent requests available for review. |
+| 148 | 3.2.44 | Synthesis Assist. Keep build materials ahead of talent recipe claims through leveling, rescan and batch review. |
+| 147 | 3.2.43 | Synthesis Assist. Record local pair, route, task and item decisions with bounded file rotation. |
+| 146 | 3.2.42 | Synthesis Assist. Recheck parent holds on resumed batches and show missing or refused items consistently across planning views. |
+| 145 | 3.2.41 | Synthesis Assist. Prepare recruited parents, show one training action at a time and preserve materials when a shortcut is deselected. |
+| 144 | 3.2.40 | Synthesis Assist. Preserve later donor branches, archive first-search matches and stop scouting for completed slots. |
+| 143 | 3.2.39 | Synthesis Assist. Recover blocked talent upgrades, use observed newborn stats when ordering items and guard repeated final misses. |
+| 142 | 3.2.38 | Synthesis Assist. Separate build evidence, training permissions, ingredient claims, route ranking and the passive workshop return. |
+| 141 | 3.2.37 | Synthesis Assist. Replay custom training plans, distinguish provisional ranges and retain the correct parent across branches. |
+| 140 | 3.2.36 | Synthesis Assist. Validate custom family recipes, inherited stats, training order and talent supply on repeated scans and resume. |
+| 139 | 3.2.35 | Synthesis Assist. Reprice multi-generation builds from the current ranch and guide missing talent and training steps. |
+| 138 | 3.2.34 | Synthesis Assist. Prefer zero seeds, price birth variation and stop at the best supported range. |
+| 137 | 3.2.33 | Synthesis Assist. Compare intermediate growth across generations, verify donor plans and distinguish pair limits from unreachable build goals. |
+| 136 | 3.2.32 | Synthesis Assist. Migrate unfinished rebuilds to New copy, release stale holds, estimate the enhancement bonus and support item use throughout monster builds. |
+| 135 | 3.2.31 | Synthesis Assist. Start a new copy from any build stage, honor completed locks and refresh field tasks after progress. |
+| 134 | 3.2.30 | Synthesis Assist. Return to a fresh full preview after build, ordinary and resumed batches even when the native screen or game focus returns late. |
+| 133 | 3.2.29 | Synthesis Assist. Compare all eligible ranks for rebuilds and raise another copy without consuming a locked monster. |
+| 132 | 3.2.28 | Synthesis Assist. Refresh the offline team catalog with December co-op, gold farming and PvP lineups. |
+| 131 | 3.2.27 | Synthesis Assist. Protect ingredients for rebuilding, distinguish the next action and refresh the preview after a batch. |
+| 130 | 3.2.26 | Synthesis Assist. Compare two- and three-birth rebuilds through a retained S or X species, protect the return parent and verify each birth. |
+| 129 | 3.2.25 | Synthesis Assist. Recheck replacement partners across builds and track the next scout, preparation or training step. |
+| 128 | 3.2.24 | Synthesis Assist. Show both lineage targets per team member, train intermediate generations without items, reserve stock for final adjustments and reject repeated missed estimates. |
+| 127 | 3.2.23 | Synthesis Assist. Distinguish a protected individual from a matched secondary lineage. Check rebuild training and inventory before confirming the next generation. |
+| 126 | 3.2.22 | Synthesis Assist. Recover interrupted replacements, verify intermediate parents and reduce repeated comparisons in dense pairing searches. |
+| 125 | 3.2.21 | Synthesis Assist. Match both lineage targets, protect prior completions and compare verified fresh births with requested rebuilds. |
+| 124 | 3.2.20 | Synthesis Assist. Spread field guide updates across frames, share same-frame checks and verify party changes after an approved synthesis. |
+| 123 | 3.2.19 | Synthesis Assist. Set talent reserves in one list. Choose required talents in monster builds. Keep legacy talent batches available for review only. |
+| 122 | 3.2.18 | Synthesis Assist. Keep talent controls in stable columns, search protected parents, refresh scouting details when copy counts change and validate item services before use. |
+| 121 | 3.2.17 | Synthesis Assist. Edit minimums beside owned counts, list protected parents by individual, suspend incompatible routes in two-tree mode and recover the first click after focus changes. |
+| 120 | 3.2.16 | Synthesis Assist. Drop stale field data across saves, check interrupted scans before dispatch and publication, and back off repeated failed attempts. |
+| 119 | 3.2.15 | Synthesis Assist. Prepare read-only previews in the field, update affected recipe costs, prune redundant assignments and spread matching and review work across frames. |
 | 118 | 3.2.14 | Synthesis Assist. Refresh training tasks when a suitable adult becomes available. Recheck queued trainees and verify stat and SP items. Continue a batch after verified size or personality training of a newborn. |
 | 117 | 3.2.13 | Synthesis Assist. Verify individual identity through point spending, submission and placement. Prefer ready pedigree carriers and refresh talent projections after roster changes. |
 | 116 | 3.2.12 | Synthesis Assist. Recheck training candidates, route materials, reviewed pairs and resume targets. Preserve item navigation and update field shortcuts. |

@@ -24,7 +24,9 @@ end
 -- Large components with many distinct ranks need more than 64 bits. All dual
 -- arithmetic stays integral. Lower limbs are unsigned, the last limb signed;
 -- this also represents negative slack on edges internal to a blossom.
-local limbBits=26
+-- A signed 64-bit integer can hold the six terms of a slack comparison
+-- plus a carry at this radix. Many common layouts now fit in two limbs.
+local limbBits=52
 local radix=1<<limbBits
 local mask=radix-1
 local wide={}
@@ -74,6 +76,7 @@ end
 -- seed. Distinct births and repeat counts are verified on the actual batch.
 local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,priorities)
     local edges,byRank,hasLoss={},{},false
+    local lows,highs={},{}
     local localId={}
     for i,v in ipairs(vertices) do localId[v]=i end
     for i,v in ipairs(vertices) do
@@ -91,10 +94,20 @@ local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,pr
                 local retained,usable=policy.value(edge,child,"retainedPlus"),policy.value(edge,child,"usablePlus")
                 if retained<0 or usable<0 then hasLoss=true end
                 byRank[rank]=true
-                edges[#edges+1]={a=i,b=j,rank=rank,values={graduates,policy.value(edge,child,"combos"),
+                local values={graduates,policy.value(edge,child,"combos"),
                     policy.value(edge,child,"upgrades"),discovery,policy.value(edge,child,"progress"),
                     policy.value(edge,child,"route"),1,coverage,hint and hint.spread or 0,hint and hint.variety or 0,
-                    retained,usable,policy.value(edge,child,"twoTwo"),policy.value(edge,child,"twoThree")}}
+                    retained,usable,policy.value(edge,child,"twoTwo"),policy.value(edge,child,"twoThree")}
+                -- Visit the scores while this one row is hot. The signed bounds
+                -- and field order are independent of the edge iteration order.
+                for k=1,#values do
+                    local value=values[k]
+                    assert(math.type(value)=='integer' and value>=-0x3fffffff and value<=0x3fffffff,'invalid matching score')
+                    if not lows[k] or value<lows[k] then lows[k]=value end
+                    if not highs[k] or value>highs[k] then highs[k]=value end
+                end
+                edges[#edges+1]={a=i,b=j,rank=rank,values=values}
+                if pulse and #edges%128==0 then pulse() end
             end
             ::nextEdge::
         end
@@ -107,15 +120,7 @@ local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,pr
     local function field(index,rank,absolute)
         local low,high
         if rank then low,high=0,1
-        else
-            for i,e in ipairs(edges) do
-                if pulse and i%512==0 then pulse() end
-                local value=e.values[index]
-                assert(math.type(value)=='integer' and math.abs(value)<=0x3fffffff,'invalid matching score')
-                low=math.min(low or value,value)
-                high=math.max(high or value,value)
-            end
-        end
+        else low,high=lows[index],highs[index] end
         -- Above the cardinality field, offsetting a score by its minimum
         -- would reward or punish using more parents even when totals tie.
         if absolute and high then low,high=math.min(0,low),math.max(0,high) end
@@ -144,11 +149,12 @@ local function scoreLayout(vertices,graph,lookup,known,pulse,countFirst,hints,pr
     local function addField(weight,value,offset)
         if size==0 then return weight | (value<<offset) end
         local i=offset//limbBits+1
-        value=value << (offset%limbBits)
-        while value~=0 do
-            weight[i]=weight[i] | (value & mask)
-            value,i=value>>limbBits,i+1
-        end
+        -- Each field fits in 31 bits, including the distance from its
+        -- minimum. Extract the spill before a left shift can discard it.
+        local shift=offset%limbBits
+        local spill=value>>(limbBits-shift)
+        weight[i]=weight[i] | ((value<<shift) & mask)
+        if spill~=0 then weight[i+1]=weight[i+1] | spill end
         return weight
     end
     local maximum=zero
@@ -190,6 +196,7 @@ local function blossom(n,edges,zero,maximum,pulse)
     local last=n
     local state,slack,queue
     local OUTER,INNER=1,2
+    local twoLimbs=type(zero)=="table" and #zero==2
     local function distance(e) return dual[e.a]+dual[e.b]-e.twice end
     local function lessSlack(e,old) return distance(e)<distance(old) end
     local function isTight(e) return distance(e)==zero end
@@ -219,9 +226,27 @@ local function blossom(n,edges,zero,maximum,pulse)
             return carry+a[#w]+b[#w]-w[#w]==0
         end
     end
+    if twoLimbs then
+        -- A contracted edge can point at two different leaves. Compare all
+        -- six terms and multiply only when a low-limb carry could decide it.
+        lessSlack=function(e,old)
+            local a,b,w=dual[e.a],dual[e.b],e.twice
+            local c,d,v=dual[old.a],dual[old.b],old.twice
+            local hi=a[2]+b[2]+v[2]-c[2]-d[2]-w[2]
+            if hi>=3 then return false end
+            return hi<=-3 or hi*radix+a[1]+b[1]+v[1]-c[1]-d[1]-w[1]<0
+        end
+        isTight=function(e)
+            local a,b,w=dual[e.a],dual[e.b],e.twice
+            local low=a[1]+b[1]-w[1]
+            return (low & mask)==0 and a[2]+b[2]-w[2]+low//radix==0
+        end
+    end
     local function relax(u,x)
         local old=slack[x]
-        if not old or lessSlack(matrix[u][x],matrix[old][x]) then slack[x]=u end
+        -- Several neighbours can belong to the same contracted blossom.
+        -- The representative edge matrix[u][x] is identical for all of them.
+        if not old or (old~=u and lessSlack(matrix[u][x],matrix[old][x])) then slack[x]=u end
     end
     local function recompute(x)
         slack[x]=nil
@@ -365,12 +390,41 @@ local function blossom(n,edges,zero,maximum,pulse)
                 if pulse then pulse() end
                 local u=queue[head]; head=head+1
                 if state[top[u]]==OUTER then
-                    for _,v in ipairs(neighbors[u]) do
-                        if top[v]~=top[u] then
-                            local e=matrix[u][v]
-                            if isTight(e) then
+                    local row,a=matrix[u],dual[u]
+                    local adjacent=neighbors[u]
+                    for index=1,#adjacent do
+                        local v=adjacent[index]
+                        local x=top[v]
+                        -- An inner vertex cannot grow the alternating tree.
+                        -- Contraction and expansion rebuild the outer slack.
+                        -- Read top[u] on each edge because tight() may contract.
+                        if x~=top[u] and state[x]~=INNER then
+                            local e=row[v]
+                            if twoLimbs and x==v then
+                                -- Both edges end at the same real vertex. Its dual
+                                -- cancels when comparing slack. A contracted node
+                                -- may have different endpoints, so use relax there.
+                                local b,w=dual[v],e.twice
+                                local low=a[1]+b[1]-w[1]
+                                if (low & mask)==0 and a[2]+b[2]-w[2]+low//radix==0 then
+                                    if tight(e) then return true end
+                                else
+                                    local old=slack[v]
+                                    if not old then slack[v]=u
+                                    else
+                                        local c,t=dual[old],matrix[old][v].twice
+                                        local high=a[2]-c[2]+t[2]-w[2]
+                                        -- The low terms have magnitude below two
+                                        -- radices. Only multiply a high part of -1,
+                                        -- 0 or 1. A tie keeps the first edge.
+                                        if high<=-2 or (high<2 and high*radix+a[1]-c[1]+t[1]-w[1]<0) then
+                                            slack[v]=u
+                                        end
+                                    end
+                                end
+                            elseif isTight(e) then
                                 if tight(e) then return true end
-                            else relax(u,top[v]) end
+                            else relax(u,x) end
                         end
                     end
                 end
@@ -381,7 +435,7 @@ local function blossom(n,edges,zero,maximum,pulse)
                 if top[b]==b and state[b]==INNER then consider(dual[b]//2) end
             end
             for x=1,last do
-                if top[x]==x and slack[x] then
+                if top[x]==x and slack[x] and state[x]~=INNER then
                     local d=distance(matrix[slack[x]][x])
                     if not state[x] then consider(d)
                     elseif state[x]==OUTER then consider(d//2) end
@@ -432,7 +486,7 @@ local function matchKey(n,edges,zero,pulse)
     if #edges<64 or n>65535 then return end
     local limbs=type(zero)=="table" and #zero or 0
     if limbs>32 then return end
-    local fmt=limbs==0 and "<I2I2j" or "<I2I2"..string.rep("I4",limbs-1).."j"
+    local fmt=limbs==0 and "<I2I2j" or "<I2I2"..string.rep("I8",limbs-1).."j"
     if #edges*string.packsize(fmt)>matchBytes//2 then return end
     local parts={string.pack("<I2B",n,limbs)}
     for i,e in ipairs(edges) do

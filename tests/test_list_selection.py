@@ -271,8 +271,8 @@ class ListSelectionTests(unittest.TestCase):
             local W=require('workshop_ui')
             local F=require('pad_focus')
             local primary={'tabPreview','settings','skills','monsters','reserves'}
-            local groups={{'preview'},{'settings'},{'goals','route'},
-                {'wanted','builds','completed','monsterSettings'},{'routeReserves','quotas','locks'}}
+            local groups={{'preview'},{'settings'},{'goals'},
+                {'wanted','builds','completed','monsterSettings'},{'routeReserves','locks'}}
             local function check(band,expected)
                 local line
                 assert(#band==expected)
@@ -315,21 +315,22 @@ class ListSelectionTests(unittest.TestCase):
                             assert(V.panel(pc,m,cb))
                             local ui=V.padOwner()
                             audit(ui,'tabs',primary,i)
-                            if i>=3 then audit(ui,'subtabs',ids,j) end
+                            if id=='goals' then assert(not ui.nav.keys.subtabs)
+                            elseif i>=3 then audit(ui,'subtabs',ids,j) end
                             if id=='completed' then check(ui.nav.keys.facets,2) end
                             V.close(true)
                         end
                     end
                     local quota=W.workspace({screen='quota-42'})
-                    assert(quota.tabs[5].active and quota.subtabs[2].id=='quotas' and quota.subtabs[2].active)
-                    if code=='en' then assert(quota.tabs[5].label=='Reserves' and quota.subtabs[2].label=='Talents') end
-                    local field=W.workspace({screen='quotas',rows={}})
+                    assert(quota.tabs[3].active and not quota.subtabs)
+                    if code=='en' then assert(quota.tabs[5].label=='Reserves' and quota.tabs[3].label=='Talent reserves') end
+                    local field=W.workspace({screen='routeReserves',rows={}})
                     require('field_planner').decorate(field)
                     assert(V.panel(pc,field,cb))
                     local nav=V.padOwner().nav
                     local band=nav.keys.subtabs
-                    assert(field.subtabs[3].id=='locks' and field.subtabs[3].disabled and band[3].enabled==false)
-                    assert(F.tab(nav,'nextSub')==band[1] and F.tab(nav,'prevSub')==band[1])
+                    assert(field.subtabs[2].id=='locks' and not field.subtabs[2].disabled and band[2].enabled~=false)
+                    assert(F.tab(nav,'nextSub')==band[2] and F.tab(nav,'prevSub')==band[2])
                     V.close(true)
                 end
                 for _,origin in ipairs({'completed','builds'}) do

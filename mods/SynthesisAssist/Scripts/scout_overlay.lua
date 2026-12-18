@@ -3,6 +3,7 @@ local U=require("mh.ui")
 local tr=require("synth_locale").t
 local panel=require("mouse_panel")
 local portraits=require("monster_portraits")
+local planner=require("field_planner")
 local M={}
 local active,bookmark
 local WIDTH=316
@@ -12,6 +13,7 @@ local GAP,INDENT,COUNT=5,8,34
 local PORTRAIT,ICON_GAP=20,4
 local HEADER,FOOTER=TITLE,PLACE+GAP
 local MAXROW=GAP+2*NAME+4*PLACE+2*DETAIL
+local GUIDE_LINES=4
 local LIB="/Script/UMG.Default__WidgetBlueprintLibrary"
 local CLASS="/Script/UMG.UserWidget"
 
@@ -68,39 +70,44 @@ local function grouped(items)
     local groups,lookup={},{}
     for _,item in ipairs(items) do
         local count=math.tointeger(item.count)
-        local name=line(item.name)
-        if count and count>0 and name~="" then
+        if count and count>0 and line(item.name)~="" then
+            local task=planner.task(item,true)
+            local name=line(task.name)
             local grade=line(item.grade)
             local mode=line(item.mode)
-            local place=mode=="training" and tr("需要练级","Training") or item.mole and grade~="" and
-                tr("鼹鼠迷宫 · %s 级","Mole Hole · Rank %s"):format(grade) or line(item.location)
+            local place=task.scout and (item.mole and grade~="" and
+                tr("鼹鼠迷宫 · %s 级","Mole Hole · Rank %s"):format(grade) or line(item.location)) or ""
             if place=="" and item.family then place=tr("按系别捕获","Scout by family") end
-            local order=mode=="talent" and 0 or mode=="training" and 11 or item.mole and floors[grade] or 10
-            local key=order..":"..place
+            local order=mode=="talent" and 0 or task.category==2 and 12 or task.category==3 and 11
+                or mode=="build" and (item.replacement and 10 or 13) or item.mole and floors[grade] or 10
+            local key=order..":"..task.category..":"..place
             local g=lookup[key]
             if not g then
-                g={labels=wrap(place,WIDTH-4,11,4),familyWidth=0,
+                local heading=task.header..(place~="" and " · "..place or "")
+                g={labels=wrap(heading,WIDTH-4,11,4),familyWidth=0,
                     order=order,area=math.tointeger(item.groupOrder) or #groups+1,first=#groups+1}
                 lookup[key]=g
                 groups[#groups+1]=g
             end
             local family=item.mole and mode~="training" and line(item.familyName) or ""
-            local action,reason=line(item.action),line(item.reason)
+            local action,reason=line(task.action),line(task.reason)
             if action==place then action="" end
             local detail=action..(action~="" and reason~="" and " · " or "")..reason
             -- A family constraint is a placeholder, never a named species.
-            local kind=not item.family and type(item.kind)=="string" and item.kind~="None"
-                and item.kind:match("^[^%z]+$") or ""
+            local portrait=item.portraitKind or item.kind
+            local kind=not item.family and type(portrait)=="string" and portrait~="None"
+                and portrait:match("^[^%z]+$") or ""
             local extra=kind~="" and PORTRAIT+ICON_GAP-INDENT or 0
             g.familyWidth=math.min(116,math.max(g.familyWidth,measure(family,10)))
             -- The tracker assigns each task a stable number for this scan.
-            local token=math.tointeger(item.order) or table.concat({key,mode,kind,name},"\1")
+            local token=task.owned and "uid:"..item.uid or math.tointeger(item.order) or table.concat({key,mode,kind,name},"\1")
             -- An individual task needs space for both the current and target
             -- levels. Only group tasks need a separate quantity column.
             local single=count==1 and (mode=="build" or mode=="training" and item.uid)
             g[#g+1]={name=name,amount=(single or mode=="talent" and count==1) and "" or "× "..count,
                 countWidth=single and 0 or COUNT,
-                family=family,detail=detail,mode=mode,kind=kind,extra=extra,token=token}
+                family=family,detail=detail,mode=mode,kind=kind,extra=extra,token=token,
+                hints=task.notes,notesLimit=item.replacement and GUIDE_LINES or 2}
         end
     end
     table.sort(groups,function(a,b)
@@ -136,7 +143,7 @@ end
 
 local function snapshot(model,capacity)
     local title,note,status=line(model.title),line(model.note),line(model.status)
-    if title=="" then title=tr("抓怪指引","Scouting guide") end
+    if title=="" then title=planner.title() end
     if status~="" then
         local messages=wrap(status,WIDTH-4,11,2)
         return {title=title,status=messages,pages=1,page=1,rows={height=HEADER+GAP+#messages*PLACE},
@@ -183,7 +190,12 @@ local function snapshot(model,capacity)
             if r.detailWidth>0 then r.detailWidth=math.max(r.detailWidth,math.min(column,r.spare)) end
             r.names=r.compact and {r.name} or wrap(r.name,available-r.detailWidth-r.extra-r.countWidth,12,2)
             r.families=wrap(r.family,g.familyWidth-4,10,r.family:find(" ",1,true) and 2 or 1)
-            r.notes=r.detailWidth==0 and wrap(r.detail,WIDTH-INDENT-4,10,2) or {}
+            r.notes=r.detailWidth==0 and wrap(r.detail,WIDTH-INDENT-4,10,r.notesLimit) or {}
+            for _,hint in ipairs(r.hints) do
+                for _,value in ipairs(wrap(line(hint),WIDTH-INDENT-4,10,2)) do
+                    r.notes[#r.notes+1]=value
+                end
+            end
             r.mainHeight=NAME*math.max(#r.names,#r.families)
             r.height=r.mainHeight+#r.notes*DETAIL
             total=total+r.height
@@ -193,7 +205,7 @@ local function snapshot(model,capacity)
         if #page>0 and page.height+total>capacity and start+total<=capacity then page=nextPage() end
         for i,r in ipairs(g) do
             local first=i==1
-            if page.height+r.height+(first and heading or 0)>capacity then
+            if #page>0 and page.height+r.height+(first and heading or 0)>capacity then
                 page=nextPage()
                 first=true
             end
@@ -207,7 +219,7 @@ local function snapshot(model,capacity)
     local key={title,note,index,#pages}
     for _,r in ipairs(pages[index]) do
         key[#key+1]=table.concat({r.labels and table.concat(r.labels,"\3") or "",r.name,r.family,r.amount,
-            r.familyWidth,r.detailWidth,r.mode,r.detail,r.kind},"\1")
+            r.familyWidth,r.detailWidth,r.mode,r.detail,r.kind,table.concat(r.notes,"\3")},"\1")
     end
     return {title=title,note=note,page=index,pages=#pages,mark=mark,rows=pages[index],key=table.concat(key,"\2")}
 end
@@ -248,11 +260,12 @@ local function lines(values,size,color,width)
     return box
 end
 
-local function draw(data)
+local function draw(data,pending)
     local rows=data.rows
     -- Only look up visible species while constructing a changed page.
     -- The widget owns the brushes. No live texture is saved in active.
-    local portrait=rows[1] and portraits.page(U)
+    local portrait=rows[1] and portraits.page(U,0)
+    local byKind={}
     local stack=U.construct("VerticalBox")
     local top=U.construct("HorizontalBox")
     stack:AddChild(top)
@@ -268,7 +281,23 @@ local function draw(data)
             end
         end
         local row=U.construct("HorizontalBox")
-        local icon=r.kind~="" and portrait(r.kind,PORTRAIT)
+        local icon,defer
+        if r.kind~="" then icon,defer=portrait(r.kind,PORTRAIT) end
+        if defer then
+            -- Use the final dimensions from the first paint. Keep only
+            -- indices and addresses across callbacks, never a UE wrapper.
+            icon=U.construct("SizeBox")
+            icon:SetWidthOverride(PORTRAIT)
+            icon:SetHeightOverride(PORTRAIT)
+            icon:SetVisibility(U.HIT_TEST_INVISIBLE)
+            local group=byKind[r.kind]
+            if not group then
+                group={kind=r.kind}
+                pending[#pending+1]=group
+                byKind[r.kind]=group
+            end
+            group[#group+1]={row=stack:GetChildrenCount(),id=icon:GetAddress()}
+        end
         -- Match the space reserved when wrapping this name, even if its
         -- texture is still unavailable when the next page is painted.
         U.pad(stack:AddChild(row),icon and 0 or INDENT+r.extra,r.labels and #r.labels==0 and GAP or 0,0,0)
@@ -314,6 +343,7 @@ end
 
 local function close(pc)
     if not active then return end
+    active.pending=nil
     if not U.valid(pc) then
         local helpers=require("UEHelpers")
         pc=helpers.GetGameViewportClient and helpers.GetGameViewportClient()
@@ -340,6 +370,9 @@ local function show(pc,model,position)
     -- A short last page uses the same top edge and type size as a full page.
     local anchor=position=="left" and 0 or 1
     local minimum=HEADER+FOOTER+MAXROW
+    for _,item in ipairs(model.items or {}) do
+        if item.replacement then minimum=minimum+(GUIDE_LINES-2)*DETAIL; break end
+    end
     local unit=math.min(panel.slotSize(WIDTH,minimum,vw,vh,dpi)/WIDTH,vw*.31/(dpi*WIDTH),vh*SPACE/(dpi*minimum))
     local capacity=math.floor(vh*SPACE/(dpi*unit))
     local data=snapshot(model,capacity)
@@ -364,13 +397,15 @@ local function show(pc,model,position)
         local canvas=U.construct("CanvasPanel")
         tree.RootWidget=canvas
         canvas:SetVisibility(U.HIT_TEST_INVISIBLE)
-        local slot=canvas:AddChildToCanvas(draw(data))
+        local pending={delay=3}
+        local slot=canvas:AddChildToCanvas(draw(data,pending))
         slot:SetAnchors({Minimum={X=anchor,Y=0},Maximum={X=anchor,Y=0}})
         slot:SetAlignment({X=anchor,Y=0})
         slot:SetPosition({X=(anchor==0 and 18 or -18)*unit,Y=vh*TOP/dpi})
         slot:SetSize({X=WIDTH*unit,Y=data.rows.height*unit})
         local stamp={owner=pc:GetAddress(),world=world:GetAddress(),key=data.key,anchor=anchor,
             vw=vw,vh=vh,dpi=dpi,page=data.page,pages=data.pages,id=w:GetAddress(),name=w:GetFullName(),root=canvas:GetAddress()}
+        if pending[1] then stamp.pending=pending end
         pcall(function() w:SetIsFocusable(false) end)
         w:SetVisibility(U.HIT_TEST_INVISIBLE)
         w:AddToViewport(5000)
@@ -384,6 +419,52 @@ local function show(pc,model,position)
         pcall(function() w:RemoveFromParent() end)
         error(reason)
     end
+end
+
+-- The page owns its brushes. Resolve the current canvas and the exact slot
+-- again before filling it. A map transition can destroy the entire tree.
+local function fill(page,pending)
+    local pc=require("UEHelpers").GetPlayerController()
+    if not U.valid(pc) or pc:GetAddress()~=page.owner then return end
+    local world=pc:GetWorld()
+    if not U.valid(world) or world:GetAddress()~=page.world then return end
+    local w=live(pc)
+    if not w or (w.IsVisible and not w:IsVisible()) then return end
+    local tree=w.WidgetTree
+    -- CanvasPanel > ScaleBox > SizeBox > VerticalBox, as constructed above.
+    local stack=tree.RootWidget:GetChildAt(0):GetChildAt(0):GetChildAt(0)
+    local group=pending[1]
+    local portrait=portraits.page(U,1)
+    U.tree=tree
+    for _,target in ipairs(group) do
+        local slot=stack:GetChildAt(target.row):GetChildAt(0)
+        if not U.valid(slot) or slot:GetAddress()~=target.id then return end
+        local icon,defer=portrait(group.kind,PORTRAIT)
+        if defer then
+            -- Either lookup table may have been cold too. Bound retries
+            -- if the engine repeatedly evicts a table during travel.
+            group.tries=(group.tries or 0)+1
+            if group.tries<=2 then return pending end
+            break
+        end
+        if icon then slot:SetContent(icon) end
+    end
+    table.remove(pending,1)
+    if pending[1] then return pending end
+end
+
+-- Called by the existing field heartbeat. No work on warm or hidden pages.
+-- Separate cold requests by several callbacks so they cannot load in a burst.
+function M.tick()
+    local page=active
+    local pending=page and page.pending
+    if not pending or page.request then return end
+    if pending.delay>0 then pending.delay=pending.delay-1;return end
+    pending.delay=3
+    local saved=U.tree
+    local ok,left=pcall(fill,page,pending)
+    U.tree=saved
+    page.pending=ok and left or nil
 end
 
 -- Input only changes the requested page. The tracker supplies fresh data
@@ -402,7 +483,7 @@ end
 -- or a reset should discard the plain task IDs kept across those hides.
 function M.forget()
     bookmark=nil
-    if active then active.request=nil end
+    if active then active.request,active.pending=nil,nil end
 end
 
 function M.show(pc,model,position) return pcall(show,pc,model,position) end

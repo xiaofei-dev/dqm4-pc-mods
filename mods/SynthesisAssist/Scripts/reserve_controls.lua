@@ -34,16 +34,51 @@ local copy={
 }
 function M.words() return copy[locale.current()] or copy.en end
 
+local twoTreeCaption={
+    ["zh-Hans"]="仅配对双方各有两条技能树的亲本。暂时停用图鉴目标和毕业制作，关闭后恢复原设置。",
+    ["zh-Hant"]="只配對雙方各有兩條技能樹的親代。暫停圖鑑目標與畢業製作，關閉後恢復原設定。",
+    en="Both parents must have exactly two talent trees. Monsterpedia goals and builds pause until this filter is off.",
+    ja="両親ともスキルが2つの場合のみ配合します。オフにするまで図鑑目標と育成プランを一時停止します。",
+    ko="양쪽 부모 모두 스킬 트리가 2개여야 합니다. 해제할 때까지 도감 목표와 육성 계획이 중단됩니다.",
+    fr="Chaque parent doit avoir deux arbres de talents. Le bestiaire et les profils reprennent à la désactivation du filtre.",
+    de="Beide Eltern brauchen genau zwei Talentbäume. Monsterziele und Profile pausieren, bis du den Filter ausschaltest.",
+    it="Ogni genitore deve avere due alberi di talenti. Obiettivi del bestiario e profili restano in pausa finché il filtro è attivo.",
+    es="Cada progenitor debe tener dos árboles de talentos. El filtro pausa los objetivos del bestiario y los perfiles hasta que lo desactives.",
+}
+function M.twoTreeCaption() return twoTreeCaption[locale.current()] or twoTreeCaption.en end
+
+-- The completed ledger (including its item and training controls), personal
+-- parent locks and talent floors remain useful independently of route plans.
+local routeActions={
+    wanted=true,builds=true,routeReserves=true,reserveDex=true,reserveBuild=true,
+    viewReserveGoal=true,viewReserveBuild=true,enableWanted=true,disableWanted=true,
+    toggleWantedLimits=true,treeLock=true,lineagePreview=true,addWanted=true,removeWanted=true,
+    toggleBuildMaxPlus=true,toggleBuildTrain=true,setSeedMode=true,
+    freshBuild=true,archiveAnother=true,recoverBuild=true,
+}
+function M.routeAction(id)
+    return routeActions[id] or type(id)=="string" and id:sub(1,5)=="build"
+end
+function M.disableRoutes(model)
+    for _,list in ipairs({model.subtabs or {},model.actions or {}}) do
+        for _,action in ipairs(list) do
+            if M.routeAction(action.id) then action.disabled=true end
+        end
+    end
+end
+
 function M.switches(s)
     local t=M.words()
     local visible=s.monsterConsent~=false
     local locked=s.onlyTwoSkills==true
+    local why=locked and tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
     return {
         {id="reserveDex",name=t[3],on=visible and s.wantedEnabled==true and not locked,disabled=locked,
-            help=locked and tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
-                or tr("最多指定 4 种怪物。关闭后保留选择，暂停定向路线，普通配对仍可开新图鉴。","Choose up to four species. Turning this off saves your choices and pauses their routes. Ordinary pairs can still unlock entries.")},
-        {id="reserveBuild",name=t[4],on=visible and s.buildsEnabled~=false,help=t[8]},
-        {id="reserveTalent",name=t[5],on=not s.quotasPaused,help=require("priority_view").xReserveHelp()},
+            help=why or tr("最多指定 4 种怪物。关闭后保留选择，暂停定向路线，普通配对仍可开新图鉴。","Choose up to four species. Turning this off saves your choices and pauses their routes. Ordinary pairs can still unlock entries.")},
+        {id="reserveBuild",name=t[4],on=visible and s.buildsEnabled~=false and not locked,disabled=locked,help=why or t[8]},
+        {id="reserveTalent",name=t[5],on=not s.quotasPaused,
+            help=locked and tr("单线升级的各阶合计持有和预留，双材料技能单独计算。","Linear upgrades share one stock count and minimum. Fusion talents count separately.")
+                or require("priority_view").xReserveHelp()},
     }
 end
 function M.caption(i,switch)

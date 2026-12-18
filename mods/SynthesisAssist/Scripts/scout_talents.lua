@@ -53,9 +53,13 @@ local function guarded(m,p)
         or p.protectTeam~=false and (m.party or m.reserve))
 end
 
+local function marked(m)
+    return not not (m.favorite or m.party or m.reserve)
+end
+
 -- The field's lightweight snapshot has flags, but no talent trees.
--- Remember only carriers relevant to this goal or these builds. A party
--- reorder or a flag ignored by the current settings needs no full read.
+-- A party reorder does not matter. A change to automatic SP eligibility
+-- matters only for a lower tier that still needs investment.
 function M.watch(raw,db,policy,goal,needs)
     local keys,watch,exact,bodies={},{},{},{}
     local function visit(k)
@@ -67,31 +71,50 @@ function M.watch(raw,db,policy,goal,needs)
         if b.species then bodies[b.species]=true end
         for _,id in ipairs(b.skills) do exact[id]=true;visit(key(db,id)) end
     end
-    for id in pairs(needs or {}) do exact[id]=true end
+    local donors=require("build_donors")
+    local lines={}
+    for id in pairs(needs or {}) do
+        exact[id]=true
+        local stem,tier=donors.booster(db,id)
+        if stem then lines[stem]=math.max(lines[stem] or 0,tier) end
+    end
+    local upgrades=next(lines)~=nil
     if goal then visit(key(db,goal.target)) end
     if not (next(keys) or next(bodies) or next(exact)) then return end
     for _,m in ipairs(raw.monsters) do
         -- A spare can have the same species as the proposed donor without
         -- its talent. A different species may carry it as a secondary tree.
         local species=db.species[m.kind]
-        if bodies[m.kind] or (species and exact[species.innate]) then
-            watch[m.id]=guarded(m,policy)
-        else
-            for _,t in ipairs(m.skills or {}) do
+        local relevant=bodies[m.kind] or (species and exact[species.innate])
+        local investment=false
+        if upgrades or not relevant then
+            for i,t in ipairs(m.skills or {}) do
                 local id=type(t)=="table" and t.id or t
-                if exact[id] or keys[key(db,id)] then
-                    watch[m.id]=guarded(m,policy)
-                    break
-                end
+                relevant=relevant or exact[id] or keys[key(db,id)]
+                if upgrades then
+                    local stem,tier=donors.booster(db,id)
+                    if lines[stem] and tier<lines[stem] then
+                        relevant=true
+                        if donors.needsInvestment(db,m,i) then investment=true;break end
+                    end
+                elseif relevant then break end
             end
+        end
+        if relevant then
+            local held=guarded(m,policy)
+            watch[m.id]=investment and {held=held,marked=marked(m)} or held
         end
     end
     if next(watch) then return watch end
 end
 
 function M.changed(watch,m,policy)
-    return watch and watch[m.id]~=nil and (m.favorite~=nil or m.party~=nil or m.reserve~=nil)
-        and watch[m.id]~=guarded(m,policy)
+    if not watch or watch[m.id]==nil or m.favorite==nil and m.party==nil and m.reserve==nil then return false end
+    local old=watch[m.id]
+    if type(old)=="table" then
+        return old.held~=guarded(m,policy) or old.marked~=marked(m)
+    end
+    return old~=guarded(m,policy)
 end
 
 -- Use exact talent IDs. A lower tier can help produce a missing higher
@@ -122,6 +145,7 @@ local function describe(db,stock,target,n,protected)
     if n<=0 then return end
     local words=messages[locale.current()]
     local missing,lines,seen,shared,steps={},{},{},{},0
+    local eggTalents={}
     local blocked,listed={},{}
     local function visit(k,amount)
         local node={name=name(db,k)}
@@ -130,7 +154,9 @@ local function describe(db,stock,target,n,protected)
         end
         if sources[k] then
             if seen[k]~=nil then shared[#shared+1]=node.name end
-            if amount>0 and not seen[k] then missing[#missing+1]=node.name end
+            if amount>0 and not seen[k] then
+                missing[#missing+1],eggTalents[#eggTalents+1]=node.name,k
+            end
             seen[k]=seen[k] or amount>0
         end
         if amount<=0 then
@@ -163,7 +189,7 @@ local function describe(db,stock,target,n,protected)
         reason=tr("已保护","Protected parent").." · "..table.concat(blocked," / ")
         lines[#lines+1]=reason
     end
-    return {label=label,action=action,text=table.concat(lines,"\n"),missing=#missing,steps=steps,
+    return {label=label,action=action,text=table.concat(lines,"\n"),missing=#missing,steps=steps,eggTalents=eggTalents,
         reason=reason,picture=picture.first and picture or nil}
 end
 
@@ -242,10 +268,12 @@ local function addExternal(items,raw,db,demand,moleDlc)
             row.brief=title.." · "..row.brief
             row.text=title.." · "..row.text
         else
-            local source=donors.unknown()
-            local text=title.." · "..source
-            row={kind="\0talent:"..id,mode="talent",count=demand[id],name=title,
-                action=source,location=tr("技能目标","Talent goal"),brief=text,text=text}
+            local hint,area,portrait,root,gift=donors.hint(db,id)
+            if root then title=root.." → "..title end
+            local source=hint or donors.unknown()
+            local text=title.." · "..source..(area and " · "..area or "")
+            row={kind="\0talent:"..id,mode="talent",count=demand[id],name=title,portraitKind=portrait,giftSource=gift,
+                action=source,location=area or tr("技能目标","Talent goal"),brief=text,text=text}
         end
         items[#items+1]=row
     end
@@ -286,7 +314,8 @@ function M.append(raw,db,policy,goal,claims,sections,moleDlc)
             local title=name(db,k)
             local brief=title.." · "..tip.action
             items[#items+1]={kind="\0talent:"..k,mode="talent",count=wanted[k],name=title,
-                action=tip.action,location=tip.label,reason=tip.reason,brief=brief,text=title.." · "..tip.label.."\n"..tip.text}
+                action=tip.action,location=tip.label,reason=tip.reason,eggTalents=tip.eggTalents,
+                brief=brief,text=title.." · "..tip.label.."\n"..tip.text}
         end
     end
     if claims.external then addExternal(items,raw,db,claims.external,moleDlc) end

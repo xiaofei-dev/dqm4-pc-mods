@@ -75,6 +75,15 @@ class ReserveSwitches(unittest.TestCase):
             assert(store:read().generation==1)
             install(body..'2\t@settings.buildsEnabled\n')
             assert(not store:read())
+            install(body..'1\t@settings.onlyTwoSkills\n4\t@settings.resumeRoutes\n')
+            assert(not store:read())
+            -- Old two-tree settings never wrote an explicit resume mask.
+            install(body..'1\t@settings.onlyTwoSkills\n')
+            local legacy=assert(store:read())
+            assert(legacy.onlyTwoSkills and not legacy.buildsEnabled and legacy.builds[4])
+            legacy.onlyTwoSkills=false
+            s=assert(store:filters(legacy))
+            assert(s.buildsEnabled and prefs.activeBuilds(s)[4].species=='D' and not s.wantedEnabled)
         """)
 
     def test_build_consent_is_atomic_and_does_not_activate_hidden_entries(self):
@@ -117,24 +126,115 @@ class ReserveSwitches(unittest.TestCase):
         self.vm.execute("""
             local s=configured()
             s=assert(store:enableWanted(false,s.generation))
-            s.onlyTwoSkills=true
-            s=assert(store:filters(s))
             s=assert(store:setBuildsEnabled(false,s.generation))
             s=assert(store:setBuilds({[2]=goal('D','a','c')},s.generation,db))
+            s.onlyTwoSkills=true
+            s=assert(store:filters(s))
             s=assert(store:setMonsterConsent(false,s.generation))
             assert(not store:setMonsterConsent(true,s.generation,'dex'))
-            s=assert(store:setBuildsEnabled(true,s.generation))
+            assert(not store:setMonsterConsent(true,s.generation,'builds'))
+            assert(not store:setBuildsEnabled(true,s.generation))
             s=assert(store:read())
             assert(not s.monsterConsent and not next(prefs.activeBuilds(s)) and s.pausedBuilds[2])
             assert(not s.wantedEnabled and not store:enableWanted(true,s.generation))
-            s=assert(store:setBuildsEnabled(false,s.generation))
             s=assert(store:setMonsterConsent(true,s.generation))
             assert(s.builds[2].skills[2]=='c' and not s.builds[3])
             assert(not s.buildsEnabled and not next(prefs.policy(s,db,index,{}).builds))
+            s.onlyTwoSkills=false
+            s=assert(store:filters(s))
+            assert(not s.buildsEnabled and not s.wantedEnabled)
             s=assert(store:setBuildsEnabled(true,s.generation))
             local p=prefs.policy(s,db,index,{})
-            assert(p.builds[2].species=='D' and p.onlyTwoSkills and not next(p.wantedSpecies))
-            assert(not s.wantedEnabled and not store:enableWanted(true,s.generation))
+            assert(p.builds[2].species=='D' and not p.onlyTwoSkills and not next(p.wantedSpecies))
+        """)
+
+    def test_two_trees_round_trips_all_switches_without_releasing_personal_protection(self):
+        self.vm.execute("""
+            local s=configured()
+            s=assert(store:setWantedIgnoreLimits(true,s.generation))
+            assert(not store:quota('@settings.resumeRoutes',3))
+            for mask=0,7 do
+                local dex,build,talent=mask&1~=0,mask&2~=0,mask&4~=0
+                s=assert(store:enableWanted(dex,s.generation))
+                s=assert(store:setBuildsEnabled(build,s.generation))
+                s=assert(store:pauseQuotas(not talent,s.generation))
+                local live=prefs.policy(s,db,index,{})
+                live.onlyTwoSkills,live.blockedParents=true,{protected=true}
+                local copy=assert(safety.copy(live))
+                assert(not next(copy.builds) and not next(copy.wantedSpecies) and copy.blockedParents.protected)
+                s.onlyTwoSkills=true
+                s=assert(store:filters(s))
+                assert(s.onlyTwoSkills and not s.wantedEnabled and not s.buildsEnabled and s.monsterConsent)
+                assert(not store:setTreeLock('X',false,s.generation,db,{}))
+                assert(not store:setWanted('X','remove',s.generation,db,{}))
+                assert(not store:setBuildMaxPlus(false,s.generation))
+                assert(not store:setBuildTrain(false,s.generation))
+                assert(not store:setSeedMode('ignore',s.generation))
+                assert(not store:setBuildsEnabled(true,s.generation))
+                assert(not store:setBuilds({},s.generation,db))
+                s=assert(store:setTraining('buildAutoNature',false,s.generation))
+                s=assert(store:quota('extra',mask+1,nil,s.generation))
+                s=assert(prefs.open(path):read())
+                local p=prefs.policy(s,db,index,{})
+                assert(not next(p.builds) and not p.buildCaps and not p.wantedIgnoreLimits)
+                assert(not next(p.wantedSpecies) and not next(p.treeLocks))
+                assert(s.pausedWanted[1]=='X' and s.pausedLocks.X and s.builds[3].species=='D')
+                assert((p.thresholds.extra==mask+1)==talent and p.protectFavorite and p.protectTeam)
+                s.onlyTwoSkills=false
+                s=assert(store:filters(s))
+                s=assert(prefs.open(path):read())
+                assert(not s.onlyTwoSkills and s.wantedEnabled==dex and s.buildsEnabled==build)
+                assert((s.quotasPaused==true)~=talent and not s.buildAutoNature)
+                assert(s.wantedIgnoreLimits and s.builds[3].skills[1]=='a')
+                if dex then assert(s.treeLocks.X and s.wantedSpecies[1]=='X') end
+            end
+        """)
+
+    def test_two_tree_controls_and_cleanup_copy_agree(self):
+        self.vm.execute("""
+            local ui,controls=require('workshop_ui'),require('reserve_controls')
+            local s=configured()
+            s.onlyTwoSkills=true
+            s=assert(store:filters(s))
+            local fixed=ui.settings(s).prioritySwitches
+            assert(fixed[1].disabled and fixed[2].disabled and not fixed[3].disabled)
+            assert(not fixed[1].on and not fixed[2].on and fixed[3].on)
+            local model=ui.workspace(require('wanted_view').controls(s))
+            controls.disableRoutes(model)
+            for _,tab in ipairs(model.subtabs) do
+                if tab.id=='completed' then assert(not tab.disabled) else assert(tab.disabled) end
+            end
+            for _,field in ipairs(model.fields) do
+                local action=field.onChoose or field.onToggle
+                local locked=not (field.id:match('^buildAuto') or field.id=='monsterConsent')
+                assert((field.disabled==true)==locked and (action.disabled==true)==locked,field.id)
+            end
+            local p=prefs.policy(s,db,index,{})
+            local items=require('goal_planner').targets(index,db)
+            local goals=require('goal_view').reserves(items,{monsters={}},db,index,p)
+            assert(goals.inlineQuotas and not goals.subtabs and #goals.rows>0)
+            for _,row in ipairs(goals.rows) do
+                assert(row.id and row.quota~=nil and not row.detailActions)
+                assert(#row.actions==3 and not row.actions[3].disabled)
+            end
+            local _,blocked=scan({a,b},s.builds,p)
+            assert(not blocked.buildReport and not next(blocked.policy.builds))
+        """)
+
+    def test_consent_still_prevents_exposure_when_the_filter_is_removed(self):
+        self.vm.execute("""
+            local s=configured()
+            s.onlyTwoSkills=true
+            s=assert(store:filters(s))
+            s=assert(store:setMonsterConsent(false,s.generation))
+            s=assert(prefs.open(path):read())
+            s.onlyTwoSkills=false
+            s=assert(store:filters(s))
+            assert(not s.monsterConsent and not s.wantedEnabled)
+            assert(not next(s.wantedSpecies) and not next(s.treeLocks) and not next(s.builds))
+            assert(s.pausedWanted[1]=='X' and s.pausedLocks.X and s.pausedBuilds[3].species=='D')
+            s=assert(store:setMonsterConsent(true,s.generation))
+            assert(s.wantedEnabled and s.treeLocks.X and prefs.activeBuilds(s)[3].species=='D')
         """)
 
     def test_skill_floors_return_after_pause_even_when_scan_cache_is_warm(self):

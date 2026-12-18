@@ -1,6 +1,7 @@
 local t = require("ui_locale").t
 local helpers = require("UEHelpers")
-local M = {}
+local projection = require("map_projection")
+local M = {project = projection.minimap}
 local hud, owner, pendingOwner, pendingHUD, map, metadata, material, sampling
 local worldId, scans, lastUsableHUD
 local retryAt, ticks = 0, 0
@@ -260,79 +261,6 @@ local function readSheetRows(mapImage, asset, expected, previous)
     if #rows.all > 0 then return rows end
 end
 
-local function distanceError(r, u, v, pos)
-    local dx, dy = r.x + u * r.w - pos.X, r.y + v * r.h - pos.Y
-    return dx * dx + dy * dy
-end
-
-local function nativeRow(rows, pos, u, v, width, height)
-    -- Dungeon floors can share the widget, world and even the image center.
-    -- The native field ID disambiguates them before the player starts moving.
-    -- Do not fall through to the old class while the requested row is loading.
-    if rows.expected and rows.dungeon then
-        local name=rows.expected:lower()
-        if not name:gsub("_wb$",""):match("^"..rows.dungeon.."%d+$") then return nil end
-        local target=rows.byName[name]
-        if target and distanceError(target,u,v,pos)>100^2 then
-            -- During a switch the field ID and rendered UV can advance
-            -- on different frames. Wait if the pose still fits a sibling.
-            for key,r in pairs(rows.byName) do
-                if r~=target and key:gsub("_wb$",""):match("^"..rows.dungeon.."%d+$")
-                    and distanceError(r,u,v,pos)<=100^2 then return nil end
-            end
-        end
-        return target
-    end
-    if #rows.matched > 0 and #rows.variants > 0 then
-        -- Some fields keep the widget while the displayed rectangle can
-        -- change. Compare the rendered center against the pawn on each
-        -- candidate sheet. Never borrow the rectangle of another region.
-        local best, bestError
-        local ambiguous = false
-        for _, group in ipairs({rows.matched,rows.variants}) do
-            for _, r in ipairs(group) do
-                local err=distanceError(r,u,v,pos)
-                if not bestError or err < bestError then
-                    ambiguous = best and bestError-err < 1 and
-                        (r.x~=best.x or r.y~=best.y or r.w~=best.w or r.h~=best.h)
-                    best,bestError=r,err
-                elseif err-bestError < 1 and (r.x~=best.x or r.y~=best.y or r.w~=best.w or r.h~=best.h) then
-                    ambiguous = true
-                end
-            end
-        end
-        if not ambiguous and bestError <= 100^2 then return best end
-        return nil
-    end
-    if #rows.matched == 1 then return rows.matched[1] end
-    if #rows.matched > 1 then
-        local best, bestError
-        for _, r in ipairs(rows.matched) do
-            local err = distanceError(r, u, v, pos)
-            if not bestError or err < bestError then best, bestError = r, err end
-        end
-        return best
-    end
-
-    -- Unnamed sheet variants are only usable when the texture aspect and the
-    -- material's current player UV independently identify one world rectangle.
-    if rows.verified and distanceError(rows.verified, u, v, pos) <= 100^2 then return rows.verified end
-    if ticks < rows.nextCheck then return nil end
-    rows.nextCheck, rows.verified = ticks + 10, nil
-    local found
-    for _, r in ipairs(rows.all) do
-        local aspectMatches = math.abs((width / height) / (r.w / r.h) - 1) < 0.001
-        if aspectMatches and distanceError(r, u, v, pos) <= 100^2 then
-            if found and (found.x ~= r.x or found.y ~= r.y or found.w ~= r.w or found.h ~= r.h) then
-                return nil
-            end
-            found = r
-        end
-    end
-    rows.verified = found
-    return found
-end
-
 local function bindPose()
     -- These three native cache fields are written together when the HUD updates
     -- its circular icon positions. On Steam build 26482399 they immediately
@@ -485,7 +413,7 @@ function M.refresh(zoom, needPins, sheetForMap)
     end
     if not metadata then return waiting(t("等候地图坐标参数", "Waiting for map coordinates"), c) end
     local playerPosition = pawn:K2_GetActorLocation()
-    local r = nativeRow(metadata, playerPosition, u, v, tex.X, tex.Y)
+    local r = projection.minimapRow(metadata, playerPosition, u, v, tex.X, tex.Y, ticks)
     if not r then
         if metadata.dungeon then metadata.reread=math.min(metadata.reread,ticks+3) end
         return waiting(t("等候识别当前地图楼层", "Waiting for the current map floor"), c)
@@ -573,25 +501,6 @@ function M.updatePose(c)
     c.playerY = c.minY + v*(c.maxY-c.minY)
     c.poseU, c.poseV, c.poseAngle = u,v,angle
     return true
-end
-
-function M.project(c, x, y, z, padding, record)
-    if not c.radius then return end
-    if record and record.sheetKey and (not c.sheetKey or record.sheetKey:lower() ~= c.sheetKey:lower()) then return end
-    -- A cached atlas coordinate is specific to the sheet on which it was
-    -- computed. Reproject physical placements from their own world position.
-    if (x == nil or y == nil) and record and (record.u ~= nil or record.v ~= nil) then
-        local u, v = record.u, record.v
-        if type(u) ~= "number" or type(v) ~= "number" or not (u >= 0 and u <= 1 and v >= 0 and v <= 1) then return end
-        x, y = c.minX + u * (c.maxX - c.minX), c.minY + v * (c.maxY - c.minY)
-    end
-    if type(x) ~= "number" or type(y) ~= "number" or x < c.minX or x > c.maxX or y < c.minY or y > c.maxY then return end
-    local dx, dy = (x - c.playerX) * c.pxX, (y - c.playerY) * c.pxY
-    local rx = (c.cosine * dx - c.sine * dy) * c.zoomX
-    local ry = (c.sine * dx + c.cosine * dy) * c.zoomY
-    local radius = c.radius - (padding or 0)
-    if not (radius > 0 and rx * rx + ry * ry <= radius * radius) then return nil end
-    return c.cx + rx, c.cy + ry
 end
 
 return M

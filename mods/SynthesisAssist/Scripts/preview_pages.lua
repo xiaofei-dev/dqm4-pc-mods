@@ -43,7 +43,7 @@ local function appendDetails(lines,search,r,flags)
     end
 end
 
-function M.make(search, rows, canConfirm, selection,goal)
+function M.make(search, rows, canConfirm, selection)
     local modeNames={all=tr("全部","All"),upgrades=tr("本代进化","Evolutions"),graduates=tr("新增毕业树","New endgame talents"),manual=tr("手动勾选","Custom selection")}
     local pages,newKinds = {},{}
     local known=require("synthesis_priorities").known(search.raw,search.input and search.input.previousBirths) or {}
@@ -69,11 +69,6 @@ function M.make(search, rows, canConfirm, selection,goal)
             local paused=require("rare_route_status").summary(search)
             if paused~="" then lines[#lines+1]=paused end
         end
-        if goal then
-            local id=goal.target or (search.goal and search.goal.target)
-            local label=id and name(search.db.skills[id],id) or tr("目标技能","Target talent")
-            lines[#lines+1]=(tr("目标　%s　%d → %d 份　需要 %d 份","Target: %s   Owned: %d → %d   Goal: %d")):format(label,goal.before,goal.after,goal.wanted)
-        end
         lines[#lines+1]=(tr("本次计划用 %d 点，升出 %d 条树（含双材料 %d 条），子代保有 %d 种毕业树","Planned SP: %d. Evolutions: %d, including %d two-talent fusions. Distinct endgame talents kept: %d.")):format(cost,upgrades,combinations,graduates)
         if (search.withheld or 0)>0 then
             lines[#lines+1]=(tr("核对毕业树和技能预留后，暂缓 %d 对","Pairs held back to protect endgame talents and reserves: %d.")):format(search.withheld)
@@ -92,7 +87,9 @@ function M.make(search, rows, canConfirm, selection,goal)
                 local flags=newKinds[r.a] and tr("　新图鉴"," · New species") or ""
                 appendDetails(lines,search,r,flags)
             else
-                local reason=selection.held[baseline.a] and tr("暂缓以保留毕业树","Held to keep endgame talents") or tr("未勾选","Excluded")
+                local slot=selection.materialHolds and selection.materialHolds[baseline.a]
+                local reason=slot and tr("已预留","Reserved").." · "..tr("制作 #%d","Build #%d"):format(slot)
+                    or selection.held[baseline.a] and tr("暂缓以保留毕业树","Held to keep endgame talents") or tr("未勾选","Excluded")
                 lines[#lines+1]=(tr("　%s　｜　%s [%s]","  %s  |  %s [%s]")):format(reason,baseline.name,grade[baseline.rank])
             end
         end
@@ -100,14 +97,11 @@ function M.make(search, rows, canConfirm, selection,goal)
             local policy=search.policy or {}
             local empty=(tr("当前条件下无可用配对。最低 %d 级，强化上限 +%d，%s。","No pairs meet the current settings. Minimum level: %d. Maximum plus value: +%d. %s.")):format(
                 policy.minLevel or 10,parentPolicy.effectiveMax(policy),policy.onlyTwoSkills and tr("仅两条技能树","Exactly two talent trees") or tr("允许一至三条技能树","One to three talent trees"))
-            if goal then
-                empty=goal.before>=goal.wanted and tr("目标份数已齐。","Target reached.") or tr("本代没有能推进目标的配对。按 F2 查看材料和点数。","No pairs advance the target this generation. Press F2 to see ingredients and SP.")
-            end
             lines[#lines+1]=empty
         end
         if not search.rankUpKnown then lines[#lines+1] = tr("技能按整批保留。进化优先级尚未核实。","Talent retention is planned for the whole batch. Evolution priorities are unverified.") end
         if selection then
-            lines[#lines+1]=tr("PgUp/PgDn 选行　Insert 勾选　End 筛选　Home 目标","PgUp/PgDn: select   Insert: toggle   End: filter   Home: goals")
+            lines[#lines+1]=tr("PgUp/PgDn 选行　Insert 勾选　End 筛选　Home 技能预留","PgUp/PgDn: select   Insert: toggle   End: filter   Home: talent reserves")
         end
         local confirm = canConfirm and #rows>0 and tr("\nF9 核对所选配对","\nF9  Review selected pairs") or ""
         lines[#lines+1] = (tr("第 %d/%d 页　F7 翻页　F8 收起%s","Page %d/%d   F7: next page   F8: close%s")):format(p,pageCount,confirm)

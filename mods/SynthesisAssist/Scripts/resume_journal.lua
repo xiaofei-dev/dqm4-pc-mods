@@ -4,6 +4,7 @@ local tr = require("synth_locale").t
 -- During execution only a short checksummed event is appended at each boundary.
 local batch=require("batch")
 local safety=require("parent_policy")
+local stepProof=require("build_seed_step")
 local J={}
 J.__index=J
 local limit=16*1024*1024
@@ -50,8 +51,131 @@ end
 -- Compare raw IDs rather than names, catalogue completion or unrelated
 -- preference generations. The order is part of the user's saved build.
 local function buildKey(goal)
+    if goal and goal.secondary then
+        return line(goal.species,goal.size,goal.focus,"secondary-"..goal.secondary,table.unpack(goal.skills))
+    end
     if goal and goal.focus then return line(goal.species,goal.size,goal.focus,table.unpack(goal.skills)) end
     return goal and line(goal.species,table.unpack(goal.skills))
+end
+-- Match both branches, allowing the game to reverse the displayed parents.
+-- Native session and object identities must never be written to disk.
+local function pedigree(a,b,aa,ab,ba,bb)
+    local left,right=line(a,aa or "",ab or ""),line(b,ba or "",bb or "")
+    if left>right then left,right=right,left end
+    return line(left,right)
+end
+-- Decode only complete length-prefixed batch.fingerprint records. Nicknames
+-- can contain colons, digits or tabs. Never use a suffix or text search.
+local function parentProbe(uid,bytes)
+    local v,at={},1
+    while at<=#bytes and #v<18 do
+        local n,pos=bytes:match("^(%d+):()",at)
+        if not n or #n>5 or pos+tonumber(n)>#bytes+1 then return end
+        at=pos+tonumber(n)
+        v[#v+1]=bytes:sub(pos,at-1)
+    end
+    if at~=#bytes+1 or v[1]~=uid or #v<14 or #v%2~=0 or v[2]=="" then return end
+    local m={id=uid,kind=v[2],plus=tonumber(v[5]),level=tonumber(v[7]),skills={},parents={},grandparents={}}
+    if math.type(m.plus)~="integer" or m.plus<0 or m.plus>100 then return end
+    for i=12,#v-1,2 do m.skills[#m.skills+1]=v[i] end
+    local t=fields(v[#v])
+    if #t==3 and t[3]=="0" then return m end
+    if #t~=9 or t[3]~="6" then return end
+    for i=4,9 do
+        local hex=t[i]
+        if #hex%2~=0 or #hex>90 or hex:find("[^0-9a-f]") then return end
+        local kind=hex:gsub("..",function(x) return string.char(tonumber(x,16)) end)
+        if i<6 then m.parents[i-3]=kind else m.grandparents[i-5]=kind end
+    end
+    return m
+end
+local function rebuildProof(r,m,goal,raw,store,by,cap)
+    if not goal or not m or m.completionRemoved then return end
+    -- Migration keeps the old identity as a match exclusion. It can prove
+    -- a birth, but it cannot authorize a recovery or reserve a build slot.
+    local retired=not goal.rework
+    local token=goal.rework or goal.fresh
+    if retired then
+        if not (token and goal.redo and goal.redo[token] and store and store.rows and not m.completed
+            and not m.completionUnverified and (r.phase=="born" or r.bridge or cap and cap.rank)) then return end
+        -- Inspect can run against a snapshot that hasn't been bound yet.
+        -- Check any existing record (including an explicit removal) without
+        -- disturbing the archive's live write context.
+        if store.rows[m.id] then
+            local probe={id=m.id,kind=m.kind,plus=m.plus,skills=m.skills,parents=m.parents,grandparents=m.grandparents}
+            if not store:bind({monsters={probe},saveKey=raw.saveKey},true)
+                or probe.completed or probe.completionRemoved then return end
+        end
+    end
+    -- Pre-125 receipts can only relink a proven child to the exact old
+    -- slot. Never use this migration to resume or authorize a new pair.
+    local legacy=goal.legacySecondary and goal.legacySecondary==goal.secondary
+        and r.buildKey==line(goal.species,goal.size,goal.focus,table.unpack(goal.skills))
+    local trip=r.bridge
+    -- parse() already verified the historical bridge shape. The live
+    -- bridge pins no longer exist for a migrated build.
+    if trip and not (store and r.reworkToken and r.buildKey==buildKey(goal)
+        and (retired or require("build_rework").validBridge(goal,r))) then return end
+    if goal.bridgeVia and not trip then return end
+    if not ((r.buildFinal or trip) and token and (buildKey(goal)==r.buildKey or legacy)
+        and m.id:match("^[1-9a-f][0-9a-f]*$") and #m.id<=16 and m.pairIdentity
+        and not (m.party and m.reserve)
+        and m.kind==(trip and trip.kind or goal.species) and m.parents and m.grandparents) then return end
+    -- Publication of the archive and preferences is independent. If a
+    -- verified child was already archived before a failed preferences write,
+    -- allow explicit relinking only for an exact build on the same receipt.
+    if m.completed then
+        if trip or goal.bridgeKind and not m.archivedBuild then
+            if not store then return end
+            if not store:bridgeReceipt(raw,m,goal.rework) then return end
+        elseif not (store and store:receiptMatches(raw,m) and m.archivedBuild
+            and buildKey(m.archivedBuild)==buildKey(goal)) then return end
+    end
+    local planned=fields(r.signature)
+    if planned[1]~=m.kind or #m.skills~=#planned-1 then return end
+    for _,id in ipairs(goal.skills) do if not r.buildRequired[id] then return end end
+    for _,sk in ipairs(m.skills) do if not r.buildRequired[sk.id] then return end end
+    if r.phase=="born" and r.identity~=stable(m) then return end
+    local p,g=m.parents,m.grandparents
+    if not p[1] or not p[2] then return end
+    local blood=pedigree(p[1],p[2],g[1],g[2],g[3],g[4])
+    local parent=r.reworkParent
+    if r.reworkToken then
+        if r.reworkToken~=token or r.pedigree~=blood then return end
+    elseif not store or r.phase~="born" then return end
+    if r.reworkFresh then
+        local original=by[parent]
+        if not (original and original.pairIdentity and original.completed and not original.completionUnverified
+            and original.kind==(goal.bridgeKind or goal.species) and original.completionToken==token
+            and (not store or store:receiptMatches(raw,original))) then return end
+    end
+    if store then
+        -- A legacy birth has no saved token. Both its recorded parents and
+        -- the unique historical archive entry must independently agree.
+        local a,b=parentProbe(r.a,r.beforeA),parentProbe(r.b,r.beforeB)
+        if not a or not b or blood~=pedigree(a.kind,b.kind,a.parents[1],a.parents[2],b.parents[1],b.parents[2]) then return end
+        -- A submitted receipt has no stable newborn fingerprint yet.
+        -- Its plus can still be checked from the confirmed parent levels.
+        local rank=trip and trip.rank or cap and cap.rank
+        if rank and select(3,require("synthesis_priorities").enhancement(a,b,rank))~=m.plus then return end
+        local prior=goal.bridgeKind or goal.species
+        -- A return from a retired bridge can have a different parent
+        -- species. The exact archive token includes species and pedigree.
+        local checkCarrier=retired and r.reworkToken~=nil
+        local left=(a.kind==prior or checkCarrier) and store:archivedToken(r.a,raw,a)==token
+        local right=(b.kind==prior or checkCarrier) and store:archivedToken(r.b,raw,b)==token
+        if r.reworkFresh then
+            if left or right then return end
+        else
+            if left==right then return end
+            local uid=left and r.a or r.b
+            if parent and uid~=parent then return end
+            parent=uid
+        end
+    end
+    if retired then return {id=m.id,retired=true} end
+    return {id=m.id,parent=parent,slot=r.buildSlot,token=goal.rework,a=r.a,b=r.b,
+        fresh=r.reworkFresh,archived=m.completed==true,bridge=trip}
 end
 local function recordedSkills(sig)
     local child,required=fields(sig),{}
@@ -73,11 +197,28 @@ local function makeBase(state)
     for id,value in pairs(state.anchors) do lines[#lines+1]=line("M",id,value) end
     for id in pairs(state.registered) do lines[#lines+1]=line("K",id) end
     for _,r in ipairs(state.rows) do
-        local row=line("R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
+        local row=line(r.guard and "H" or "R",r.a,r.b,r.beforeA,r.beforeB,r.afterA,r.afterB,r.signature,r.phase,r.child,r.identity,r.wantedTarget or "")
         -- F records a direct X unlock, including one on another goal's route.
         -- X records an ingredient that may itself be a selected S goal.
         if r.buildSlot then
-            row=row.."\t"..line("B",line(r.buildSlot,r.buildFinal and 1 or 0,r.buildKey))
+            local info=line(r.buildSlot,r.buildFinal and 1 or 0,r.buildKey)
+            if r.seedStats then
+                -- Keep mandatory carrier talents separate from the filler
+                -- chosen for the previous inventory and reserve settings.
+                local ids={}
+                for id in pairs(r.buildRequired) do ids[#ids+1]=id end
+                table.sort(ids)
+                info=info.."\t"..line("ST2",r.seedStep,r.seedStats,line(table.unpack(ids)))
+            elseif r.seedStep then info=info.."\t"..line("ST1",r.seedStep) end
+            if r.reworkToken then info=info.."\t"..line(r.reworkParent,r.reworkToken,r.pedigree) end
+            if r.reworkFresh then info=info.."\tF" end
+            if r.bridge then
+                local t=r.bridge
+                info=info.."\t"..line("BR1",t.uid,t.key,t.before,t.after,t.rank)
+                if t.via then info=info.."\t"..line("V",t.via,t.viaKind)
+                elseif t.mateKind then info=info.."\t"..line("M",t.mateKind) end
+            end
+            row=row.."\t"..line("B",info)
         elseif r.xRouteGoal then
             row=row.."\t"..line("X",r.wantedFinal and 1 or 0)
         elseif r.xFinal then
@@ -96,7 +237,7 @@ end
 local function parse(blob)
     local body,sum,tail=blob:match("^(.-\n)END\t(%x%x%x%x%x%x%x%x)\n(.*)$")
     if not body or checksum(body)~=sum then return nil end
-    local s={anchors={},registered={},rows={},seq=0}
+    local s={anchors={},registered={},rows={},guards={},seq=0}
     for row in body:gmatch("([^\n]+)\n") do
         local v=fields(row)
         if not s.gen then
@@ -109,19 +250,70 @@ local function parse(blob)
         elseif v[1]=="O" and #v==3 and s.original and not s.original[v[2]] then s.original[v[2]]=v[3]
         elseif v[1]=="M" and #v==3 and not s.anchors[v[2]] then s.anchors[v[2]]=v[3]
         elseif v[1]=="K" and #v==2 then s.registered[v[2]]=true
-        elseif v[1]=="R" and #v>=11 and #v<=14 and phases[v[9]] and v[2]~=v[3] then
+        elseif (v[1]=="R" or v[1]=="H") and #v>=11 and #v<=14 and phases[v[9]] and v[2]~=v[3] then
             local carry,routeGoal,final,xFinal
-            local slot,isFinal,key,required
+            local slot,isFinal,key,required,parent,token,blood,fresh,trip,seedStep,seedStats
             if #v==14 then
                 local species=fields(v[8])[1]
                 if not species or species=="" then return nil end
                 if v[13]=="B" then
                     local info=fields(v[14])
-                    if v[12]~="" or #info~=3 or not info[1]:match("^[1-4]$")
+                    if v[12]~="" or (#info~=3 and #info~=5 and #info~=6 and #info~=7 and #info~=12 and #info~=14 and #info~=15)
+                        or not info[1]:match("^[1-4]$")
                         or (info[2]~="0" and info[2]~="1") or info[3]=="" then return nil end
                     slot,isFinal,key=tonumber(info[1]),info[2]=="1",info[3]
+                    -- Only a recorded intermediate can request the same
+                    -- training step on a new, independently verified preview.
                     required=recordedSkills(v[8])
                     if not required then return nil end
+                    if #info==5 or (#info==7 and info[4]=="ST2") then
+                        if isFinal or (#info==5 and info[4]~="ST1") or not info[5]:match("^[1-9]%d?%d?$") then return nil end
+                        seedStep=tonumber(info[5])
+                        if #info==7 then
+                            seedStats=info[6]
+                            local count=0
+                            for value in (seedStats..","):gmatch("([^,]*),") do
+                                if not value:match("^[1-9]%d?%d?%d?$") then return nil end
+                                count=count+1
+                            end
+                            if count~=12 then return nil end
+                            local pins={}
+                            if info[7]~="" then
+                                for _,id in ipairs(fields(info[7])) do
+                                    if pins[id] or not required[id] then return nil end
+                                    pins[id]=true
+                                end
+                            end
+                            required=pins
+                        end
+                    elseif #info>=6 then
+                        -- Older B rows lack a rebuild token. Never infer one
+                        -- from a matching species or the slot's current settings.
+                        parent,token,blood=info[4],info[5],info[6]
+                        if #info==7 then
+                            if info[7]~="F" or parent=="" or parent==v[2] or parent==v[3] then return nil end
+                            fresh=true
+                        elseif parent~=v[2] and parent~=v[3] then return nil end
+                        if #info>=12 then
+                            if isFinal or info[7]~="BR1" or not info[12]:match("^[1-9]$") then return nil end
+                            trip={kind=species,uid=info[8],key=info[9],
+                                before=tonumber(info[10]),after=tonumber(info[11]),rank=tonumber(info[12])}
+                            local source={species=fields(key)[1],focus=true,rework=token}
+                            if #info==15 then
+                                if info[13]~="V" then return nil end
+                                trip.via,trip.viaKind=info[14],info[15]
+                            elseif #info==14 then
+                                if info[13]~="M" then return nil end
+                                trip.mateKind=info[14]
+                                source.bridgeKind,source.bridgeReturn=species,trip.uid
+                                source.bridgeVia,source.bridgeViaKind=parent==v[2] and v[3] or v[2],trip.mateKind
+                            end
+                            if not require("build_rework").validBridge(source,
+                                {a=v[2],b=v[3],species=species,bridge=trip}) then return nil end
+                        end
+                        if not (isFinal or trip) or blood==""
+                            or #token~=16 or not token:match("^[0-9a-f]+$") then return nil end
+                    end
                 elseif v[12]=="" then return nil
                 elseif v[13]=="F" and v[14]=="1" then
                     xFinal,final=true,true
@@ -138,9 +330,13 @@ local function parse(blob)
                     carry[id]=true
                 end
             end
-            s.rows[#s.rows+1]={a=v[2],b=v[3],beforeA=v[4],beforeB=v[5],afterA=v[6],afterB=v[7],
+            local guard=v[1]=="H"
+            if guard and (not (isFinal or trip) or v[9]~="born" or v[10]=="" or v[11]=="") then return nil end
+            local rows=guard and s.guards or s.rows
+            rows[#rows+1]={guard=guard,a=v[2],b=v[3],beforeA=v[4],beforeB=v[5],afterA=v[6],afterB=v[7],
                 signature=v[8],phase=v[9],child=v[10],identity=v[11],wantedTarget=v[12]~="" and v[12] or nil,
-                buildSlot=slot,buildFinal=isFinal,buildKey=key,buildRequired=required,
+                buildSlot=slot,buildFinal=isFinal,buildKey=key,buildRequired=required,seedStep=seedStep,seedStats=seedStats,
+                reworkParent=parent,reworkToken=token,pedigree=blood,reworkFresh=fresh,bridge=trip,species=trip and trip.kind,
                 xRouteGoal=routeGoal,xFinal=xFinal,wantedFinal=final,carrySkills=carry}
         else return nil end
     end
@@ -229,9 +425,9 @@ function J:discard()
     self.state=nil
     return true
 end
-local function inspect(state,raw,policy)
+local function inspect(state,raw,policy,store)
     local finished=safety.bindBuilds(policy,raw.monsters,raw)
-    local report={enabled=false,completed=0,spent=0,uncertain=0,pending=0,changed=0,pairs={},held={},
+    local report={enabled=false,completed=0,spent=0,uncertain=0,pending=0,changed=0,pairs={},held={},rebuilds={},retiredChildren={},
         total=state and #state.rows or 0,spentIds={},spentPairs={},heldPairs={},skippedPairs={},receipts={},text=""}
     if report.total==0 then
         report.text=tr("没有未完成的批次", "No unfinished batch.")
@@ -239,8 +435,22 @@ local function inspect(state,raw,policy)
     end
     report.mode,report.target,report.copies,report.mixed=state.mode,state.target,state.copies,state.mixed
     local by,dead,births,consumed,bornSpecies={},{},{},{},{}
-    local allDone=true
+    local allDone,rebuilds,retired=true,{},{}
     for _,m in ipairs(raw.monsters) do by[m.id]=m end
+    local function protect(r)
+        if not (r.buildFinal or r.bridge) or state.damaged or by[r.a] or by[r.b] or
+            (not r.guard and state.original and state.original[r.child]) or
+            not ((raw.nativeRoster or raw.itemRoster) and raw.pairSession) then return end
+        local proof=rebuildProof(r,by[r.child],policy.builds[r.buildSlot],raw,store,by,
+            policy.buildCaps and policy.buildCaps[r.buildSlot])
+        if proof and proof.retired then
+            retired[proof.id]=true
+        elseif proof then
+            if rebuilds[r.buildSlot]~=nil then rebuilds[r.buildSlot]=false
+            else rebuilds[r.buildSlot]=proof end
+        end
+    end
+    for _,r in ipairs(state.guards) do protect(r) end
     for _,r in ipairs(state.rows) do
         if r.phase~="born" then allDone=false end
         if r.phase=="born" or r.phase=="submitting" or r.phase=="submitted" then
@@ -256,6 +466,10 @@ local function inspect(state,raw,policy)
                     consumed[r.a],consumed[r.b]=true,true
                     report.receipts[r.a]=child
                 end
+                -- A placement failure can happen after the native game has
+                -- consumed the parents but before the archive is transferred.
+                -- Protect only that receipt. Never restore a retry permission.
+                if r.phase=="born" or r.phase=="submitted" and report.receipts[r.a] then protect(r) end
             end
         end
         if r.phase=="born" and r.child~="" then births[r.child]=r.identity end
@@ -280,7 +494,7 @@ local function inspect(state,raw,policy)
         mismatch.save=1
         return foreign()
     end
-    if allDone then
+    if allDone and not next(rebuilds) and not next(retired) then
         report.completed=report.total
         report.text=tr("这批配对已全部完成。", "All pairs in this batch are complete.")
         return report
@@ -323,6 +537,25 @@ local function inspect(state,raw,policy)
         if r.phase=="born" and (by[r.a] or by[r.b]) then mismatch.returned=mismatch.returned+1 end
     end
     for _,count in pairs(mismatch) do if count>0 then return foreign() end end
+    for id in pairs(retired) do
+        report.held[id],report.retiredChildren[id]=true,true
+    end
+    for slot,proof in pairs(rebuilds) do
+        if proof then
+            report.held[proof.id],report.rebuilds[slot]=true,proof
+            if proof.fresh then report.held[proof.parent]=true end
+            if proof.bridge then
+                for _,uid in ipairs({proof.bridge.uid,proof.bridge.via}) do
+                    if by[uid] and stable(by[uid])==state.anchors[uid] then report.held[uid]=true end
+                end
+            end
+        end
+    end
+    if allDone then
+        report.completed=report.total
+        report.text=tr("这批配对已全部完成。", "All pairs in this batch are complete.")
+        return report
+    end
     local originals={}
     for id,value in pairs(state.original or state.anchors) do
         local m=by[id]
@@ -352,16 +585,30 @@ local function inspect(state,raw,policy)
                 (raw.registered[species] or bornSpecies[species]))
         end
         local candidate={a=r.a,b=r.b,wantedTarget=r.wantedTarget,wantedFinal=final,
-            buildSlot=r.buildSlot,buildRequired=r.buildRequired,buildFinal=r.buildFinal,
+            buildSlot=r.buildSlot,buildRequired=r.buildRequired,buildFinal=r.buildFinal,seedStep=r.seedStep,
             buildTarget=r.buildSlot and policy.builds[r.buildSlot] and policy.builds[r.buildSlot].species,
             xRouteGoal=r.xRouteGoal,species=species,carrySkills=r.carrySkills}
-        local rowPolicy=safety.forRow(policy,candidate)
-        local active=(not r.xFinal or rowPolicy.xUnlock) and
+        local rowPolicy=stepProof.optional(candidate) and policy or safety.forRow(policy,candidate)
+        -- A route across species must be priced again under a full F6 scan.
+        -- Neither an old UID nor a pending confirmation authorizes a replay.
+        local goal=r.buildSlot and policy.builds[r.buildSlot]
+        local active=not r.bridge and not (goal and goal.bridgeKind)
+            and (not r.reworkToken or goal and goal.rework==r.reworkToken)
+            and (not r.xFinal or rowPolicy.xUnlock) and
             batch.activeRoute(candidate,rowPolicy,raw.registered,bornSpecies) and
             a and b and safety.validBuildGain(policy,candidate,a,b)
         if r.buildSlot then
             active=active and r.buildKey==buildKey(policy.builds[r.buildSlot])
                 and batch.validBuild(candidate,policy,r.buildRequired,finished)
+            -- Legacy ST1 receipts remain readable, but have no evidence of
+            -- the measurements or required talents. Replan them with F6.
+            if r.seedStep then
+                active=active and r.seedStats and r.seedStats==stepProof.measure(a,b)
+                if active then
+                    local fa,fb=batch.fingerprint(a),batch.fingerprint(b)
+                    active=(fa==r.beforeA and fb==r.beforeB) or (fa==r.afterA and fb==r.afterB)
+                end
+            end
         end
         local phase=r.phase
         local safe=false
@@ -443,18 +690,22 @@ local function inspect(state,raw,policy)
     end
     return report
 end
-function J:inspect(raw,settings)
+function J:inspect(raw,settings,store)
     local policy,why=safety.copy(settings)
     if not policy then return nil,why end
     local state,err=self:load()
     if err then return nil,err end
-    return inspect(state,raw,policy)
+    local report=inspect(state,raw,policy,store or self.store)
+    for id in pairs(report.retiredChildren) do
+        report.text=report.text.."\n"..tr("已锁亲本","Locked parents").." · #"..id
+    end
+    return report
 end
 function J:begin(job,raw,opts)
     opts=opts or {}
     local previous,err=self:load()
     if err then return nil,err end
-    local report=inspect(previous,raw,job.policy)
+    local report=inspect(previous,raw,job.policy,self.store)
     if opts.resuming and (not report.enabled or report.foreign or report.damaged) then
         return nil,tr("当前牧场无法续做该记录，请重新搜索", "Cannot resume this record with the current paddock. Search again.")
     end
@@ -498,7 +749,7 @@ function J:begin(job,raw,opts)
             if old.buildSlot then
                 local inherited={}
                 for _,id in ipairs(r.skills) do inherited[id]=true end
-                if r.species~=old.species or r.buildFinal~=old.buildFinal or
+                if r.species~=old.species or r.buildFinal~=old.buildFinal or r.seedStep~=old.seedStep or
                     not batch.validBuild(old,job.policy,inherited,{}) then
                     return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
                 end
@@ -517,7 +768,9 @@ function J:begin(job,raw,opts)
         if opts.resuming and report.spentIds[r.a] and (r.cost or 0)>0 then
             return nil,tr("该续做对已加过点，请按现有点数重新预览", "Points were already assigned for this pair. Preview again using its current points.")
         end
-        if reuse and (report.held[r.a] or report.held[r.b]) then return nil,tr("这只亲本上次提交或加点结果待核实", "Check the last submission or point allocation for this parent.") end
+        if report.held[r.a] or report.held[r.b] or report.rebuilds[r.buildSlot] then
+            return nil,tr("这只亲本上次提交或加点结果待核实", "Check the last submission or point allocation for this parent.")
+        end
         claimed[r.a],claimed[r.b]=true,true
         if r.buildSlot then claimedSlots[r.buildSlot]=true end
         local paid=opts.resuming and report.spentIds[r.a]
@@ -526,26 +779,70 @@ function J:begin(job,raw,opts)
             afterA=paid and job.expected[r.a] or (r.after and r.after[r.a] or ""),
             afterB=paid and job.expected[r.b] or (r.after and r.after[r.b] or ""),
             signature=signature(r.species,r.skills,r.skillPoints),phase=paid and "spent" or "pending",child="",identity="",
-            buildSlot=r.buildSlot,buildFinal=r.buildFinal,buildKey=buildKey(job.policy.builds[r.buildSlot]),
+            buildSlot=r.buildSlot,buildFinal=r.buildFinal,seedStep=r.seedStep,seedStats=r.seedStats,
+            buildRequired=r.buildRequired,buildKey=buildKey(job.policy.builds[r.buildSlot]),
             wantedTarget=r.wantedTarget,xRouteGoal=r.xRouteGoal,wantedFinal=r.wantedFinal,carrySkills=r.carrySkills,
             xFinal=r.policy.xUnlock and not r.xRouteGoal and r.wantedFinal}
+        if (r.reworkParent or r.reworkFresh) and raw.nativeRoster then
+            local a,b,original,spare,via
+            for _,m in ipairs(raw.monsters) do
+                if m.id==r.a then a=m elseif m.id==r.b then b=m end
+                if m.id==r.reworkFresh then original=m end
+                if r.bridge and m.id==r.bridge.uid then spare=m end
+                if r.bridge and m.id==r.bridge.via then via=m end
+            end
+            local goal=job.policy.builds[r.buildSlot]
+            local valid=r.reworkFresh and not r.reworkParent and a and b and a.parents and b.parents
+                and require("build_rework").matches(goal,original)
+                and safety.freshOriginal(job.policy,r,a,b)==r.reworkFresh
+            local trip=r.bridge
+            if trip and not (require("build_rework").validBridge(goal,r) and a and b and a.parents and b.parents
+                and spare and spare.kind==goal.species and not spare.completed
+                and (not trip.via or via and via.kind==trip.viaKind and not via.completed)
+                and (r.reworkParent==r.a and b or a).kind==(trip.mateKind or trip.kind)
+                and math.type(trip.rank)=="integer" and require("synthesis_priorities").cap(trip.rank)) then
+                return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+            end
+            if not (a and b and (r.buildFinal or trip) and (valid or not r.reworkFresh
+                and (r.reworkParent==r.a or r.reworkParent==r.b)
+                and require("build_rework").matches(goal,r.reworkParent==r.a and a or b))) then
+                return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+            end
+            if a.parents and b.parents then
+                local rec=s.rows[#s.rows]
+                rec.reworkParent,rec.reworkToken=r.reworkParent or r.reworkFresh,goal.rework
+                rec.reworkFresh=r.reworkFresh and true or nil
+                rec.bridge=trip
+                rec.pedigree=pedigree(a.kind,b.kind,a.parents[1],a.parents[2],b.parents[1],b.parents[2])
+            end
+        end
     end
-    if reuse then
+    if reuse or next(report.rebuilds) or next(report.retiredChildren) then
+        local function keep(r)
+            local proof=report.rebuilds[r.buildSlot]
+            return report.retiredChildren[r.child] or proof and proof.id==r.child
+        end
         for _,r in ipairs(previous.rows) do
             -- A fresh selection supersedes an unstarted step in the same
             -- build slot. Keep all spent or uncertain rows for reconciliation.
-            if not claimed[r.a] and not claimed[r.b] and
+            if (reuse or keep(r)) and not claimed[r.a] and not claimed[r.b] and
                 not (claimedSlots[r.buildSlot] and r.phase=="pending" and not report.held[r.a]) then
                 -- Carry the unfinished rows the player did not select on this
                 -- confirmation, including uncertain submissions. Finished rows
                 -- retain their receipt, never becoming candidates again.
                 local born=report.receipts[r.a]
                 if born then r.phase,r.child,r.identity="born",born.id,stable(born) end
+                r.guard=not reuse
                 if report.damaged and report.held[r.a] then r.phase="submitting" end
                 if r.phase~="born" and (previous.mixed or previous.mode~=s.mode or previous.target~=s.target or
                     previous.copies~=s.copies) then s.mixed=true end
                 s.rows[#s.rows+1]=r
             end
+        end
+        -- A past receipt must not increase the new batch's pair count,
+        -- become an executable row or change its original stock allowance.
+        for _,r in ipairs(previous.guards) do
+            if keep(r) then s.rows[#s.rows+1]=r end
         end
     end
     if s.mixed then s.mode,s.target,s.copies="cleanup","",0 end

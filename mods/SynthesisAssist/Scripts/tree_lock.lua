@@ -6,7 +6,10 @@ function M.apply(scan)
     local policy=ctx and ctx.policy
     local locks=policy and policy.treeLocks
     if not (locks and next(locks) and route and route.goals) then return end
-    route.blocked,route.scoutPolicy=ctx.blocked,policy
+    -- A full commit already resolved manual and build locks together.
+    -- Restricted reviews skip that pass and use their own live context.
+    if scan.onlyPairs or scan.resume or not route.blocked then route.blocked=ctx.blocked end
+    route.scoutPolicy=policy
     route.treeLocksByUid={}
     local claims={unlimited=true}
     require("scout_tasks").sections(scan.raw,scan.db,scan.wanted,route,scan.moleDlc,claims)

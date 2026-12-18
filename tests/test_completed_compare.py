@@ -29,6 +29,8 @@ class CompletedCompareTests(unittest.TestCase):
                 skills={{id='インテリ'},'mp3',{id='ＭＰアップ４'}}}
             function scout()
                 m.skills={{id='かしこさアップ3'},'かしこさアップ2',{id='かしこさアップ4'}}
+                -- Slime + Nature keeps Wisdom at 10 and reaches Agility 8.
+                m.parents={'gold','bird'}
             end
             function details(option)
                 local parts=C.detail(m,option,db)
@@ -181,7 +183,7 @@ class CompletedCompareTests(unittest.TestCase):
                 return r
             end
             local r=show()
-            assert(r.reworkSlot==2 and r.estimate:find('重做中') and r.detailActions[1].disabled)
+            assert(r.reworkSlot==2 and r.estimate:find('制作 #2',1,true) and r.detailActions[1].disabled)
             assert(r.reference.custom and r.comparison=='自定义' and not r.teamStatus and r.compareChoices[2].active)
             assert(r.sections[3].growth and not r.sections[3].growth.target)
             local store={remove=function() error('unexpected release') end,
@@ -249,7 +251,7 @@ class CompletedCompareTests(unittest.TestCase):
     def test_saved_and_live_custom_builds_and_repeat_slots(self):
         self.vm.execute("""
             scout()
-            local saved={species='gold',focus=6,size='S',
+            local saved={species='gold',focus=6,secondary=5,size='S',
                 skills={'かしこさアップ2','かしこさアップ4','かしこさアップ3'}}
             local other={species='gold',focus=2,size='S',skills=saved.skills}
             local builds={[2]=other,[3]={species='bird',skills={'x'}},[4]=saved}

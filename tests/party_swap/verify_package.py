@@ -6,12 +6,12 @@ root=Path(__file__).resolve().parents[2]
 game=Path(sys.argv[1])
 sys.path.insert(0, str(root / "tools"))
 from package import archive_name, package
-release=root/"packages"/archive_name("Party-Swap", "1.1.12")
+release=root/"packages"/archive_name("Party-Swap", "1.1.13")
 prefix="DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/PartySwap/"
 with zipfile.ZipFile(release) as z:
     assert z.testzip() is None
     assert package("PartySwap", verify=True)[0] == release
-    with zipfile.ZipFile(root/"packages"/archive_name("DQM4Launcher-Optional", "1.1.12")) as picker:
+    with zipfile.ZipFile(root/"packages"/archive_name("DQM4Launcher-Optional", "1.1.13")) as picker:
         assert sorted(picker.namelist())==["DQM4Launcher-README.txt", "DQM4Launcher.exe"]
         assert "DQM4_LAUNCHER_ACTIVE".encode("utf-16-le") in picker.read("DQM4Launcher.exe")
         assert b"--steam %command%" in picker.read("DQM4Launcher-README.txt")

@@ -6,27 +6,14 @@ function M.xReserveHelp()
     return tr("首次登记 X 级目标前，路线各步都可能用掉普通技能的最后一份。共斗稀有及衍生技能仍按已启用的预留份数保护。","Until you register a selected X goal, any step can use the last copy of an ordinary talent. Active minimums still protect rare co-op talents and their evolutions.")
 end
 
--- Describe the active goals for this roster, not saved goals from another
--- roster or a route that has already unlocked its Monsterpedia entry.
-function M.goalSummary(raw,db,wantedSpecies)
-    local names={}
+-- The locks page only needs to know if the X-route exception applies.
+function M.reserveSummary(raw,db,wantedSpecies)
     local registered=raw and raw.registered or {}
     local graph=require("species_route_graph")
     local goals=graph.goals(db,wantedSpecies,registered)
-    local automatic=graph.xGoals(db,goals,registered)
-    local reserves=tr("想补齐缺少的份数，请选择具体技能目标。","Select a talent goal to breed missing copies.")
-    for _,id in ipairs(goals) do
-        local rank=graph.grade(db.species[id].rank)
-        names[#names+1]=("GFEDCBASX"):sub(rank,rank).." · "..(db.species[id].name or id)
-    end
-    local list=table.concat(names," / ")
-    if next(automatic) then
-        return list.."\n"..tr("先安排未解锁的 X 级目标，再安排其他图鉴目标。剩余亲本参与清理。","Unregistered X goals go first, then other Monsterpedia goals. Cleanup uses the remaining parents."),
-            M.xReserveHelp().."  "..reserves
-    end
-    local status=names[1] and list or
-        tr("当前没有定向目标。普通配对按原有优先级顺带解锁新图鉴。","No selected goals. Ordinary pairs can unlock new entries according to your priorities.")
-    return status,reserves
+    local text=tr("持有按本阶计算，分支图标表示各阶共用预留。","Owned counts this tier. The branch marks a shared minimum.")
+    if next(graph.xGoals(db,goals,registered)) then return M.xReserveHelp().."  "..text end
+    return text
 end
 
 function M.plusCheckboxHelp()

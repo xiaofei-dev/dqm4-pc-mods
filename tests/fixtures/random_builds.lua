@@ -10,6 +10,15 @@ local Training=require("training_items")
 local bridge=require("roster")
 local random=math.random
 local function pick(t) return t[random(#t)] end
+-- Keep the three historical input codes and RNG sequence for archived
+-- scenarios. Only their migrated, selectable values may be written back.
+local function savedMode(prefs,settings)
+    assert(not prefs:setSeedMode("strict",settings.generation))
+    local code=pick({1,2,0})
+    local mode=Budget.saved[code]
+    assert(mode==(code==0 and "ignore" or "best"))
+    return mode
+end
 local function flip() return random(2)==1 end
 local function size() return flip() and "L" or "S" end
 local function shuffle(t)
@@ -123,6 +132,7 @@ local function budget()
     x.parents,y.parents={"D","P"},{"Q","Z"}
     for round=1,4 do
         phase="inheritance round "..round
+        p.buildSeedMode="strict"
         if round==2 then x.baseStats[random(6)]=random(1,100) end
         if round==3 then
             b.size=b.size=="S" and "L" or "S"
@@ -136,7 +146,16 @@ local function budget()
         child.parents,child.grandparents={x.kind,y.kind},{x.parents[1],x.parents[2],y.parents[1],y.parents[2]}
         child.size,child.personality,child.level=b.size,P.targetNature(b.focus),1
         for i=1,6 do
-            child.baseStats[i]=math.max(1,(left.rows[i].now+right.rows[i].now)//4)
+            local score=P.score(i,child.parents,child.grandparents,p.buildFamilies)
+            local key=P.catalogKey(child.kind,p.buildFamilies)
+            local highest=0
+            for _,nature in ipairs(natures) do
+                for _,s in ipairs({"S","L"}) do
+                    highest=math.max(highest,P.limit(key,i,s,child.plus,score,nature))
+                end
+            end
+            local bonus=child.plus*(left.rows[i].cap+right.rows[i].cap)//(2*highest)
+            child.baseStats[i]=math.max(10,(left.rows[i].now+right.rows[i].now)//4)+bonus
         end
         local live=Growth.project(child,db)
         local total,largest,stats=0,0,0
@@ -150,15 +169,37 @@ local function budget()
         end
         assert(prediction.seedTotal==total and Inherit.cost(b,y,x,p,1)==total)
         hit("projected_stats",6)
-        for _,mode in ipairs({"ignore","strict","light"}) do
+        local count,maximum,sum=Budget.count(prediction.rows)
+        assert(count==stats and maximum==largest and sum==total)
+        -- In best range the six bonuses must share a single birth nature.
+        -- Independently price all rolls, retaining the highest total.
+        local key=P.catalogKey(child.kind,p.buildFamilies)
+        local native=assert(require('build_birth').size(key))
+        local high,low=0,math.huge
+        for _,nature in ipairs(natures) do
+            local cost=0
+            for i,r in ipairs(live.rows) do
+                local initial=P.limit(key,i,native,child.plus,r.score,nature)
+                local bonus=child.plus*(left.rows[i].cap+right.rows[i].cap)//(2*initial)
+                local now=math.max(10,(left.rows[i].now+right.rows[i].now)//4)+bonus
+                local gain=r.cap*(i==1 and 544 or 680)//1000
+                cost=cost+(math.max(0,r.cap-now-gain)+2)//3
+            end
+            high,low=math.max(high,cost),math.min(low,cost)
+        end
+        for _,mode in ipairs({"ignore","strict","best"}) do
             p.buildSeedMode,p.buildTrain=mode,false
-            local ok=mode=="ignore" or total==0 or mode=="light" and stats<=2 and largest<=9
-            assert(Budget.accepts(mode,Budget.count(prediction.rows))==ok)
+            local expected=mode=="best" and high or total
+            local priced=assert(Inherit.project(b,x,y,p,1))
+            assert(priced.seedTotal==expected and Inherit.cost(b,y,x,p,1)==expected)
+            if mode=="best" then assert(priced.seedLow==low) end
+            local ok=mode=="ignore" or expected==0
+            assert(Budget.accepts(mode,Budget.count(priced.rows))==ok)
             if round<4 then
                 local r=Condition.assess(p,1,x,y,db)
                 assert((r==nil)==ok,"incorrect final budget "..mode)
                 if r then
-                    assert(r.condition.cost==total)
+                    assert(r.condition.cost==expected)
                     assert(r.condition.blocked==(next(r.training)==nil))
                     for _,m in ipairs({x,y}) do
                         local goal=r.training[m.id]
@@ -171,13 +212,45 @@ local function budget()
     end
 end
 
+-- Simulate the two permitted item sequences one cap at a time. Compare
+-- seed count and then raw deficit, independently of the queue's ordering.
+local function saferFirst(m,size,name)
+    if m.size==size or m.personality==name then return end
+    local row=db.species[m.kind]
+    local rank=require("species_route_graph").grade(row.rank)
+    local families=P.families(db)
+    local function loss(tempSize,tempName)
+        local seeds,missing=0,0
+        for i=1,6 do
+            local score=P.score(i,m.parents,m.grandparents,families)
+            local function cap(s,n)
+                return assert(P.limit(row.catalogId,i,s,m.plus,score,n))
+            end
+            -- A newborn's V record still exposes inherited values hidden
+            -- by its birth traits. Older bodies use their current limits.
+            local v=m.baseStats[i]
+            if m.level>1 then v=math.min(v,cap(m.size,m.personality)) end
+            v=math.min(v,cap(tempSize,tempName))
+            local final=cap(size,name)
+            v=math.min(v,final)
+            local gap=final-(Growth.forecast(v,final,i,rank,m.level) or v)
+            seeds,missing=seeds+math.ceil(gap/3),missing+gap
+        end
+        return seeds,missing
+    end
+    local a,b=loss(size,m.personality)
+    local c,d=loss(m.size,name)
+    if a==c and b==d then return end
+    return (a<c or (a==c and b<d)) and size or name
+end
+
 local function graduate(path)
     local slot=random(4)
     local b=copy(goalD)
     b.size,b.skills=size(),talents()
     local prefs,store=Settings.open(path),assert(Ledger.open(path))
     local settings=assert(prefs:setBuilds({[slot]=b},0,db))
-    local mode=pick({"strict","light","ignore"})
+    local mode=savedMode(prefs,settings)
     settings=assert(prefs:setSeedMode(mode,settings.generation))
     for _,key in ipairs({"buildAutoPoints","buildAutoSize","buildAutoNature"}) do
         settings=assert(prefs:setTraining(key,flip(),settings.generation))
@@ -211,6 +284,19 @@ local function graduate(path)
         stars=stars+1
         return true
     end
+    if mode=="best" then
+        local estimate=Growth.reworkTarget(m,p,slot)
+        if estimate and estimate.seedTotal>0 and not (m.level==1 and estimate.immediateSeedTotal==0) then
+            -- A matching pedigree alone cannot certify this randomized pair.
+            assert(Favorites.refresh(live,p,db,nil,store))
+            assert(not m.completed and not twin.completed and stars==0)
+            -- Also exercise the positive case and the original identity checks.
+            for _,v in ipairs({m,twin}) do
+                v.size,v.personality,v.level=b.size,"冷静",100
+                for i=1,6 do v.baseStats[i]=9999 end
+            end
+        end
+    end
     assert(Favorites.refresh(live,p,db,nil,store))
     assert(m.completed and not twin.completed and stars==1)
     local token=m.completionToken
@@ -234,18 +320,19 @@ local function graduate(path)
     assert(restart()[m.id].choice=="plan/"..slot and m.completionToken==token)
     hit("identity_rechecks",4)
 
-    phase="rebuild token, fresh copy and cancellation"
+    phase="fresh copy, repeated restart and archived twins"
     local editor=require("build_view")
     local function change(action,report)
-        local ok,new=editor.optimize({},action,slot,settings.builds,live,report)
+        local ok,new=editor.optimize({},action,slot,settings.builds,live,report,nil,db)
         assert(ok=="save")
         settings=assert(prefs:setBuilds(new,settings.generation,db))
         settings=reread()
         p=Settings.policy(settings,db,index,{})
         S.bindBuilds(p,live.monsters)
     end
-    change("optimizeBuild",{[slot]={body=m.id,finished=true}})
-    assert(p.buildAnchors[m.id]==slot and not p.buildAnchors[twin.id] and not S.anchorEligible(twin,p))
+    assert(not editor.optimize({},"optimizeBuild",slot,settings.builds,live,{[slot]={body=m.id,finished=true}}))
+    change("freshBuild",{[slot]={body=m.id,finished=true}})
+    assert(not p.buildLocks[m.id] and not p.buildLocks[twin.id] and not S.anchorEligible(twin,p))
     assert(not S.eligible(m,p) and not S.eligible(m,S.routePolicy(p)))
     local bag={postgame=flip(),[b.size]=random(0,2),["冷静"]=random(0,2),seed3=8}
     local calls={}
@@ -259,7 +346,7 @@ local function graduate(path)
         return true
     end
     bridge.useItem=function(snapshot,target,key)
-        assert(snapshot==live and target==m and bag[key]>0 and bag.postgame)
+        assert(snapshot==live and target==m and bag[key]>0)
         calls[#calls+1]=key
         bag[key]=bag[key]-1
         live=copy(live)
@@ -275,11 +362,15 @@ local function graduate(path)
     end
     train()
     assert(#calls==0)
-    change("freshBuild")
-    assert(not S.anchorEligible(m,p) and not p.buildLocks[m.id] and p.buildLocks[twin.id]==slot)
-    change("cancelOptimizeBuild")
-    assert(not settings.builds[slot].redo and not S.anchorEligible(m,p))
-    hit("rebuild_switches",3)
+    assert(not editor.optimize({},"cancelOptimizeBuild",slot,settings.builds,live,{}))
+    change("freshBuild",{})
+    change("freshBuild",{[slot]={body=m.id,finished=true}})
+    assert(not S.anchorEligible(m,p) and not p.buildLocks[m.id] and not p.buildLocks[twin.id])
+    assert(settings.builds[slot].redo[token] and settings.builds[slot].redo[twin.completionToken])
+    change("freshBuild",nil)
+    assert(not settings.builds[slot].rework and not S.anchorEligible(m,p))
+    assert(settings.builds[slot].redo[token] and settings.builds[slot].redo[twin.completionToken])
+    hit("rebuild_switches",4)
 
     phase="graduation after changing the active build"
     local alternate=copy(b)
@@ -298,13 +389,22 @@ local function graduate(path)
         end
         if left<m.unspent then expected[#expected+1]="points" end
     end
-    local resized=settings.buildAutoSize and bag.postgame and bag[b.size]>0 and m.size~=b.size and not m.party
+    local first=saferFirst(original,b.size,"冷静")
+    local resized=settings.buildAutoSize and bag[b.size]>0 and m.size~=b.size and not m.party
+    local book=settings.buildAutoNature and bag["冷静"]>0 and m.personality~="冷静"
+    local stock=copy(bag)
+    if first and ((first==b.size and not resized) or (first=="冷静" and not book)) then
+        hit(first==b.size and "wait_for_size" or "wait_for_book")
+        resized,book=false,false
+    end
+    if book and first=="冷静" then expected[#expected+1]="冷静" end
     if resized then expected[#expected+1]=b.size end
-    local book=settings.buildAutoNature and bag.postgame and bag["冷静"]>0 and m.personality~="冷静"
-    if book then expected[#expected+1]="冷静" end
+    if book and first~="冷静" then expected[#expected+1]="冷静" end
     train()
     train()
     assert(table.concat(calls,",")==table.concat(expected,","),"wrong recipients or repeated training")
+    assert(bag[b.size]==stock[b.size]-(resized and 1 or 0))
+    assert(bag["冷静"]==stock["冷静"]-(book and 1 or 0))
     assert(m.unspent==left and m.size==(resized and b.size or original.size))
     assert(m.personality==(book and "冷静" or original.personality) and bag.seed3==8)
     for _,s in ipairs(m.skills) do assert(s.points==points[s.id]) end
@@ -334,9 +434,11 @@ local function rebuild(path)
     assert(Favorites.manual(live,twin,nil,store))
     assert(store:choose(m,"main"))
     assert(store:choose(twin,"alternate"))
+    -- Only this historical transfer scenario replays the old wire format.
+    prefs.read=prefs.readLegacy
     b.rework,b.redo=m.completionToken,{[m.completionToken]=true}
     local settings=assert(prefs:setBuilds({[slot]=b},0,db))
-    local mode=pick({"strict","light","ignore"})
+    local mode=savedMode(prefs,settings)
     settings=assert(prefs:setSeedMode(mode,settings.generation))
     local p=Settings.policy(settings,db,index,{})
     local rows,s=scan(live.monsters,p.builds,p)
@@ -372,12 +474,20 @@ local function rebuild(path)
     assert(B.advance(job,live,"room",0,function() return true,nil,child.id end))
     assert(B.advance(job,after,"room",1,function() error("unexpected resubmission") end))
     assert(job.state=="done" and job.lastBornId==child.id)
-    local growth=assert(Growth.project(child,db,job.policy.builds[slot]).target)
-    local n,largest=0,0
-    for _,stat in ipairs(growth.rows) do
-        if stat.seeds>0 then n,largest=n+1,math.max(largest,stat.seeds) end
+    -- This run has no verified bag. The child trains with its real caps,
+    -- then switches to the target traits. Independently compute that gap.
+    local liveGrowth=Growth.project(child,db,job.policy.builds[slot])
+    local target=assert(liveGrowth.target)
+    local rate=50+3*(job.policy.buildCaps[slot].rank-1)
+    local total=0
+    for i,stat in ipairs(liveGrowth.rows) do
+        local grow=stat.cap*rate*(i==1 and 4 or 5)//500
+        local value=math.min(stat.cap,stat.now+grow)
+        local seeds=(math.max(0,target.rows[i].cap-value)+2)//3
+        total=total+seeds
     end
-    local again=mode=="strict" and n>0 or mode=="light" and (n>2 or largest>9)
+    -- This legacy transfer has no certified nonzero band.
+    local again=mode=="best" and total>0
     local transfer=require("build_rework").transfer
     local stale=copy(after)
     stale.saveKey="different"

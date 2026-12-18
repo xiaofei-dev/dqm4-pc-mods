@@ -9,8 +9,8 @@ function M.row(ui,key,scroll,hint)
         r={key=key,index=#n.rows+1}
         -- These keys are reused by every detail card. Remember which item
         -- they belonged to even when the same state is filtered in place.
-        if key=="details" or key=="completionLock" or key=="field:copies" or key=="teamGuideUrl" or
-            key=="buildSections" or key=="buildSwap" or key=="previewPlan" or key=="previewFresh" or key:match("^inspect%d+$") or
+        if key=="details" or key=="completionLock" or key=="teamGuideUrl" or
+            key=="buildSections" or key=="buildSwap" or key=="previewPlan" or key=="previewFresh" or key=="previewRecover" or key:match("^inspect%d+$") or
             key:match("^skill%d+$") or key:match("^teamSkills%d+$") or (key=="footer" and ui.goalDeck) then
             r.owner=ui.state.selected
         end

@@ -29,10 +29,27 @@ local function buildException(row,p,seen,limit)
     local safety=require("parent_policy")
     local slot=row.buildSlot
     local body=p.buildBodies and p.buildBodies[slot]
+    local crossing=row.bridge or p.builds and p.builds[slot] and p.builds[slot].bridgeKind
     if not (isId(uid) and (uid==row.a or uid==row.b) and math.type(slot)=="integer" and slot>=1 and slot<=4
         and p.buildMaxPlus and p.buildAnchors and p.buildAnchors[uid]==slot
-        and body and body.id==uid and body.kind==row.species and row.buildFinal==true
+        and body and body.id==uid
         and safety.isBuild(p,row) and safety.eligible(body,p)) then return end
+    if row.seedStep~=nil then
+        -- Normal route steps are intermediate by definition. Validate the
+        -- same branch, individuals and measured stats as the batch review.
+        local mate=p.seedMate
+        if not mate or crossing or row.intermediate~=true or row.buildFinal~=false then return end
+        local a,b=body,mate
+        if uid==row.b then a,b=b,a end
+        if not row.seedStats or require("build_seed_step").measure(a,b)~=row.seedStats
+            or not safety.validBuildGain(p,row,a,b) then return end
+        if body.kind~=row.species and body.plus>limit then return end
+    elseif crossing then
+        local pin=safety.bridgePin(p,row)
+        -- The native enhancement exception requires a retained body.
+        -- A species change always uses the ordinary numeric limits.
+        if not pin or pin.body~=uid or row.reworkParent~=uid or body.plus>limit then return end
+    elseif body.kind~=row.species or row.buildFinal~=true then return end
     for _,id in ipairs(p.builds[slot].skills) do
         if not row.buildRequired[id] or not seen[id] then return end
     end
@@ -65,7 +82,7 @@ local function plan(row)
         -- Keep the native favorite mask exact. Authorize just the reviewed
         -- rebuild anchor without changing the user's protection settings.
         if p and p.protectFavorite and row.reworkParent and p.buildAnchor==row.reworkParent
-            and row.buildFinal and p.builds and p.builds[row.buildSlot] and p.builds[row.buildSlot].rework
+            and (row.buildFinal or row.bridge) and p.builds and p.builds[row.buildSlot] and p.builds[row.buildSlot].rework
             and ((row.approvedFavoriteA==row.reworkParent and not row.approvedFavoriteB)
                 or (row.approvedFavoriteB==row.reworkParent and not row.approvedFavoriteA)) then
             p=setmetatable({protectFavorite=false},{__index=p})
@@ -164,9 +181,9 @@ end
 function M.parents(root,row) return action("parents",root,row) end
 function M.allocate(root,row)
     local request,err=plan(row)
-    if not request then return nil,err end
+    if not request then return nil,err,"not_sent" end
     local spend,why=roster.allocationWire(row.a,row.b,row.allocation)
-    if not spend then return nil,why end
+    if not spend then return nil,why,"not_sent" end
     local status,detail=call("allocate",root,request.."\n"..spend)
     if status~="allocated" then return nil,detail or tr("游戏未确认本次加点", "The game did not confirm the point allocation.") end
     return true

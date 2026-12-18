@@ -1,5 +1,6 @@
 -- A passive child of the area map. Never opens a viewport window or captures input.
-local t=require("ui_locale").t
+local locale=require("ui_locale")
+local t=locale.t
 local M={}
 local state, bound, lastError
 local PASSIVE, COLLAPSED=3,1
@@ -25,6 +26,37 @@ local function caption(mode,counts)
     elseif mode=="containers" then name=t("可搜查物品", "Searchable objects")
     else name=t("当前设置", "My settings") end
     return t("筛选", "Filter").."  ·  "..name
+end
+
+-- Counts may be updated in place. Cache only the values that affect this
+-- session's text. Never skip the host check, even with a matching caption.
+local summaryFields={"confirmed","pending","other","taken","encounters","missing"}
+local function sameSummary(snapshot,counts)
+    if not snapshot or not counts then return snapshot==counts end
+    for i=1,#summaryFields do
+        local key=summaryFields[i]
+        if snapshot[key]~=counts[key] then return false end
+    end
+    return true
+end
+
+local function sessionCaption(s,mode,counts)
+    if mode~="medals" and mode~="highlight" then counts=nil end
+    local language=locale.current()
+    local last=s.caption
+    if last and last.mode==mode and last.language==language and sameSummary(last.summary,counts) then
+        return last.text
+    end
+    last={mode=mode,language=language,text=caption(mode,counts)}
+    if counts then
+        last.summary={}
+        for i=1,#summaryFields do
+            local key=summaryFields[i]
+            last.summary[key]=counts[key]
+        end
+    end
+    s.caption=last
+    return last.text
 end
 
 local function report(err)
@@ -147,7 +179,7 @@ local function draw(context,mode,counts)
     end
     local s=state
     if s.retry>0 then s.retry=s.retry-1; return end
-    local text=caption(mode,counts)
+    local text=sessionCaption(s,mode,counts)
     if valid(s.chip) and valid(s.label) then
         local parent=s.chip:GetParent()
         if valid(parent) and parent:GetAddress()==s.host then

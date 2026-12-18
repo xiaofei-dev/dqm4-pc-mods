@@ -27,7 +27,7 @@ class FieldPlannerTests(unittest.TestCase):
                     assert(V.panel(pc,window,function(id) clicked=id end))
                     assert(inputMode=='ui' and not paused and pc.bShowMouseCursor,lang)
                     assert(not pick('Button','F5') and not pick('Button','F9'))
-                    assert(pick('TextBlock','Alpha × 2'),lang)
+                    assert(pick('TextBlock',planner.task({}).header..' · Alpha × 2'),lang)
                     click(window.lastBatch.label)
                     assert(clicked=='planTasks',tostring(clicked))
                     click(window.actions[1].label)
@@ -265,8 +265,10 @@ class FieldPlannerTests(unittest.TestCase):
             fire('goals')
             local l=ui.model.rows
             local old=ui.model
-            assert(l[1].detailActions[1].label=='刷新任务' and l[2].detailActions[1].label=='刷新任务')
-            assert(l[1].detailActions[2].label~='刷新任务')
+            assert(ui.model.inlineQuotas and not ui.model.fields and #l>0)
+            for _,row in ipairs(l) do
+                assert(row.id and row.quota~=nil and #row.actions==3 and not row.detailActions)
+            end
             local picked=0
             view.acceptTarget=function()
                 picked=picked+1
@@ -281,9 +283,9 @@ class FieldPlannerTests(unittest.TestCase):
             end
             typing,dialog,hubOpen=false,false,false
             keys[45]();keys[35]();keys[33]()
-            assert(table.concat(seen,',')=='1,-1,up')
+            assert(table.concat(seen,',')=='up')
             keys[6]();advance()
-            assert(picked==1 and ui.model.screen=='status',trace())
+            assert(picked==0 and ui.model.screen=='status',trace())
             keys[5]();keys[9]();keys[13]()
             assert(started==0 and flagsRead==0 and backupGates==0)
         """)
@@ -297,7 +299,7 @@ class FieldPlannerTests(unittest.TestCase):
             tracker.seedTasks=function() ready=true; return true end
             tracker.remaining=function(raw,dlc,all)
                 assert(raw and dlc and all)
-                if ready then return {items={{name='Mate',action='≈ Lv.72',reason='Lv.45'}}} end
+                if ready then return {items={{name='Mate',uid='008',mode='training',action='≈ Lv.72',reason='Lv.45'}}} end
             end
             require('pair_search').step=function(s)
                 s.buildReport={{condition={a='a',b='b'},training={a=72}}}
@@ -312,10 +314,10 @@ class FieldPlannerTests(unittest.TestCase):
                 return true
             end
             keys[6]();fire('planTasks')
-            assert(ui.model.screen=='status' and ui.model.sections[1].label~='Mate')
+            assert(ui.model.screen=='status' and not ui.model.sections[1].label:find('Mate'))
             advance();advance()
             assert(attempts==3 and updates==1,trace())
-            assert(ui.model.sections[1].label=='Mate' and ui.model.sections[1].text=='≈ Lv.72 · Lv.45')
+            assert(ui.model.sections[1].label:find('Mate · ID 008',1,true) and ui.model.sections[1].text=='≈ Lv.72 · Lv.45')
             assert(started==0 and flagsRead==0 and backupGates==0)
         """)
 

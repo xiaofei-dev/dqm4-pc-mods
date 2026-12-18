@@ -137,6 +137,13 @@ def package(mod, verify):
             or f"{INSTALL}/{mod}/Scripts/main.lua" not in text):
         raise ValueError(f"Check public Mod Hub link and standalone install path in the guide for {mod}")
     files[f"{INSTALL}/{mod}/GUIDE.md"] = data
+    if mod == "SynthesisAssist":
+        lineage = guide.with_name("secondary-lineage.md")
+        if lineage.is_symlink() or lineage.resolve() != lineage.absolute():
+            raise ValueError(f"Linked guide: {lineage}")
+        table = lineage.read_bytes()
+        check_manual(lineage, table.decode("utf-8"))
+        files[f"{INSTALL}/{mod}/{lineage.name}"] = table
     output = ROOT / "packages" / archive_name(MODS[mod][0], version)
     write_or_verify(output, files, verify)
     record_archive(mod, version, build, output, len(files), verify)

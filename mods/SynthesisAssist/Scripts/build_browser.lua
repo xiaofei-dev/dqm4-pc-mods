@@ -140,9 +140,17 @@ function M.member(team,n,db)
         row.previewTree=require("build_tree").fromProjection(plan,db,part.spec,n)
         row.previewTree.title=team.label.." · "..row.previewTree.title
     end
-    local finished=team.teamReady[n]~=nil and team.teamReady[n]~=false
+    -- The team forecast may use a different protected UID. A zero on its
+    -- tree does not make the individual displayed in the portrait ready.
+    local pending=c.secondaryPending or part.teamStatus and part.teamStatus.secondaryPending
+    local finished=not pending and team.teamReady[n]~=nil and team.teamReady[n]~=false
     c.status=info.status(c,finished)
     local v=require("build_overview").summary(row,part.spec,db,finished and {finished=true} or nil,nil,plan)
+    if pending then
+        v.secondaryPending=true
+        v.label=require("build_secondary").words()[5]
+        if row.remaining==0 then row.remaining,row.estimate=nil,v.label end
+    end
     if not v.text or v.text=="" then v.text=part.matchText end
     row.overview=v
     return row
@@ -190,6 +198,7 @@ function M.team(ui,right,row,d,kit)
         local countWidth=math.min(134,math.floor(M.contentWidth(ui)*.34))
         U.vcenter(beside(top,U.sized(fit(d.strong(d.label(value,12,"value")).w,3),countWidth,20)))
         word(block,require("team_equipment").describe(part.teamStatus),"value",12,3)
+        word(block,require("build_secondary").guide(part.card,true),"gold",12,3,true)
         M.talents(ui,d,kit,block,part.teamTalents,"teamSkills"..i,true)
         word(block,part.reason,"ok",12,1)
     end

@@ -1,10 +1,7 @@
 -- A bestiary entry requires one birth. Its individual can subsequently
 -- become the parent of another entry. Each forest below pays for every
 -- original individual exactly once and counts each unlocked species once.
-local function disjoint(used,held)
-    for uid in pairs(used) do if held[uid] then return false end end
-    return true
-end
+local disjoint=require("species_order").disjoint
 
 local function better(a,b)
     if not b then return true end

@@ -61,7 +61,7 @@ class BuildGrowthTests(unittest.TestCase):
                     ..'B\t32\tS\t'..(personality or 2)..'\t6\t6a\t64\t6a\t64\t75\t76\n'
                 return assert(require('roster').snapshot()).monsters[1]
             end
-            function card(m) return require('build_card').make(goal,db,m,'light').growth end
+            function card(m) return require('build_card').make(goal,db,m,'best').growth end
         """)
 
     def test_joker_birth_level_87_and_measured_level_100(self):

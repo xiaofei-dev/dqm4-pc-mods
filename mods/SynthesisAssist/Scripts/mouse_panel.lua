@@ -55,6 +55,7 @@ end
 
 function M.adaptive(model)
     return model.screen=="completed" or model.screen=="trainingItems" or model.fitPairs or model.skillCostFilter or model.screen=="wanted" or model.screen=="routeReserves"
+        or (model.screen=="locks" and model.queryable)
         or (model.screen=="builds" and model.queryable)
 end
 
@@ -62,6 +63,7 @@ end
 -- switching back to a long list briefly paints the estimated number of rows.
 function M.fixedPager(model)
     return model.screen=="completed" or model.screen=="trainingItems" or model.skillCostFilter or (model.roomyPairs and model.facets~=nil)
+        or (model.screen=="locks" and model.queryable)
         or (model.screen=="builds" and model.queryable and not model.teamBrowser)
 end
 
@@ -122,6 +124,9 @@ function M.fitRows(state,height,width)
         if state.model.queryable then
             -- The second rare-route toggle has a caption above the list.
             local reserve=({wanted=370,goals=392,quotas=366})[state.model.screen] or 366
+            -- Inline goals replace the old 32px subtab bar with a 22px
+            -- column header. Use the measured viewport once Slate lays it out.
+            if state.model.inlineQuotas then reserve=reserve+22-(state.model.subtabs and 0 or 32) end
             if state.model.screen=="wanted" then
                 reserve=reserve+32
                 if #(state.model.fields or {})>1 then reserve=reserve+55 end
@@ -478,9 +483,9 @@ function M.bind(previous, model, dispatch)
     end
     -- The quota editor also carries the list search and filters.
     if previous and model.screen and model.screen:sub(1,6)=="quota-" then
-        if previous.model.screen=="quotas" then
+        if previous.model.screen=="quotas" or previous.model.inlineQuotas then
             local edited=model.screen:sub(7)
-            local owner=find(previous.model.rows,edited)
+            local owner=find(previous.model.rows,model.originId or edited)
             if not owner then
                 -- A saved quota for an intermediate skill opens from its final skill's details.
                 owner=find(previous.model.rows,previous.selected)
@@ -488,7 +493,7 @@ function M.bind(previous, model, dispatch)
             state.quotaList={query=previous.query,facet=previous.facet,page=previous.page,minSkillCost=previous.minSkillCost,
                 selected=owner and owner.id or edited}
         elseif old then state.quotaList=old.quotaList end
-    elseif model.screen=="quotas" and previous and previous.quotaList then
+    elseif (model.screen=="quotas" or model.inlineQuotas) and previous and previous.quotaList then
         local bookmark=previous.quotaList
         state.minSkillCost=bookmark.minSkillCost or 0
         state.query,state.facet,state.page,state.selected=bookmark.query,bookmark.facet,bookmark.page,bookmark.selected
@@ -719,7 +724,13 @@ end
 function M.action(state, action, rowId)
     if state.confirm or action.disabled or action.enabled == false then return end
     if action.id=="editQuota" then rowId=action.targetId or rowId end
-    if not action.destructive and (action.id=="back" or action.id=="close" or action.discardEdits) then
+    -- A parent can belong to multiple goals. Never use its individual ID
+    -- in place of the specific goal named in the release confirmation.
+    if action.id=="unlock" then
+        if not action.targetId then return end
+        rowId=action.targetId
+    end
+    if not action.destructive and (action.id=="back" or action.id=="close" or action.discardEdits or action.id=="toggleQuotas") then
         state.error=nil
         state.dispatch(action.id,rowId,{})
         return
@@ -731,10 +742,15 @@ function M.action(state, action, rowId)
         return
     end
     state.error=nil
+    if action.id=="freshBuild" or action.id=="archiveAnother" then
+        contents.reworkToken,contents.anotherSlot,contents.bodyId=action.reworkToken,action.slot,action.bodyId
+    end
     if action.destructive then
         state.confirm={action=action, rowId=rowId, values=contents}
     else
+        if action.id=="freshBuild" then state.freshSlot=rowId end
         state.dispatch(action.id,rowId,contents)
+        state.freshSlot=nil
     end
 end
 
@@ -880,18 +896,29 @@ function M.release(group, isTrue, now, mouseDown, physical)
             if not isTrue(function() return w:IsPressed() end) then b.ignoreRelease=nil end
         end
         local hovered=not ignore and b.latch and b.enabled and isTrue(function() return w:IsHovered() end)
-        local pressed=not ignore and (not b.latch or hovered or b.pressed or b.repeatable)
+        -- On a fresh native down Slate can still report hover on the
+        -- previous row. Prefer the navigation widget that received the
+        -- press. Leave drag sources to the member gesture recognizer.
+        local sampleDown=physical==1 and previous==0 and b.pointerSafe and b.enabled
+            and not b.dragSource and not b.finished and not b.pressed
+        -- Keep sampling the released target while waiting for Slate. The
+        -- pointer may already be travelling to another button by this tick.
+        local pressed=not ignore and (not b.latch or hovered or b.pressed or b.repeatable or pending==b or sampleDown)
             and isTrue(function() return w:IsPressed() end) or false
         -- Only a fresh down and up on the very same visible navigation
         -- widget can repair a missing Slate click. Give Slate one more tick.
         if physical==1 then b.repairedUntil=nil end
-        if hovered and (b.pointerSafe or b.onMissedClick) and not b.repeated then
-            if physical==1 and (previous==0 or target==b) then
+        if not ignore and b.enabled and b.latch and (b.pointerSafe or b.onMissedClick) and not b.repeated then
+            if sampleDown and pressed then
+                candidate=b
+            elseif hovered and physical==1 and (previous==0 or target==b) then
                 candidate=candidate or b
-            elseif physical==0 and previous==1 and target==b then
+            elseif hovered and physical==0 and previous==1 and target==b then
                 group.pendingClick=b
                 b.grace=2
-            elseif physical==0 and pending==b then
+            elseif physical==0 and pending==b and (hovered or b.pointerSafe) then
+                -- Down and up were both inside this navigation button.
+                -- The grace tick must not require a third hover sample.
                 if not pressed then recovered=b
                 elseif b.grace>0 then
                     b.grace=b.grace-1

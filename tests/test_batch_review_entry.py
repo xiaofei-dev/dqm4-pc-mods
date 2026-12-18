@@ -94,7 +94,8 @@ class BatchReviewEntryTests(unittest.TestCase):
             local journal={inspect=function() if foreignHistory then
                     return {enabled=true,foreign=true,total=71,text='旧名单有变化',mismatch={missing=1},pairs={}}
                 end
-                return {enabled=recoveryEnabled,text='续做',
+                return {enabled=recoveryEnabled,text='续做',target=historicalTarget,mode=historicalMode,
+                copies=historicalTarget and 2 or nil,
                 pairs=recoveryEnabled and {{a='c',b='d'}} or {}} end,
                 discard=function() discarded=discarded+1; recoveryEnabled=false; return true end,
                 begin=function(_,job,_,opts) started=started+1; consumed=job.rows; resumed=opts.resuming; return true end}
@@ -242,17 +243,17 @@ class BatchReviewEntryTests(unittest.TestCase):
 
     def test_shared_reserve_screen_back_after_edit_rescans_without_submitting(self):
         self.fixture(mouse=True).execute("""
-            ui.dispatch('quotas')
-            assert(ui.model.screen=='quotas' and #ui.model.rows==3)
+            ui.dispatch('skills')
+            assert(ui.model.screen=='goals' and #ui.model.rows==5 and ui.model.inlineQuotas)
             ui.dispatch('editQuota','hp1')
             assert(ui.model.screen=='quota-hp3' and ui.model.fields[1].value==0)
             keys[8]()
-            assert(ui.model.screen=='quotas')
+            assert(ui.model.screen=='goals' and ui.selected=='hp1')
             ui.dispatch('editQuota','hp3')
             ui.dispatch('applyQuota',nil,{copies=1})
             local prefs=assert(require('synthesis_settings').open():read())
             assert(prefs.overrides.hp3==1 and not prefs.overrides.hp1)
-            assert(ui.model.screen=='quotas' and started==0)
+            assert(ui.model.screen=='goals' and ui.selected=='hp3' and started==0)
             local before=snapshots
             keys[8]();retrieve()
             assert(snapshots>before and started==0 and not ui.confirm)
@@ -543,26 +544,42 @@ class BatchReviewEntryTests(unittest.TestCase):
             assert(running and not running.trackPedigree and next(running.wantedGoals)==nil)
         """)
 
-    def test_direct_history_keeps_scope_until_explicit_new_goal_or_close(self):
+    def test_direct_history_keeps_scope_after_browsing_reserves_until_closed(self):
         self.fixture(mouse=True).execute("""
             recoveryEnabled=true
             ui.dispatch('close'); keys[5]()
             assert(ui.model.screen=='recovery')
             ui.dispatch('settings'); keys[8](); retrieve()
             assert(#action('all').reviewRows==1)
-            require('goal_planner').targets=function() return {{id='hp2',name='HP2'}} end
-            for _,command in ipairs({'cleanup','target','close'}) do
+            for _,command in ipairs({'cleanup','target','browseCleanup'}) do
                 keys[5](); keys[6](); retrieve()
                 assert(#action('all').reviewRows==1)
-                if command=='close' then
-                    ui.dispatch('close'); keys[6]()
-                else
-                    ui.dispatch('goals')
-                    assert(ui.model.screen=='goals')
-                    ui.dispatch(command,'hp2',{copies=1})
-                end
+                ui.dispatch('goals')
+                local page=ui.model
+                assert(page.screen=='goals' and #page.rows==5)
+                ui.dispatch(command,'hp2',{copies=1})
+                assert(page==ui.model and not ui.confirm)
+                keys[6](); retrieve()
+                assert(#action('all').reviewRows==1 and started==0 and #backupCalls==0)
+            end
+            ui.dispatch('close'); keys[6](); retrieve()
+            assert(#action('all').reviewRows==2 and started==0 and #backupCalls==0)
+        """)
+
+    def test_old_talent_target_history_allows_only_a_fresh_search(self):
+        self.fixture(mouse=True).execute("""
+            recoveryEnabled=true
+            for _,record in ipairs({{target='hp2'},{mode='target'},{mode='target',target='hp3'}}) do
+                historicalTarget,historicalMode=record.target,record.mode
+                ui.dispatch('close'); keys[5]()
+                local history=ui.model
+                assert(history.screen=='recovery' and history.metrics[2].value==0)
+                for _,a in ipairs(history.actions) do assert(a.id~='resume') end
+                ui.dispatch('resume')
+                assert(ui.model==history and not ui.confirm)
+                if historicalTarget then keys[6]() else P.action(ui,action('freshPreview')) end
                 retrieve()
-                assert(#action('all').reviewRows==2 and started==0 and #backupCalls==0)
+                assert(#action('all').reviewRows==2 and started==0 and #backupCalls==0 and discarded==0)
             end
         """)
 

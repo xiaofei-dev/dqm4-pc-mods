@@ -17,6 +17,7 @@ function M.words() return copy[locale.current()] or copy.en end
 
 local compare=require("completed_compare")
 local rework=require("build_rework")
+local intent=require("build_intent")
 
 -- Switching the comparison rebuilds the model using the same snapshot.
 -- Keep the supply message local to that snapshot and archived target. A
@@ -33,7 +34,51 @@ local function supplyNotice(raw,m,saved,check)
     if notice and notice.target==saved and notice.language==lang then return notice.text end
 end
 
-function M.model(raw,records,db,builds,focus)
+-- Resolve the destination twice: for the displayed button and again on
+-- the fresh roster at dispatch. Never replace an unrelated active build.
+function M.anotherTarget(raw,records,db,builds,policy,m)
+    if not (policy and policy.buildsEnabled~=false and not policy.onlyTwoSkills
+        and m and m.completed and m.completionToken and not m.completionUnverified) then return end
+    local roster=require("build_roster")
+    builds=builds or {}
+    local active=rework.slot(builds,m)
+    if active then return active,builds[active] end
+    if next(builds) then
+        local p={}
+        for k,v in pairs(policy) do p[k]=v end
+        p.builds=builds
+        roster.setCaps(p,db)
+        require("parent_policy").bindBuilds(p,raw.monsters,raw)
+        local slot=p.buildLocks and p.buildLocks[m.id]
+        if slot and builds[slot] and not builds[slot].rework then return slot,builds[slot] end
+        -- Reopening the original should show its existing new build.
+        for n=1,4 do
+            local b=builds[n]
+            if b and intent.preserved(b)==m.completionToken and b.species==m.kind then return n,b end
+        end
+    end
+    local record=records[m.id]
+    local target=record and record.build
+    if target then
+        if target.species~=m.kind or not roster.copy({target},db) then return end
+    else
+        -- A comparison is read-only. A manual lock with no saved build
+        -- starts from its actual talents, even if a preset looks similar.
+        target={species=m.kind,skills={}}
+        for _,skill in ipairs(m.skills or {}) do
+            local key=type(skill)=="table" and skill.id or skill
+            if not roster.talent(db,key) then return end
+            target.skills[#target.skills+1]=key
+        end
+        if not roster.copy({target},db) then return end
+        target.focus,target.size=require("build_peak").default(target,db)
+        if m.size=="S" or m.size=="L" then target.size=m.size end
+    end
+    for n=1,4 do if not builds[n] then return n,target end end
+    return false
+end
+
+function M.model(raw,records,db,builds,focus,policy,enabled)
     local l=M.words()
     local rows,n={},0
     for _,m in ipairs(raw.monsters) do
@@ -49,7 +94,7 @@ function M.model(raw,records,db,builds,focus)
         if m.completed then n=n+1 end
         local slot=rework.slot(builds,m)
         rows[#rows+1]={id=m.id,portraitKind=m.kind,label=label,displayLabel=name,member=m,
-            reworkSlot=slot,reworkLabel=slot and (rework.label().." #"..slot) or nil,
+            reworkSlot=slot,reworkLabel=slot and locale.t("制作 #%d","Build #%d"):format(slot) or nil,
             heading=nickname~="" and nickname~=name and (nickname.." · "..label) or label,
             keywords=table.concat(keys," "),facets={[m.completed and "done" or "add"]=true}}
     end
@@ -57,6 +102,29 @@ function M.model(raw,records,db,builds,focus)
         facets={{id="done",label=l[1].."  "..n},{id="add",label=l[2].."  "..(#rows-n)}},
         defaultFacet="done",selectedId=focus,emptyText=l[14],
         actions={{id="back",label=locale.t("返回预览","Back to preview")}}}
+    -- Browsing a comparison never selects its parents. Offer a shortcut
+    -- only when this exact archive already owns the matching saved slot.
+    local locked
+    local function rebuildLink(m,b)
+        if not (policy and policy.buildsEnabled~=false and not policy.onlyTwoSkills and b and b.secondary
+            and m.completionToken and not m.completionUnverified and next(builds or {})) then return end
+        if not locked then
+            local p={}
+            for k,v in pairs(policy) do p[k]=v end
+            p.builds=builds
+            require("build_roster").setCaps(p,db)
+            require("parent_policy").bindBuilds(p,raw.monsters,raw)
+            locked=p.buildLocks
+        end
+        local slot=locked[m.id]
+        local item=slot and builds[slot]
+        if not (item and item.species==b.species and not item.rework and item.focus==b.focus
+            and item.size==b.size and item.secondary==b.secondary and #item.skills==#b.skills) then return end
+        local skills={}
+        for _,id in ipairs(item.skills) do skills[id]=true end
+        for _,id in ipairs(b.skills) do if not skills[id] then return end end
+        return {id="viewReserveBuild",slot=slot,label=locale.t("制作 #%d","Build #%d"):format(slot).."  ›"}
+    end
     -- Only resolve visible badges. A paddock can have hundreds of entries.
     -- Never build the entire report or read inventory to render a list row.
     function model.ensureComparison(row)
@@ -66,9 +134,11 @@ function M.model(raw,records,db,builds,focus)
         local option=options[i]
         row.reference=option
         row.teamStatus=m.completed and compare.status(m,option,db) or nil
+        if row.reworkSlot and row.teamStatus and row.teamStatus.kind=="full" then row.teamStatus.kind="training" end
+        row.secondaryPending=row.teamStatus and row.teamStatus.secondaryPending
         row.estimate=m.completed and (m.favorite and l[5] or l[6]) or l[7]
         if row.reworkLabel then row.estimate=row.reworkLabel.."  ·  "..row.estimate end
-        row.remaining=m.completed and 0 or nil
+        row.remaining=m.completed and not row.secondaryPending and not row.reworkSlot and not m.completionUnverified and 0 or nil
         row.comparison=option.custom and not manual and l[12]
             or ((manual and l[9] or l[8]).."  ·  "..option.label.."   "..i.."/"..#options)
         if m.completed then
@@ -87,7 +157,20 @@ function M.model(raw,records,db,builds,focus)
         if row.sections then return end
         model.ensureComparison(row)
         local m,option=row.member,row.reference
-        row.sections=compare.detail(m,option,db,row.teamStatus)
+        if row.secondaryPending and not row.reworkSlot then row.rebuildLink=rebuildLink(m,option.build) end
+        row.sections=compare.detail(m,option,db,row.teamStatus,row.reworkSlot)
+        if m.completed and enabled~=false then
+            local slot,source=M.anotherTarget(raw,records,db,builds,policy,m)
+            local choice=require("build_strategy").another()
+            if slot and (row.reworkSlot or intent.preserved(source)==m.completionToken) then
+                row.rebuildLink={id="viewReserveBuild",slot=slot,label=locale.t("制作 #%d","Build #%d"):format(slot).."  ›"}
+            end
+            if slot~=nil then
+                row.anotherLink={id="archiveAnother",label=choice.label,reworkToken=m.completionToken,
+                    slot=slot,disabled=not slot}
+                if not slot then table.insert(row.sections,1,{label=choice.label,text=choice.full}) end
+            end
+        end
         local saved=m.completed and records[m.id] and records[m.id].build
         if saved and saved.focus and not row.reworkSlot and not m.completionUnverified then
             local notice=supplyNotice(raw,m,saved,model.checkSupplies)
@@ -109,7 +192,8 @@ function M.change(store,raw,records,m,action,db,builds,log)
     end
     if not m.completed then return nil,"stale completed action" end
     if action=="completedRemove" then
-        if rework.slot(builds,m) then return nil,rework.label() end
+        local slot=rework.slot(builds,m)
+        if slot then return nil,locale.t("制作 #%d","Build #%d"):format(slot) end
         return store:remove(m)
     end
     if action=="completedAuto" then return store:choose(m,nil) end

@@ -1,6 +1,6 @@
 # Game Pace
 
-**Beta · 1.0.5 build 013.** Disable overlapping speed mods, then try the default speeds and adjust one setting at a time.
+**Beta · 1.0.6 build 014.** Disable overlapping speed mods, then try the default speeds and adjust one setting at a time.
 
 Game Pace adjusts field movement, solo travel, battle intros, and field scouting. Use **General** for language and **Running**, **Tempo** or **Scouting** for speed settings. **Adjust running speed**, **Adjust tempo** and **Adjust scouting speed** are on by default. Each switch controls the speed options on its tab. **Move after throwing meat** works independently.
 
@@ -15,6 +15,8 @@ Game Pace adjusts field movement, solo travel, battle intros, and field scouting
 | Move after throwing meat | On | Walk or dash after the meat hits. A second throw can start once the previous result is decided. |
 
 Turn off **Adjust running speed** to restore the original dash and Zoom speeds. **Adjust tempo** controls battle intros, doors and fast battles. At **1×**, Fast runs at the game's normal battle speed. Turn off **Adjust tempo** to use the game's own Fast speed. You can turn off **Adjust scouting speed** and still move after a hit.
+
+If a transition or encounter fails to register on startup, Game Pace retries after 60 frames. Other speed controls continue to work while it waits.
 
 ### After a fast battle
 
@@ -39,7 +41,7 @@ In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to se
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once. Use 1.3.2 for the controls below. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Game-Pace-1.0.5.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/GamePace/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Game-Pace-1.0.6.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/GamePace/Scripts/main.lua`.
 3. When upgrading from Player Run Speed, Adventure Tempo, or Field Scout Speed, disable those individual mods. Keep their Mod Hub settings if you want Game Pace to read them on its first registration.
 4. Start the game and open **Game Pace** in Mod Hub.
 

@@ -4,6 +4,14 @@ local tr=require("synth_locale").t
 local M={max=100}
 
 function M.key(row)
+    -- The same species may need different training on independent
+    -- branches. Merging those rows would discard one set of instructions.
+    if row.seedInput then
+        return table.concat({"seed",row.seedInput,row.seedSize or "",row.seedNature or ""},"|")
+    end
+    if row.mode=="build" and not row.uid and row.buildSlot then
+        return "build|"..row.kind.."|"..row.buildSlot
+    end
     return (row.mode or "required").."|"..(row.uid or row.kind).."|"..
         (row.mode=="optional" and row.reason or "")
 end
@@ -14,10 +22,54 @@ local function copy(row)
     return result
 end
 
+-- Captures can contribute to several slots. Keep per-slot balances on the
+-- current projection only. Debiting a catch must not mutate the saved scan.
+function M.mergeSlots(row,member)
+    if not member.slotCounts then return end
+    if not row.slotCounts then row.slotCounts,row.slotNames={},{} end
+    for i,n in pairs(member.slotCounts) do
+        row.slotCounts[i]=(row.slotCounts[i] or 0)+n
+        row.slotNames[i]=member.slotNames and member.slotNames[i]
+    end
+end
+
+-- Fixed Monsterpedia requests precede builds, then use ascending slot
+-- order. When clipping a page, defer the tail instead of paying the head.
+function M.reduce(row,n,tail)
+    local counts=row.slotCounts
+    local first
+    if counts then
+        local left=n
+        if not tail then
+            local prior=row.count
+            for _,count in pairs(counts) do prior=prior-count end
+            left=left-prior
+        end
+        for j=1,4 do
+            if left<=0 then break end
+            local i=tail and 5-j or j
+            if counts[i] then
+                first=first or i
+                local paid=math.min(left,counts[i])
+                left,counts[i]=left-paid,counts[i]-paid
+                if counts[i]==0 then counts[i],row.slotNames[i]=nil,nil end
+            end
+        end
+        if row.seedInput then
+            row.seedSlot=nil
+            for i=1,4 do if counts[i] then row.seedSlot=i;break end end
+        end
+    end
+    row.count=row.count-n
+    return first
+end
+
 local function portion(row,n)
     if n==row.count then return row end
     local part=copy(row)
-    part.count=n
+    part.slotCounts,part.slotNames=nil,nil
+    M.mergeSlots(part,row)
+    if n<row.count then M.reduce(part,row.count-n,true) else part.count=n end
     -- The goal detail uses the localized text, the field HUD uses count.
     -- Only replace the multiplier, never a rank, species number or party count.
     for _,field in ipairs({"brief","text"}) do
@@ -38,6 +90,7 @@ function M.combined(sections,claims)
             local index=byKey[key]
             if index then
                 items[index]=portion(items[index],items[index].count+row.count)
+                M.mergeSlots(items[index],row)
             else
                 items[#items+1]=row
                 byKey[key]=#items

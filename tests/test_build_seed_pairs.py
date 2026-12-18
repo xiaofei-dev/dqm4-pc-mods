@@ -36,8 +36,8 @@ class SeedPairTests(unittest.TestCase):
             body.baseStats={9999,9999,9999,9999,9999,9999}
             weak.baseStats={9999,9999,9999,9999,9999,100}
             strong.baseStats={9999,9999,9999,9999,9999,90}
-            strong.level=30
-            assert(seedCost(body,weak)==31 and seedCost(body,strong)==32)
+            strong.level=64
+            assert(seedCost(body,weak)==13 and seedCost(body,strong)==14)
             list={body}
             for i=1,40 do
                 local m=known(mon(tostring(100+i),'Q','b','other'),{'Q','Z'})
@@ -172,7 +172,7 @@ class SeedPairTests(unittest.TestCase):
             weak.baseStats={9999,9999,9999,9999,9999,100}
             strong.baseStats={9999,9999,9999,9999,9999,500}
             strong.level=1
-            assert(seedCost(body,weak)==31 and seedCost(body,strong)==0)
+            assert(seedCost(body,weak)==13 and seedCost(body,strong)==0)
             for _,list in ipairs({{body,weak,strong},{strong,weak,body}}) do
                 local mates=P.sources(goalD,body,p.buildFamilies,list,p,1)
                 assert(mates[1]==strong)
@@ -322,11 +322,11 @@ class SeedPairTests(unittest.TestCase):
             strong.skills[3]={id='rare',points=0}
             weak.kind,strong.kind,mystery.kind='D','D','D'
             weak.plus,strong.plus,mystery.plus=70,70,70
-            p.maxPlus,p.coopRare,p.buildSeedMode=99,{rare=true},'light'
+            p.maxPlus,p.coopRare,p.buildSeedMode=99,{rare=true},'best'
             mystery.baseStats={9999,9999,9999,9999,9999,9999}
             weak.baseStats={100,100,100,100,100,100}
             strong.baseStats={9999,9999,9999,9999,9999,9999}
-            assert(seedCost(weak,mystery)==102 and seedCost(strong,mystery)==1)
+            assert(seedCost(weak,mystery)==20 and seedCost(strong,mystery)==0)
             local pair=checked({body,weak,strong,mystery},strong)
             assert(uses(pair,mystery) and not uses(pair,body))
         """)

@@ -279,25 +279,25 @@ class WantedEntryTests(unittest.TestCase):
             local function check(mode,train)
                 local f=field('buildSeedMode')
                 assert(f.value==mode and f.type=='choice' and not f.disabled and f.onChoose.id=='setSeedMode')
-                assert(table.concat(f.options,',')=='ignore,strict,light')
+                assert(table.concat(f.options,',')=='ignore,best')
                 local s=assert(store:read())
                 assert(s.buildSeedMode==mode and s.buildTrain==train and field('buildTrain').value==train)
                 assert(s.buildMaxPlus and not s.wantedEnabled)
             end
-            check('light',true)
+            check('best',true)
             P.action(ui,field('buildTrain').onToggle)
-            check('light',false)
-            for _,mode in ipairs({'ignore','light','strict'}) do
+            check('best',false)
+            for _,mode in ipairs({'ignore','best'}) do
                 P.action(ui,field('buildSeedMode').onChoose,mode)
                 check(mode,false)
             end
             P.action(ui,field('buildTrain').onToggle)
-            check('strict',true)
+            check('best',true)
             P.action(ui,tab('wanted'))
             ui.dispatch('setSeedMode','ignore') -- stale input from the previous tab
-            assert(store:read().buildSeedMode=='strict')
+            assert(store:read().buildSeedMode=='best')
             leaveRoom(); keys[6](); P.action(ui,tab('monsters')); P.action(ui,tab('monsterSettings'))
-            check('strict',true)
+            check('best',true)
         """)
 
     def test_toggle_limits_through_monster_settings(self):
@@ -335,7 +335,7 @@ class WantedEntryTests(unittest.TestCase):
             local function empty(fragment)
                 P.action(ui,tab('reserves'))
                 assert(ui.model.screen=='routeReserves' and tab('reserves').active)
-                assert(#ui.model.subtabs==3 and tab('routeReserves').active)
+                assert(#ui.model.subtabs==2 and tab('routeReserves').active and tab('locks'))
                 assert(not ui.model.rows and not ui.model.fields)
                 if store:read().wantedEnabled then
                     assert(#ui.model.actions==1 and ui.model.actions[1].id=='search')

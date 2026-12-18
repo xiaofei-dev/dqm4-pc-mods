@@ -36,6 +36,7 @@ def main():
     def py(*cmd):
         run(sys.executable, "-B", *cmd)
 
+    py("tools/check_incident.py")
     py("tools/review_source.py")
     py("tools/check_release.py")
     py("tools/check_hub_languages.py", "mods/GamePace", "mods/MinimapExplorer", "--hub-scripts", hub)

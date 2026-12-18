@@ -339,12 +339,15 @@ end
 -- Defer family choices so even a later goal's fixed species is counted
 -- before an earlier goal can spend it as an interchangeable parent.
 local function evaluate(c,targets,goals,final,ledger)
+    local pulse=c.pulse
     local pending,results={},{}
     c.ledger,c.familyQueue=ledger,{}
     if ledger.field then
         ledger.unlocks={}
         targets=paths.fieldOrder(c,targets)
+        if pulse then pulse() end
         paths.pinLineages(c,targets)
+        if pulse then pulse() end
     end
     -- Record only the individuals actually charged by this walk. A shortcut
     -- can discard entire branches of the original recipe.
@@ -370,10 +373,12 @@ local function evaluate(c,targets,goals,final,ledger)
             ledger.target=id
             ledger.own=plan.held or {}
             pending[id]=prepare(c,plan,id)
+            if pulse then pulse() end
             record(id)
         end
     end
     paths.assignFamilies(c,c.familyQueue)
+    if pulse then pulse() end
     c.familyQueue=nil
     for _,id in ipairs(targets) do
         ledger.target=id
@@ -412,6 +417,7 @@ function M.batch(c,targets,goals,final,ledger)
     end
     local best=forecast(true)
     if best.catches>0 then
+        if c.pulse then c.pulse() end
         local direct=forecast(false)
         if direct.catches<best.catches then best=direct end
     end

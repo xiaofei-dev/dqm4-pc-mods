@@ -187,6 +187,27 @@ class BuildEnhancementTests(unittest.TestCase):
             assert(safety.validBuildGain(job.policy,first,lookup[first.a],lookup[first.b]))
         """)
 
+    def test_late_slot_birth_keeps_both_siblings_and_can_fill_an_empty_slot(self):
+        self.vm.execute("""
+            local p=policy({goalD,goalD,goalD})
+            local sibling=mon('sibling','D','a','b','c')
+            local third=mon('third','D','a','b','c')
+            sibling.plus,third.plus=70,69
+            safety.bindBuilds(p,{body,sibling,third})
+            assert(p.buildAnchors.ready==1 and p.buildAnchors.sibling==2 and p.buildAnchors.third==3)
+            local newborn=mon('new','D','c','a','b')
+            newborn.plus=100
+            local born={new=3}
+            local finished=safety.bindBuilds(p,{newborn,sibling,body},nil,born)
+            assert(finished[3]=='new' and p.buildAnchors.ready==1 and p.buildAnchors.sibling==2)
+            p=policy({goalD,goalD,goalD})
+            finished=safety.bindBuilds(p,{newborn},nil,born)
+            assert(finished[3]=='new' and not finished[1] and not finished[2])
+            p=policy({goalD,goalD,goal('D','a')})
+            finished=safety.bindBuilds(p,{newborn},nil,born)
+            assert(finished[1]=='new' and not finished[3])
+        """)
+
     def test_large_roster_sparse_pass_only_uses_matching_native_edge(self):
         self.vm.execute("""
             local p=policy()

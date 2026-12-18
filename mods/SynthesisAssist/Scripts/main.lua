@@ -27,14 +27,13 @@ local searchCache={}
 local pages = require("preview_pages")
 local room = require("room_view")
 local view = require("search_view")
-local version="3.2.14"
+local version="3.2.46"
 view.version=version
 local batch = require("batch")
 local driver = require("batch_driver")
 local controller = require("mating_controller")
 local goals = require("goal_planner")
 local goalView = require("goal_view")
-local picker = require("target_picker")
 local scopes = require("selection_scope")
 local journal = require("resume_journal").open()
 local reserve = require("goal_reserve").open()
@@ -53,22 +52,26 @@ local scoutPosition="right"
 local tracker=require("scout_tracker")
 local birthPace=require("birth_pace")
 local batchClock=require("batch_clock")
-local target,choosing,recovery,lastRecovery,routeOpen,lockMenu,discardPrompt
+local recovery,lastRecovery,lockMenu,discardPrompt
 local pending,run,shownStatus,resumeSearch,readySearch
 local enabled, pc, scene, scan, db, skillIndex, lastReport, sample
 local noticeUntil,returnMenu,hubCovered,hadFocusLoss,hubProbe
-local follow={mode="auto"}
+local follow={mode="auto",workshop=require("workshop_return")}
 local function log(s) print("[SynthesisAssist] " .. s .. "\n") end
+local trace=require("decision_log")
+local plans=require("plan_diagnostics")
+trace.open(prefs.path,version,log)
 local completed=require("completed_view")
 completed.store,completed.issue=require("completed_store").open(prefs.path)
+journal.store=completed.store
 function completed.failure(err)
     log("completed: "..tostring(err or completed.issue))
     return completed.words()[15]
 end
 if roster.bindCompleted then
-    roster.bindCompleted(function(raw)
+    roster.bindCompleted(function(raw,previewOnly)
         if not completed.store then return nil,completed.failure() end
-        local records,why=completed.store:bind(raw)
+        local records,why=completed.store:bind(raw,previewOnly)
         if not records then return nil,completed.failure(why) end
         return true
     end)
@@ -101,7 +104,8 @@ local function releaseClock(reason)
         shownStatus=nil
     end
 end
-local function close(keepView,immediate)
+local function close(keepView,immediate,reason)
+    if returnMenu then log("workshop return cancelled: "..(reason or "panel closed or replaced")) end
     releaseClock("close")
     birthPace.reset()
     noticeUntil,returnMenu,hubCovered,hadFocusLoss,hubProbe=nil,nil,nil,nil,nil
@@ -109,10 +113,13 @@ local function close(keepView,immediate)
     padInput:reset()
     padOwner,padSlot=nil,nil
     if not keepView and view.resetPad then pcall(view.resetPad) end
-    if run then log("batch stopped: panel closed or scene changed") end
+    if run then
+        trace.emit("batch","plan",run.tracePlan,"index",run.job.index,"result","closed","reason",reason or "panel_or_scene")
+        log("batch stopped: panel closed or scene changed")
+    end
     finishBackup("interrupted")
     pending,run,shownStatus,resumeSearch,readySearch=nil,nil,nil,nil,nil
-    choosing,recovery,lastRecovery,routeOpen=nil,nil,nil,nil
+    recovery,lastRecovery=nil,nil
     lockMenu,discardPrompt=nil,nil
     pageName,editingTree,rawRoster,textPriorities=nil,nil,nil,nil
     buildState,fieldPlan,completed.bag=nil,nil,nil
@@ -286,7 +293,7 @@ hub.onApply(function(values, active)
         if run then shortcuts.interrupted=true end
         searchCache={}
         flushBeforeHandoff()
-        close(false,true)
+        close(false,true,"Mod Hub deactivated")
         tracker.reset()
     end
     -- A pause or language change can arrive while an accepted F2 / L3
@@ -379,10 +386,15 @@ local function finishWithNotice(s,status,summary)
     local historyError=finishBackup(status or "stopped",s)
     local births=run and run.wantedBirths
     s=follow.details(s,historyError,births)
-    local completed=status=="done" and run and run.returnToWorkshop and not run.stopAfter and
-        {world=run.world,report=s,fromPad=run.fromPad,delay=5}
+    local completed=follow.workshop.receipt(status,run,s)
     run=nil
     close()
+    -- The receipt outlives both the transient report and the old controller.
+    -- Retain values only. Never keep the approved job or a native widget here.
+    if completed then
+        returnMenu=completed
+        log("batch complete: waiting for workshop")
+    end
     if valid(owner) then
         if summary then
             summary.owner,summary.error,summary.births=owner,historyError,births
@@ -392,7 +404,6 @@ local function finishWithNotice(s,status,summary)
         -- This report passes input to the game. Do not bind B here: the
         -- native screen also receives it. F8 can still dismiss it early.
         noticeUntil=os.time()+12
-        returnMenu=completed
     end
 end
 
@@ -403,9 +414,9 @@ local function display(model)
         model.hintData={db=db,index=skillIndex,policy=policy,stock=search and search.originalStock
             or (rawRoster and rawRoster.monsters and parentPolicy.stock(rawRoster.monsters))}
     end
-    local hasRoute=pending and not pending.scopeError and pending.search.goal~=nil
-    local workspace=ui.workspace(model,hasRoute)
+    local workspace=ui.workspace(model)
     if fieldPlan then require("field_planner").decorate(workspace) end
+    if settings and settings.onlyTwoSkills then require("reserve_controls").disableRoutes(workspace) end
     local ok,shown,err=pcall(view.panel,pc,workspace,dispatch)
     if ok and shown then
         -- A guide is an overlay. Switching workspaces, in contrast, retires
@@ -436,7 +447,7 @@ local function message(s,meter)
         if ok and shown then pageName="running"; return end
     end
     if scan then return background(s,meter) end
-    if not scan and not run and not choosing and not recovery and not routeOpen then
+    if not scan and not run and not recovery then
         local m=ui.status(s)
         if pending then m.actions[#m.actions+1]=ui.action("back",tr("返回预览", "Back to preview")) end
         if display(m) then return end
@@ -449,79 +460,49 @@ local function showPreview()
     local p=pending
     p.autoBackup=autoBackup
     p.scopeError=nil
-    if p.search.goal and p.reportRows~=p.rows then
-        p.report=goals.report(p.search,p.rows)
-        p.reportRows=p.rows
-    end
-    local report=p.report
     if view.panel then
         local model=ui.preview(p,Key.TAB and "Tab",moleDlc)
+        local counts=p.batchReport and model.metrics and model.metrics[1]
+        if counts and counts.report and counts.report.sections then
+            table.insert(counts.report.sections,1,{label=locale.lastBatchLabel(),text=p.batchReport})
+        end
         if not p.search.lineagePreview then tracker.remember(p,model,moleDlc) end
         p.hasRouteReserves=(model.routeReserveCount or 0)>0
         if display(model) then return end
     end
-    local content=pages.make(p.search,p.rows,p.actionable,p.scope,report)
+    local content=pages.make(p.search,p.rows,p.actionable,p.scope)
     for i,line in ipairs(content) do
-        content[i]=line..(report and tr("\nF2 查看培养步骤", "\nF2  Breeding steps") or tr("\nF2 查看已锁亲本", "\nF2  Locked parents"))..
+        content[i]=line..tr("\nF2 查看已锁亲本", "\nF2  Locked parents")..
             (lastRecovery and lastRecovery.enabled and tr("\nF5 查看上次合成进度", "\nF5  Last batch progress") or "")..
             (p.resume and tr("\n续做范围：上次确认的剩余配对", "\nResume includes only the pairs remaining from the last confirmation.") or "")
     end
     pageName=nil
     showText(pc,content,scopes.page(p.scope))
 end
+local openMaterials
 local function drawLocks()
-    local lines={tr("已预留的目标", "Targets with reserved materials")}
-    local ids=lockMenu.targets
-    if view.panel then
-        local m=ui.materials(lockMenu.raw,db,lockMenu.locks,settings and settings.wantedEnabled and settings.wantedSpecies or {})
-        if display(m) then return end
-    end
+    local model=lockMenu.model
+    if view.panel and display(model) then return end
+    local lines={model.description}
     local first=((lockMenu.cursor-1)//8)*8+1
-    for i=first,math.min(#ids,first+7) do
-        local skill=db and db.skills[ids[i]]
-        lines[#lines+1]=(i==lockMenu.cursor and "> " or "　 ")..(skill and skill.name or ids[i])
+    for i=first,math.min(#model.rows,first+7) do
+        lines[#lines+1]=(i==lockMenu.cursor and "> " or "　 ")..model.rows[i].label
     end
-    if #ids==0 then lines[#lines+1]=tr("暂无预留。可在目标的两代路线中预留现有材料。", "No materials reserved. Open a target's two-generation route to reserve current material holders.") end
-    lines[#lines+1]=tr("PgUp / PgDn 选择　 Insert 解除这个目标的预留　 F8 返回", "PgUp / PgDn  Select   Insert  Release this target's reserves   F8  Back")
+    if #model.rows==0 then lines[#lines+1]=model.emptyText end
+    local row=model.rows[lockMenu.cursor]
+    if not fieldPlan and row and #row.detailActions==1 then
+        lines[#lines+1]=row.detailActions[1].label
+        lines[#lines+1]=tr("PgUp / PgDn 选择　 Insert 解除这个目标的预留　 F8 返回", "PgUp / PgDn  Select   Insert  Release this target's reserves   F8  Back")
+    end
     showText(pc,{table.concat(lines,"\n")})
 end
 local function inventory()
     if fieldPlan then return fieldPlan.raw end
     return roster.snapshot()
 end
-local function openMaterials()
-    local ok,err=loadRules()
-    if not ok then return problem(err) end
-    local raw,why=inventory()
-    if not raw then return problem(why) end
-    local locks,issue=reserve:inspect(raw)
-    if not locks then return problem(issue) end
-    lockMenu={targets=locks.targets or {},cursor=1,raw=raw,locks=locks}
-    return drawLocks()
-end
-local function showGoalRoute()
-    if not valid(pc) then return end
-    if not pending or pending.scopeError or not pending.search.goal then return openMaterials() end
-    routeOpen=not routeOpen
-    if not routeOpen then return showPreview() end
-    local report=pending.report or goals.report(pending.search,pending.rows)
-    pending.report=report
-    local locks,why=reserve:inspect(pending.raw,report.target)
-    if not locks then return problem(why) end
-    if display(ui.steps(report,locks.saved)) then return end
-    local content,lines={},{}
-    for _,line in ipairs(report.lines or {}) do
-        lines[#lines+1]=line
-        if #lines==8 then content[#content+1]=table.concat(lines,"\n"); lines={} end
-    end
-    if #lines>0 or #content==0 then content[#content+1]=table.concat(lines,"\n") end
-    for i,line in ipairs(content) do
-        content[i]=(tr("目标路线　%d / %d\n%s\nInsert 预留这些材料或更新名单　End 解除本目标预留\nF7 翻页　 F2 或 F8 返回预览", "Target route  %d / %d\n%s\nInsert  Reserve or update these materials   End  Release target reserves\nF7  Next page   F2 / F8  Back to preview")):format(i,#content,line)
-    end
-    showText(pc,content)
-end
 problem=function(err)
     searchCache={}
+    trace.emit("stop","plan",run and run.tracePlan,"index",run and run.job.index,"reason",err)
     log("search stopped: " .. tostring(err))
     finishWithNotice(tostring(err) .. (sample and #sample>0 and tr("\n已读到的亲本\n", "\nParents found\n") .. table.concat(sample,"\n") or ""))
 end
@@ -543,8 +524,8 @@ dismiss=function()
     if not run and not recovery and (pageName=="quotas" or pageName=="goals" or pageName=="locks") then
         return dispatch("back")
     end
-    if choosing or recovery or routeOpen or lockMenu or editingTree then
-        choosing,recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil,nil
+    if recovery or lockMenu or editingTree then
+        recovery,lockMenu,discardPrompt=nil,nil,nil
         editingTree,textPriorities=nil,nil
         if pending then return showPreview() end
     end
@@ -559,7 +540,7 @@ dismiss=function()
     end
     local historyError=finishBackup("cancelled")
     if historyError then return finishWithNotice(historyError,"cancelled") end
-    close()
+    close(false,false,"dismissed")
 end
 loadRules=function()
     if not db then
@@ -579,8 +560,8 @@ loadRules=function()
 end
 -- The scan and the menus use the same exclusions. Read on tab entry,
 -- never during cursor movement, and keep these IDs out of saved settings.
-local function heldParents(raw,p,config,history)
-    local locks,why=reserve:inspect(raw,config and config.target)
+local function heldParents(raw,p,history)
+    local locks,why=reserve:inspect(raw)
     if not locks then return nil,why end
     if not history then
         history,why=journal:inspect(raw,p)
@@ -591,23 +572,22 @@ local function heldParents(raw,p,config,history)
     for id in pairs(history.held or {}) do blocked[id]=true end
     return blocked
 end
-local function chooseGoal()
-    if run or scan or not valid(pc) or not enabled then return end
-    if choosing then return dismiss() end
+local function showTalentReserves(focusId)
+    if run or scan or not valid(pc) or not enabled or not rawRoster then return end
     local ok,err=loadRules()
     if not ok then return problem(err) end
-    if settings then policy=prefModule.policy(settings,db,skillIndex,rawRoster and rawRoster.registered) end
-    local current=target
-    if pending and pending.resume then current=pending.search.config end
-    if rawRoster and view.panel and policy then
-        local blocked,why=heldParents(rawRoster,policy,current)
-        if not blocked then return problem(why) end
-        policy.blockedParents=next(blocked) and blocked or nil
+    policy=prefModule.policy(settings,db,skillIndex,rawRoster.registered)
+    recovery,lockMenu,discardPrompt=nil,nil,nil
+    local model=goalView.reserves(goals.targets(skillIndex,db),rawRoster,db,skillIndex,policy,focusId)
+    if view.panel and display(model) then return end
+    local content={}
+    local heading=tr("技能预留","Talent reserves").."   "..tr("持有","Owned").." / "..tr("预留","Minimum")
+    for i,row in ipairs(model.rows) do
+        local page=(i-1)//10+1
+        content[page]=(content[page] or heading).."\n"..row.label.."   "..row.held.." / "..row.quota
     end
-    choosing=picker.new(goals.targets(skillIndex,db),current)
-    recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil
-    if rawRoster and view.panel and display(goalView.build(choosing,rawRoster,db,skillIndex,current,pending and pending.report,policy and policy.priorities,policy and policy.wantedSpecies,policy)) then return end
-    showText(pc,{picker.text(choosing)})
+    pageName="goals"
+    showText(pc,#content>0 and content or {heading})
 end
 local function hubOwnsInput(discover,owner)
     if not room.hubVisible then return false end
@@ -645,15 +625,17 @@ local function parentRoom(forPad,attached)
 end
 local function searchRoom(forPad,owner,detected,page)
     if not detected then owner,detected,page=parentRoom(forPad) end
-    if not detected then return end
+    if not detected then return nil,nil,"parent page" end
     local root=detected._monster_mating
     if valid(root) then
         local read,state=pcall(controller.current,root)
-        if not read or not state or state.screen~="parents_and_child" or not state.ready then return end
+        if not read or not state or state.screen~="parents_and_child" or not state.ready then
+            return nil,nil,"native transition"
+        end
         if (forPad or readySearch) and (state.ready~=true or state.parentA or state.parentB or state.child
-            or not room.canAct(detected,page)) then return end
+            or not room.canAct(detected,page)) then return nil,nil,"occupied parent page" end
     elseif forPad then
-        return
+        return nil,nil,"synthesis controller"
     end
     return owner,detected
 end
@@ -740,7 +722,25 @@ end
 function completed.train(raw,id)
     local train=require("training_items")
     local reader=fieldPlan and roster.taskSnapshot or roster.snapshot
-    local ok,live,changed=pcall(train.train,raw,completed.store,db,settings,log,id,reader)
+    -- Re-read the committed slot and the live lock before each adjustment.
+    local function authorize(snapshot,slot,m)
+        local current=prefs:read()
+        local goal=current and current.builds and current.builds[slot]
+        local job=id and run and run.job
+        local row=job and job.rows[job.index-1]
+        if not (goal and current.generation==settings.generation and current.monsterConsent) then
+            return false,"settings_changed"
+        end
+        if not (row and row.buildSlot==slot and (require("build_rework").finished(goal,row,m)
+                or batch.materialGoal(job,snapshot,m))
+            and id==m.id and job.lastBornId==id
+            and not run.stopAfter) then return false,"build_scope_changed" end
+        local locks=reserve:inspect(snapshot)
+        if not locks then return false,"reservation_unavailable" end
+        if locks.held[id] then return false,"reserved" end
+        return true
+    end
+    local ok,live,changed=pcall(train.train,raw,completed.store,db,settings,log,id,reader,authorize,id and run and run.job)
     if not ok or not live then
         log("training stopped: "..tostring(ok and changed or live))
         pending,resumeSearch,searchCache=nil,false,{}
@@ -754,9 +754,14 @@ function completed.train(raw,id)
     return live
 end
 
-local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
+local beginPairs
+local function search(name,owner,detected,fromPad,data)
+    local mode=require("workshop_search").mode(name,data)
+    local resuming=mode.resume==true
+    local onePair=name=="lineage" and data or nil
+    local afterBatch=name=="passive" and data or nil
     if not enabled or run or scan then return end
-    if fieldPlan then return shortcuts.replan(true,true) end
+    if fieldPlan then return shortcuts.replan(true,nil,not mode.train) end
     if not owner then owner,detected=searchRoom() end
     if not detected then return end
     close(true)
@@ -765,12 +770,13 @@ local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
     if not compatible then return problem(warning) end
     resumeSearch=resuming==true
     local started = os.clock()
-    local snapshot,err = roster.snapshot()
+    local snapshot,err
+    if afterBatch then snapshot=afterBatch.raw else snapshot,err=roster.snapshot() end
     if not snapshot then return problem(err) end
     rawRoster=snapshot
     settings,err=prefs:read()
     if not settings then return problem(err) end
-    if not db and not target and not resuming then
+    if not db and not resuming and not afterBatch then
         -- The first screen can be opened with an empty ranch. No recipe or
         -- localization tables are needed to rule out an undersized parent pool.
         local base,why=pairSearch.prepare(snapshot,settings)
@@ -784,32 +790,53 @@ local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
     local rules,reason=loadRules()
     if not rules then return problem(reason) end
     policy=prefModule.policy(settings,db,skillIndex,snapshot.registered)
-    if not completed.refresh(snapshot,policy) then return end
-    if not resuming and not onePair and settings.monsterConsent then
+    local work=require("workshop_search").preflight(mode,snapshot,policy,settings)
+    if work then
+        local ready,why=require("build_seed_band").prepare(work,os.clock()+0.003)
+        if ready==nil then return problem(why) end
+        if not ready then
+            work.roomKey,work.started,work.fromPad=room.identity(scene),started,fromPad
+            scan=work
+            if view.resetPad then view.resetPad() end
+            view.close()
+            return background(tr("规划怪物路线","Planning monster routes").."\nF8    "..tr("取消搜索","Cancel search"))
+        end
+    end
+    return beginPairs(mode,snapshot,started,fromPad,onePair,afterBatch)
+end
+
+beginPairs=function(mode,snapshot,started,fromPad,onePair,afterBatch)
+    local resuming=mode.resume==true
+    local err
+    -- Birth handling has already applied the approved newborn adjustments.
+    -- A passive refresh may read the bound archive, never spend points or
+    -- items on other monsters or retry an adjustment that just failed.
+    if mode.archive and not completed.refresh(snapshot,policy) then return end
+    if mode.train and settings.monsterConsent then
         snapshot,err=completed.train(snapshot)
         if not snapshot then return problem(err) end
         rawRoster=snapshot
     end
+    require("rework_inventory").scan(policy,settings,snapshot)
+    require("rework_history").scan(prefs,policy,snapshot)
     if #policy.wantedSpecies==0 then
         if not next(policy.builds or {}) then tracker.reset() end
         require("species_routes").forgetRoutes(db)
     end
     lastRecovery,err=journal:inspect(snapshot,policy)
     if not lastRecovery then return problem((err or tr("无法读取上次合成记录", "Could not read the last synthesis record."))..tr("\nF5 查看记录处理选项", "\nF5  Review recovery options")) end
-    local config=target
     local pair
     if onePair then
         if not resuming and settings.generation==onePair.generation and sameRoster(onePair.raw,snapshot) then
             pair=pairSearch.lineagePair(snapshot,db,settings,onePair.route,onePair.id)
         end
         if not pair then return message(tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again.")) end
-        config=nil
     end
     if resuming then
         if not lastRecovery.enabled or #lastRecovery.pairs==0 then return message(lastRecovery.text or tr("上次没有可以续做的配对", "There are no unfinished pairs to resume.")) end
-        config=lastRecovery.target and lastRecovery.target~="" and {target=lastRecovery.target,copies=lastRecovery.copies} or nil
+        if require("recovery_view").legacyTarget(lastRecovery) then return message(require("recovery_view").legacyNotice()) end
     end
-    local blocked,lockError=heldParents(snapshot,policy,config,lastRecovery)
+    local blocked,lockError=heldParents(snapshot,policy,lastRecovery)
     if not blocked then return problem(lockError) end
     -- Bind unfinished builds only after applying explicit and recovery
     -- holds. The preview retains the original independent lock checks.
@@ -847,13 +874,19 @@ local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
     log(("roster=%d eligible=%d one/two/three=%s onlyTwoSkills=%s maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s filterSeconds=%.3f"):format(
         total,eligible,table.concat(counts,"/"),tostring(policy.onlyTwoSkills),policy.maxPlus,tostring(policy.maxPointGap),
         tostring(policy.protectTeam),tostring(policy.protectFavorite),tostring(policy.protectMaxPlus),filterSeconds))
-    if eligible < 2 and not config and not next(policy.builds or {}) and (total==0 or #policy.wantedSpecies==0) then
-        return message((tr("已筛选 %d 只，符合条件 %d 只。\n最低 %d 级，强化上限 +%d，%s。\n已排除受保护和预留的亲本。", "Screened %d monsters. %d eligible.\nMinimum level %d, maximum plus value +%d. %s.\nProtected and reserved parents are excluded.")):format(
-            total,eligible,policy.minLevel,parentPolicy.effectiveMax(policy),policy.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents")))
+    if eligible < 2 and not next(policy.builds or {}) and (total==0 or #policy.wantedSpecies==0) then
+        local note=tr("已筛选 %d 只，符合条件 %d 只。\n最低 %d 级，强化上限 +%d，%s。\n已排除受保护和预留的亲本。", "Screened %d monsters. %d eligible.\nMinimum level %d, maximum plus value +%d. %s.\nProtected and reserved parents are excluded."):format(
+            total,eligible,policy.minLevel,parentPolicy.effectiveMax(policy),policy.onlyTwoSkills and tr("仅两条技能树", "Exactly two talents") or tr("允许一至三条技能树", "One to three talents"))
+        if afterBatch then
+            if view.beginParentSession then view.beginParentSession(scene._monster_mating) end
+            if padEnabled and fromPad and view.startPad then view.startPad() end
+            note=afterBatch.report.."\n"..note
+        end
+        return message(note)
     end
     log(shortcuts.search.." world=" .. tostring(pc:GetWorld():GetFullName()) .. " room=" ..
         tostring(room.describe(scene)))
-    scan,err = pairSearch.begin(snapshot,db,skillIndex,roster.children,roster.skills,roster.childrenBatch,filtered,config)
+    scan,err = pairSearch.begin(snapshot,db,skillIndex,roster.children,roster.skills,roster.childrenBatch,filtered)
     if not scan then return problem(err) end
     if pair then
         local restricted,why=pairSearch.restrict(scan,{pair})
@@ -873,12 +906,10 @@ local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
             end
         end
     end
-    scan.resume,scan.config=resuming==true,config
-    scan.buildOnly=buildOnly
-    if scan.goal and #scan.eligible<filterCounts.eligible then
-        filterCounts.target=filterCounts.eligible-#scan.eligible
-        filterCounts.eligible=#scan.eligible
-    end
+    scan.resume=resuming==true
+    scan.batchReport=afterBatch and afterBatch.report
+    scan.buildOnly=mode.buildOnly
+    scan.trainMaterials=mode.train==true
     scan.filterCounts=filterCounts
     scan.fromPad=fromPad==true
     scan.moleDlc=moleDlc
@@ -893,6 +924,9 @@ local function search(resuming,owner,detected,fromPad,onePair,buildOnly)
     view.close()
     scan.preparePreview=scopes.new
     if not pair and pairSearch.reuse then
+        -- Never replay a previous preview after a birth. Keep the normal
+        -- per-pair identity checks and cache the new plan for later edits.
+        if afterBatch then require("scan_reuse").clear(searchCache) end
         local planningRoom,continuity=room.identity(scene,true,snapshot.nativeRoster and snapshot.pairSession)
         if pairSearch.reuse(scan,searchCache,planningRoom,continuity) then
             log("reused completed search with identical planning inputs")
@@ -945,7 +979,34 @@ local function verifyPreviewInputs(p,detected)
     if not sameRoster(p.raw,live) then
         return finishWithNotice(tr("牧场已变化，请按 F6 重新搜索。","The roster changed. Press F6 to search again."))
     end
-    return true
+    return true,live,current
+end
+
+-- The background index is read-only. Reacquire a bound roster in this
+-- frame and confirm the current room, user settings and locks before use.
+function completed.materials(work,where,arrivals,active)
+    local training=require("material_training")
+    trace.emit("prepare","source",where,"gen",work.prefsGeneration)
+    training.describe(work,where,log)
+    local jobs=training.jobs(work,arrivals)
+    if not jobs[1] then return work.raw,false end
+    local read=work.planningOnly and roster.taskSnapshot or roster.snapshot
+    local ok,raw,changed,refresh=pcall(training.apply,work,jobs,completed.store,db,read,prefs,heldParents,sameRoster,active,log)
+    -- Even if no item was spent, rebuild the visible task once from the
+    -- verified refusal. The follow-up plan cannot issue another item use.
+    if refresh then changed=true end
+    if not ok or not raw or changed then
+        searchCache={}
+        -- Drop every stale plan after a write, but keep a value-only
+        -- baseline in case another recruit arrives before the next scan.
+        if ok and raw and arrivals then searchCache.arrivalBaseline=require("idle_planner").observe(raw) end
+        tracker.invalidate()
+        if not ok or not raw then
+            log("material check stopped: "..tostring(ok and changed or raw))
+            return nil,require("training_text").words().check
+        end
+    end
+    return raw,changed
 end
 
 local function openResults(owner,detected,fromPad)
@@ -985,6 +1046,23 @@ end
 local function step()
     if not searchVisible(scan or readySearch.search) then return end
     if not scan then return updateReady() end
+    if scan.warmup then
+        local ready,why=require("build_seed_band").prepare(scan,os.clock()+0.003)
+        if ready==nil then return problem(why) end
+        if not ready then return end
+        -- Only resume the original request on the same empty parent screen.
+        -- Nothing was archived or trained before yielding to the game.
+        local owner,detected=searchRoom(true)
+        if not detected or hubOwnsInput(true,owner) then return close() end
+        local work=scan
+        local ok,live,current=verifyPreviewInputs({room=work.roomKey,raw=work.raw,search=work},detected)
+        if not ok then return end
+        if not current.monsterConsent or current.buildsEnabled==false or current.onlyTwoSkills
+            or current.buildSeedMode~="best" or not current.buildMaxPlus then return close() end
+        pc,scene,settings,rawRoster,scan=owner,detected,current,live,nil
+        policy=prefModule.policy(settings,db,skillIndex,live.registered)
+        return beginPairs(work.warmup,live,work.started,work.fromPad)
+    end
     local large=scan.eligible and #(scan.queryParents or scan.eligible)>240
     local tickStart=os.clock()
     local budget=large and pairSearch.queryBudget(scan,tickStart)
@@ -1053,7 +1131,6 @@ local function step()
             return message(tr("材料已有，但目前的亲本组合不满足配对或预留条件。","You have the materials, but no current pair meets the pairing and reserve requirements."))
         end
         local scope,err=scan.preparedScope
-        scan.preparedScope=nil
         if not scope then scope,err=scopes.new(scan,result) end
         if not scope then return problem(err or tr("无法核对整批预览", "Could not verify the batch preview.")) end
         -- Apply the explicit build-only selection after cache lookup. The
@@ -1062,13 +1139,31 @@ local function step()
             local ok,why=scopes.change(scope,"builds")
             if not ok then return problem(why) end
         end
-        readySearch={raw=scan.raw,rows=scope.rows,room=scan.roomKey,search=scan,scope=scope,resume=scan.resume}
+        scan.preparedScope=scope
+        plans.publish(scan.resume and "resume" or "preview",scan,scope.rows,scope)
+        if scan.trainMaterials and scan.buildReport then
+            local work=scan
+            local live,changed=completed.materials(work,"workshop",nil,function()
+                local owner,detected=searchRoom(true)
+                return enabled and work==scan and not run and detected and work.roomKey==room.identity(detected)
+                    and not hubOwnsInput(true,owner) and verifyMatingOptions()
+            end)
+            if not live then return problem(changed) end
+            if changed then
+                rawRoster,scan=live,nil
+                policy=prefModule.policy(settings,db,skillIndex,live.registered)
+                return beginPairs({buildOnly=work.buildOnly},live,work.started,work.fromPad)
+            end
+        end
+        scan.preparedScope=nil
+        readySearch={raw=scan.raw,rows=scope.rows,room=scan.roomKey,search=scan,scope=scope,resume=scan.resume,
+            batchReport=scan.batchReport}
         -- Discard the gesture that was in progress when the search finished.
         padInput:reset()
         local combinations=0
         for _,row in ipairs(scope.rows) do combinations=combinations+#(row.combinations or {}) end
-        log(("results ready mode=%s target=%s copies=%s selected=%d doubleMaterialTrees=%d"):format(scan.resume and "resume" or
-            (scan.config and "target" or "cleanup"),scan.config and scan.config.target or "-",scan.config and scan.config.copies or "-",#scope.rows,combinations))
+        log(("results ready mode=%s selected=%d doubleMaterialTrees=%d"):format(
+            scan.resume and "resume" or "normal",#scope.rows,combinations))
         scan=nil
         updateReady()
     elseif scan.phase~=scan.lastPhase or os.clock()-lastReport>=0.15 then
@@ -1076,7 +1171,7 @@ local function step()
     end
 end
 local function readyRoom()
-    if not enabled or run or not pending or not pending.actionable or choosing or recovery or routeOpen or lockMenu or
+    if not enabled or run or not pending or not pending.actionable or recovery or lockMenu or
         (pageName and pageName~="preview") then return end
     if pending.scopeError then showPreview(); return end
     if #pending.rows==0 then return end
@@ -1132,13 +1227,12 @@ local function beginBatch(reviewRows)
     local raw
     raw,err=roster.snapshot()
     if not raw then return problem(err) end
-    local config=pending.search.config
     local backup=assert(require("batch_backup").journal(journal,db))
     run,err=driver.start(job,raw,roomKey,os.clock(),backup,{
-        autoBackup=autoBackup,resuming=pending.resume,mode=config and "target" or "cleanup",
-        target=config and config.target,copies=config and config.copies,
+        autoBackup=autoBackup,resuming=pending.resume,mode="cleanup",
     })
     if not run then return problem(err) end
+    run.tracePlan=plans.publish("confirmed",pending.search,job.rows)
     if shortcuts.interrupted then shortcuts.interrupted=nil; shortcuts.status() end
     require("scan_reuse").clear(searchCache)
     run.backup=backup
@@ -1176,6 +1270,11 @@ local function beginBatch(reviewRows)
     run.batchStarted=run.activity
 end
 local function stoppedNotice(why)
+    local index=run.job.index
+    local row=run.job.rows[index]
+    trace.emit("batch","plan",run.tracePlan,"index",index,"result","stopped","reason",why,
+        "slot",row and row.buildSlot,"a",row and row.a,"b",row and row.b,
+        "allocation",run.allocationIndex==index and run.allocationStatus or "none")
     local report=tr("已合成 %d / %d 对，后续已停止\n%s", "Completed %d / %d pairs. Remaining pairs stopped.\n%s")
     finishWithNotice(report:format(run.job.index-1,#run.job.rows,tostring(why)),run.stoppedAfterBirth and "cancelled" or "stopped")
 end
@@ -1234,6 +1333,11 @@ local function execution()
     end
     local before=run.job.index
     local status,why=driver.tick(run,controller,root,roomId,stage,now)
+    if status=="submitted" then
+        trace.emit("submit","plan",run.tracePlan,"index",before)
+    elseif status=="points_allocated" then
+        trace.emit("allocation","plan",run.tracePlan,"index",before,"result","verified")
+    end
     if status=="need_player" or status=="stopped" or status=="done" then releaseClock(status) end
     if batchClock.active() and run.clockIndex~=run.job.index then
         run.clockIndex,run.clockSince=run.job.index,now
@@ -1264,6 +1368,16 @@ local function execution()
         local row=run.job.rows[before]
         local species=db.species[row.species]
         if run.job.lastBornId then
+            trace.emit("birth","plan",run.tracePlan,"index",before,"slot",row.buildSlot,
+                "a",row.a,"b",row.b,"child",row.species,"uid",run.job.lastBornId,
+                "destination",run.job.lastBornDestination or "ranch")
+            if row.copyBefore then
+                local saved,why=require("build_rework").rememberCost(run.verifiedRoster,run.job,prefs,settings,db)
+                if saved then
+                    settings,searchCache=saved,{}
+                    tracker.invalidate()
+                else log("skipped unverified return estimate: "..tostring(why)) end
+            end
             if row.reworkToken then
                 local ok,saved=require("build_rework").transfer(run.verifiedRoster,run.job,completed.store,prefs,settings,db)
                 if not ok then
@@ -1318,6 +1432,7 @@ local function execution()
         if status~="done" and status~="stopped" then message(title) end
     end
     if status=="done" then
+        trace.emit("batch","plan",run.tracePlan,"result","done","count",count)
         if count>0 and run.batchStarted then
             local elapsed=now-run.batchStarted
             log(("batch timing pace=%s pairs=%d seconds=%.2f mean=%.2f"):format(
@@ -1333,7 +1448,7 @@ local function execution()
 end
 -- The fourth parentRoom result is a possible field player, never a
 -- permission to open a workshop. Resolve the world again on key release.
-function shortcuts.replan(showTasks,changed,initial)
+function shortcuts.replan(showTasks,initial,planOnly)
     if not fieldPlan then return end
     local planner=require("field_planner")
     local raw=initial or roster.taskSnapshot()
@@ -1348,34 +1463,67 @@ function shortcuts.replan(showTasks,changed,initial)
     if not loaded then return problem(err) end
     policy=prefModule.policy(settings,db,skillIndex,raw.registered)
     if not completed.refresh(raw,policy) then return end
-    if raw.itemRoster and gameLanguage.inField and gameLanguage.inField(helpers,pc) then
+    if not planOnly and raw.itemRoster and gameLanguage.inField and gameLanguage.inField(helpers,pc) then
         raw,why=completed.train(raw)
         if not raw then return problem(why) end
     end
-    local keep=fieldPlan.generation==settings.generation and fieldPlan.target==target
+    require("rework_inventory").scan(policy,settings,raw)
+    require("rework_history").scan(prefs,policy,raw)
+    local keep=fieldPlan.generation==settings.generation
+        and require("rework_inventory").same(fieldPlan.reworkItems,policy.reworkItems)
         and fieldPlan.dlc==moleDlc and sameRoster(fieldPlan.raw,raw)
+    -- A player may close the page before the background index finishes.
+    -- Retain just the individuals present when opening or refreshing it.
+    if settings.monsterConsent then searchCache.arrivalBaseline=require("idle_planner").observe(raw) end
+    fieldPlan.prepareParents=not planOnly
+    fieldPlan.reworkItems=policy.reworkItems
     if not keep then fieldPlan.job,fieldPlan.checked=nil,nil end
-    fieldPlan.raw,fieldPlan.generation,fieldPlan.target,fieldPlan.dlc=raw,settings.generation,target,moleDlc
+    fieldPlan.raw,fieldPlan.generation,fieldPlan.dlc=raw,settings.generation,moleDlc
     rawRoster=raw
-    local goal=target and {target=target.target,copies=target.copies,session=raw.pairSession}
     local refreshed,notice=tracker.command("refresh",scoutOverlay,prefs,reserve,journal,db,moleDlc,log,
-        {raw=planner.inventory(raw),setGoal=changed or goal~=nil,goal=goal})
-    if fieldPlan.checked and tracker.seedTasks then tracker.seedTasks(fieldPlan.checked) end
+        {raw=planner.inventory(raw),setGoal=true})
+    if fieldPlan.checked and tracker.seedTasks then
+        local scope=fieldPlan.checked.preparedScope
+        plans.publish("field",fieldPlan.checked,scope and scope.rows or {})
+        tracker.seedTasks(fieldPlan.checked)
+    end
+    if fieldPlan.checked and fieldPlan.prepareParents and completed.fieldMaterials(showTasks) then return end
     if not (fieldPlan.job or fieldPlan.checked) then
         local ok,whyIndex=pcall(function()
             local rules=prefModule.policy(settings,db,skillIndex,raw.registered)
-            local blocked=heldParents(raw,rules,target)
-            planner.start(fieldPlan,db,skillIndex,settings,rules,blocked,moleDlc,target,
+            rules.reworkItems=policy.reworkItems
+            rules.materialItems=policy.materialItems
+            local blocked=heldParents(raw,rules)
+            planner.start(fieldPlan,db,skillIndex,settings,rules,blocked,moleDlc,nil,
                 room.planningKey(pc,raw.pairSession),searchCache)
         end)
         if not ok then log("field index unavailable: "..tostring(whyIndex)) end
     end
     if showTasks then
         local hud=refreshed and tracker.remaining(raw,moleDlc,true)
-        choosing,editingTree,buildState=nil,nil,nil
+        editingTree,buildState=nil,nil
         local model=planner.status(hud,notice)
         if not display(model) then return close(false,true) end
         if refreshed and fieldPlan.job then fieldPlan.taskModel=model end
+    end
+end
+
+function completed.fieldMaterials(showTasks)
+    local plan=fieldPlan
+    if not (plan and plan.checked and plan.prepareParents and plan.checked.buildReport) then return end
+    plan.prepareParents=nil
+    local live,changed=completed.materials(plan.checked,"field",nil,function()
+        return enabled and fieldPlan==plan and not (buildState and buildState.draft)
+            and require("field_planner").live(plan,pc,helpers)
+            and gameLanguage.inField(helpers,pc) and not hubOwnsInput(true,pc)
+    end)
+    if not live then problem(changed);return true end
+    if changed then
+        local tasks=showTasks or plan.taskModel~=nil and pageName=="status"
+        plan.checked,plan.taskRefresh,plan.taskModel=nil,nil,nil
+        shortcuts.replan(tasks,live,true)
+        if fieldPlan and pageName=="builds" then fieldPlan.refreshBuilds=true end
+        return true
     end
 end
 
@@ -1384,12 +1532,14 @@ function shortcuts.openPlan(owner)
     if not valid(world) then return end
     local raw=roster.taskSnapshot()
     if not raw or not raw.pairSession or not valid(owner) or owner:GetWorld():GetAddress()~=world:GetAddress() then return end
+    if returnMenu then close(false,true,"opened field planner") end
     fieldPlan={world=world:GetAddress(),raw=raw}
     pc=owner
     view.beginPlanSession()
     local saved=assert(prefs:read())
-    shortcuts.replan(not saved.monsterConsent,false,raw)
-    if fieldPlan and saved.monsterConsent then dispatch("builds") end
+    local showBuilds=saved.monsterConsent and not saved.onlyTwoSkills
+    shortcuts.replan(not showBuilds,raw)
+    if fieldPlan and showBuilds then dispatch("builds") end
     if fieldPlan and not pageName then close(false,true) end
     if fieldPlan then log("opened plan-only workspace") end
 end
@@ -1477,7 +1627,7 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
             local ok,err=pcall(function()
                 if choice==shortcuts.search then
                     if pageName=="settings" and view.flushRules and not view.flushRules(false) then return end
-                    if pageName=="goals" and view.acceptTarget and view.acceptTarget() then return end
+                    if editingTree then return end
                     return shortcuts.replan(not (buildState and buildState.draft))
                 end
                 if choice then return end
@@ -1488,8 +1638,6 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
                     if step and view.editPriorities then view.editPriorities(step) end
                 elseif (fieldPage or key==Key.F7) and view.navigate then
                     view.navigate(fieldPage and (fieldPage<0 and "up" or "down") or "page")
-                elseif pageName=="goals" and (ins or key==Key.END) and view.adjustGoalCopies then
-                    view.adjustGoalCopies(ins and 1 or -1)
                 end
             end)
             if not ok then pcall(problem,feedback.report(err,"native")) end
@@ -1497,7 +1645,7 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
         end
         -- Cancellation must work between native pages, including the birth
         -- animation. Never feed any other key to a hidden workshop.
-        if run or scan or (backFromModal and (readySearch or noticeUntil)) then
+        if run or scan or (backFromModal and (readySearch or noticeUntil or returnMenu)) then
             if backFromModal then
                 if (scan or readySearch) and valid(pc) and scene and room.searchVisible
                     and room.searchVisible(scene) and hubOwnsInput(true,pc) then return end
@@ -1549,7 +1697,7 @@ local function bind(key,fn,allowTextReview,backFromModal,choice,fieldPage)
     end)
 end
 local function scopeAction(action)
-    if not pending or run or scan or recovery or choosing or routeOpen or lockMenu or
+    if not pending or run or scan or recovery or lockMenu or
         (pageName and pageName~="preview" and pageName~="status") then return end
     local changing=action=="filter" or action=="toggle" or action=="all" or action=="upgrades" or action=="graduates"
     if changing and pending.raw.nativeRoster and pending.raw.pairSession and not pending.resume then
@@ -1564,7 +1712,8 @@ local function scopeAction(action)
         return message((err or tr("无法重算所选配对", "Could not recalculate the selected pairs."))..tr("\nF7 返回预览", "\nF7  Back to preview"))
     end
     pending.rows=pending.scope.rows
-    if changing then
+    if changing or action=="builds" then
+        plans.publish("selection",pending.search,pending.rows,pending.scope,action)
         log(("selection mode=%s selected=%d"):format(pending.scope.mode,#pending.rows))
     end
     showPreview()
@@ -1596,14 +1745,17 @@ local function editPriorities(action)
     showText(pc,{table.concat(lines,"\n")},nil,true)
 end
 local function nav(action,explicitRow)
-    if not explicitRow and view.reviewRelease and
-        ((pageName=="locks" and action=="toggle") or (pageName=="route" and action=="filter")) then
+    if not explicitRow and view.reviewRelease and pageName=="locks" and action=="toggle" then
         return view.reviewRelease()
     end
     if pageName=="settings" then
         return editPriorities(({toggle="raise",filter="lower",up="up",down="down"})[action])
     end
     if (action=="up" or action=="down" or action=="page") and view.navigate and view.navigate(action) then return end
+    if pageName=="goals" then
+        if action=="page" and view.next then view.next() end
+        return
+    end
     -- Mouse paging/filtering can highlight a new row without a click. Resolve
     -- Insert against the row on screen before touching a pair or a reserve.
     if action=="toggle" and view.selectedId and (pageName=="preview" or pageName=="locks") then
@@ -1623,65 +1775,47 @@ local function nav(action,explicitRow)
             discardPrompt=nil
             local ok,why=journal:discard()
             if not ok then return problem(why) end
-            return search(false)
+            return search("manual")
         end
         return
     end
     if lockMenu then
-        local n=#lockMenu.targets
+        local rows=lockMenu.model.rows
+        local n=#rows
         if n==0 then return end
-        if action=="toggle" then
+        if action=="toggle" and not fieldPlan then
+            local releases=rows[lockMenu.cursor].detailActions
+            local goal=explicitRow or (not pageName and #releases==1 and releases[1].targetId)
+            local function members(snapshot)
+                for _,id in ipairs(snapshot.targets) do
+                    if id==goal then return snapshot.byTarget and snapshot.byTarget[id] or {} end
+                end
+            end
+            local saved=members(lockMenu.locks)
+            if not saved then return end
             local raw,err=roster.snapshot()
             if not raw then return problem(err) end
-            local ok,why=reserve:clear(raw,lockMenu.targets[lockMenu.cursor])
+            if not sameRoster(lockMenu.raw,raw) then return openMaterials() end
+            local current,issue=reserve:inspect(raw)
+            if not current then return problem(issue) end
+            local live=members(current)
+            if not live then return openMaterials() end
+            for uid in pairs(saved) do if not live[uid] then return openMaterials() end end
+            for uid in pairs(live) do if not saved[uid] then return openMaterials() end end
+            local ok,why=reserve:clear(raw,goal)
             if not ok then return problem(why) end
-            return search(resumeSearch==true)
+            tracker.invalidate()
+            return search(resumeSearch and "resume" or "manual")
         elseif action=="up" or action=="down" then
             lockMenu.cursor=(lockMenu.cursor-1+(action=="up" and -1 or 1))%n+1
             return drawLocks()
         end
         return
     end
-    if choosing then
-        if pageName=="goals" and view.adjustGoalCopies and (action=="toggle" or action=="filter") then
-            return view.adjustGoalCopies(action=="toggle" and 1 or -1)
-        end
-        if action=="page" then picker.nextPage(choosing)
-        elseif action=="up" then picker.move(choosing,-1)
-        elseif action=="down" then picker.move(choosing,1)
-        elseif action=="toggle" then picker.quantity(choosing,1)
-        elseif action=="filter" then picker.quantity(choosing,-1) end
-        if pageName=="goals" and view.panel then
-            local m=goalView.build(choosing,rawRoster,db,skillIndex,target,nil,policy and policy.priorities,policy and policy.wantedSpecies,policy)
-            if display(m) then return end
-        end
-        return showText(pc,{picker.text(choosing)})
-    end
-    if routeOpen then
-        if action=="page" then return view.next() end
-        if action=="toggle" or action=="filter" then
-            local raw,err=roster.snapshot()
-            if not raw then return problem(err) end
-            local id=pending.report.target
-            local ok,why
-            if action=="filter" then ok,why=reserve:clear(raw,id)
-            else
-                local probe,check=batch.prepare(pending.rows,pending.raw,pending.room or "preview",pending.search.policy,pending.search.originalStock)
-                if #pending.rows>0 and (not probe or not batch.recheck(probe,raw)) then return problem(check or tr("牧场已变化，请重新搜索再预留", "The paddock changed. Search again before reserving.")) end
-                ok,why=reserve:saveMaterials(raw,id,pending.report.reserved)
-            end
-            if not ok then return problem(why) end
-            log("target reserve: "..tostring(ok))
-            routeOpen=nil
-            pending=nil
-            return message(tostring(ok)..tr("\n请重新搜索以应用材料预留", "\nSearch again to apply the material reserves."))
-        end
-        return
-    end
     return scopeAction(action)
 end
 local function reviewRecovery()
-    if not enabled or run or scan or not valid(pc) or choosing then return end
+    if not enabled or run or scan or not valid(pc) then return end
     local raw,why=roster.snapshot()
     if not raw then return problem(why) end
     rawRoster=raw
@@ -1695,7 +1829,7 @@ local function reviewRecovery()
     if not report then report={enabled=true,pairs={},text=why or tr("无法读取上次记录", "Could not read the last batch record.")} end
     local held={}
     if #(report.pairs or {})>0 then
-        local locks,lockError=reserve:inspect(raw,report.target~="" and report.target or nil)
+        local locks,lockError=reserve:inspect(raw)
         if not locks then return problem(lockError) end
         held=locks.held
     end
@@ -1708,8 +1842,7 @@ local function reviewRecovery()
         tostring(report.foreign==true),tostring(report.damaged==true)))
     -- A direct F5 has no previous preview to return to. Keep the journal
     -- scope if the player visits the rules or catalogue before recalculating.
-    if not pending and report.enabled and #(report.pairs or {})>0 then resumeSearch=true end
-    routeOpen=nil
+    if not pending then resumeSearch=report.enabled and #ready>0 end
     recovery=true
     discardPrompt=nil
     if display(model) then return end
@@ -1724,51 +1857,71 @@ local function refreshPrefs()
     policy=prefModule.policy(settings,db,skillIndex,rawRoster and rawRoster.registered)
     return true
 end
+openMaterials=function()
+    local raw,err
+    if fieldPlan then
+        raw=roster.taskSnapshot()
+        if not raw or not raw.pairSession or raw.pairSession~=fieldPlan.raw.pairSession then return close(false,true) end
+    else raw,err=roster.snapshot() end
+    if not raw then return problem(err) end
+    rawRoster=raw
+    if not refreshPrefs() then return end
+    if pending and (pending.search.prefsGeneration~=settings.generation or not sameRoster(pending.raw,raw)) then pending=nil end
+    if fieldPlan then
+        if not sameRoster(fieldPlan.raw,raw) or fieldPlan.generation~=settings.generation then
+            fieldPlan.job,fieldPlan.checked,fieldPlan.refreshBuilds=nil,nil,nil
+            tracker.invalidate()
+        end
+        fieldPlan.raw=raw
+    end
+    local locks,issue=reserve:inspect(raw)
+    if not locks then return problem(issue) end
+    local history,why=journal:inspect(raw,policy)
+    if not history then return problem(why) end
+    local wanted=settings.wantedEnabled and settings.wantedSpecies or {}
+    lockMenu={cursor=1,raw=raw,locks=locks,model=ui.materials(raw,db,locks,wanted,settings,history.held)}
+    return drawLocks()
+end
 -- The birth can replace both the mating actor and its widgets. Leave the
 -- report passive until two probes see the same empty, actionable parent
--- page. Never reopen a confirmed preview or start another search here.
+-- page. Only then start one new, unrestricted search without carrying
+-- over the previous batch's approval, resume scope or parent selection.
 local function returnToWorkshop()
     local request=returnMenu
     if not enabled or pc or run or pending or scan or readySearch or pageName then
+        log("workshop return cancelled: superseded")
         returnMenu=nil
         return
     end
-    if request.delay>0 then request.delay=request.delay-1; return end
-    request.delay=5
-    local owner,detected=searchRoom(true)
-    if not detected or hubOwnsInput(true,owner) or not view.canAutoOpen(owner) then
-        request.page=nil
-        return
+    local workshop=follow.workshop
+    if not workshop.due(request) then return end
+    local now=os.time()
+    local function waitFor(reason,inputBlocked)
+        local expired,announce=workshop.wait(request,now,reason,inputBlocked)
+        if announce then log("workshop return waiting: "..reason) end
+        if expired then return close(false,true,"workshop unavailable: "..reason) end
     end
-    if owner:GetWorld():GetAddress()~=request.world then return close() end
+    local owner,detected,why=searchRoom(true)
+    if not detected then return waitFor(why) end
+    local live,address=pcall(function() return owner:GetWorld():GetAddress() end)
+    if not live or not address or address==0 then return waitFor("world") end
+    if address~=request.world then return close(false,true,"world changed") end
     local key=room.identity(detected,true)
-    if not key or key~=request.page then request.page=key;return end
-    -- Some rooms become interactive before the paddock read succeeds.
-    -- Retry only this read during the passive notice, never the birth.
-    local read,raw,why=pcall(roster.snapshot)
-    if not read or not raw then
-        local err=tostring(read and why or raw)
-        if request.lastError~=err then log("workshop return: "..err); request.lastError=err end
-        request.page=nil
-        return
-    end
-    returnMenu,noticeUntil,follow.notice=nil,nil,nil
-    pc,scene,rawRoster=owner,detected,raw
-    if not refreshPrefs() then return end
-    if view.beginParentSession then view.beginParentSession(detected._monster_mating) end
-    padInput:reset()
-    if padEnabled and request.fromPad and view.startPad then view.startPad() end
-    local model=ui.status(request.report)
-    table.insert(model.actions,1,ui.action("settings",tr("配对规则","Pairing rules")))
-    if not display(model) then finishWithNotice(request.report) end
-end
-local function listQuotas()
-    if not refreshPrefs() then return end
-    local raw,err=inventory()
-    if not raw then return problem(err) end
-    rawRoster=raw
-    editingTree,choosing,recovery,routeOpen,lockMenu=nil,nil,nil,nil,nil
-    display(ui.quotas(goals.targets(skillIndex,db),raw,policy,skillIndex))
+    if not key then return waitFor("page identity") end
+    -- Focus loss and the Hub may last longer than the report. They do
+    -- not invalidate an otherwise live workshop. Never grab their input.
+    if hubOwnsInput(true,owner) then return waitFor("Mod Hub",true) end
+    if not view.canAutoOpen(owner) then return waitFor("focus or button release",true) end
+    if not workshop.stable(request,key) then return end
+    -- Retry only the read. The birth and all spending have already ended.
+    local read,raw,err=pcall(roster.snapshot)
+    if not read or not raw then return waitFor("roster: "..tostring(read and err or raw)) end
+    local action,reason=workshop.verify(request,raw,batch.fingerprint)
+    if action=="cancel" then return close(false,true,reason) end
+    if action=="wait" then return waitFor(reason) end
+    returnMenu=nil
+    log("batch complete: refreshing workshop preview")
+    return search("passive",owner,detected,padEnabled and request.fromPad,{raw=raw,report=request.report})
 end
 local function drawWanted(screen,focusGoal)
     settings.moleDlc=moleDlc
@@ -1801,7 +1954,7 @@ local function showWanted(screen,focusGoal)
     local err
     settings,err=prefs:read()
     if not settings then return problem(err) end
-    if screen=="monsterSettings" then return display(wantedView.controls(settings)) end
+    if settings.onlyTwoSkills or screen=="monsterSettings" then return display(wantedView.controls(settings)) end
     if settings.wantedEnabled or (screen=="routeReserves" and next(parentPolicy.activeBuilds(settings))) then
         local ok,why=loadRules()
         if not ok then return problem(why) end
@@ -1816,6 +1969,7 @@ function completed.show(action,id)
     local opening=action=="completed"
     if not opening and (pageName~="completed" or not rawRoster or not id) then return end
     local lockEdit=action=="completedAdd" or action=="completedRemove"
+    local released,restarted
     local store,raw,why=completed.store,rawRoster
     if opening or lockEdit then
         local generation=settings and settings.generation
@@ -1841,9 +1995,24 @@ function completed.show(action,id)
         if not records then return problem(completed.failure(err)) end
         local member=store.live[id]
         if not member then return end
+        if action=="completedRemove" and settings.buildsEnabled~=false and not settings.onlyTwoSkills then
+            local rules=prefModule.policy(settings,db,skillIndex,raw.registered)
+            parentPolicy.bindBuilds(rules,raw.monsters,raw)
+            released=(rules.buildLocks or {})[id] or (rules.buildAnchors or {})[id]
+            if released then
+                -- Removing the current match is itself a request to resume
+                -- the recipe. Capture the exclusion before the token is gone.
+                restarted=require("build_roster").copy(settings.builds,db)
+                if restarted then require("build_rework").restart(restarted[released],member,raw,db) end
+            else
+                for slot,b in pairs(rules.builds or {}) do
+                    if b.redo and b.redo[member.completionToken] then released=slot break end
+                end
+            end
+        end
         local ok,issue=completed.change(store,raw,records,member,action,db,settings.builds,log)
         if not ok then return problem(completed.failure(issue)) end
-        if not lockEdit then return display(completed.model(raw,records,db,settings.builds,id)) end
+        if not lockEdit then return display(completed.model(raw,records,db,settings.builds,id,policy,settings.buildsEnabled)) end
     end
     if lockEdit or (pending and (pending.search.prefsGeneration~=settings.generation or not sameRoster(pending.raw,raw))) then
         pending,resumeSearch,searchCache=nil,false,{}
@@ -1856,7 +2025,21 @@ function completed.show(action,id)
         end
         fieldPlan.raw=raw
     end
-    local model=completed.model(raw,store.records,db,settings.builds,action~="completedRemove" and id or nil)
+    -- Releasing the bound body reopens the existing recipe. A removal
+    -- record is also a durable exclusion from automatic completion.
+    if released then
+        if restarted then
+            local saved,issue=prefs:setBuilds(restarted,settings.generation,db)
+            if not saved then return problem(issue) end
+            settings=saved
+            policy=prefModule.policy(settings,db,skillIndex,raw.registered)
+        end
+        if fieldPlan then shortcuts.replan(false,raw,true)
+        elseif raw.nativeRoster and raw.pairSession then
+            return search("plan")
+        end
+    end
+    local model=completed.model(raw,store.records,db,settings.builds,action~="completedRemove" and id or nil,policy,settings.buildsEnabled)
     model.checkSupplies=opening
     model.justAdded=action=="completedAdd"
     return display(model)
@@ -1866,6 +2049,7 @@ local function buildReport(checked)
     local options=buildState.blockedParents and setmetatable({blockedParents=buildState.blockedParents},{__index=settings}) or settings
     if settings.buildsEnabled==false or checked and checked.prefsGeneration~=settings.generation then checked=nil end
     local report,bound=require("build_planner").report(settings.builds,rawRoster,db,checked,options,moleDlc)
+    bound.rebuilds=buildState.rebuilds
     -- Paused builds can still be inspected, but cannot start a rebuild.
     if settings.buildsEnabled==false then bound.buildsEnabled=false end
     return report,bound
@@ -1879,53 +2063,104 @@ end
 local function buildAction(action,id,values)
     local editor=require("build_view")
     local focus=action=="viewReserveBuild" and id
-    if action=="builds" or focus then
+    local another=action=="archiveAnother"
+    if another then
+        if pageName~="completed" or not values or not values.reworkToken or not values.anotherSlot
+            or not settings.monsterConsent or settings.onlyTwoSkills or settings.buildsEnabled==false then return end
+    elseif action=="builds" or focus then
         local raw,why=inventory()
         if not raw then return problem(why) end
         rawRoster=raw
         if not refreshPrefs() then return end
+        if settings.onlyTwoSkills then return end
         if not completed.refresh(raw,policy) then return end
         if pending and (pending.search.prefsGeneration~=settings.generation or not sameRoster(pending.raw,raw)) then pending=nil end
         buildState={favoritesPath=prefs.path,favorites=require("team_favorites").read(prefs.path)}
         action="builds"
     elseif not buildState or pageName~="builds" then return end
     local result,items
-    local optimize=action=="optimizeBuild" or action=="freshBuild" or action=="cancelOptimizeBuild"
-    if action=="optimizeBuild" and settings.buildsEnabled==false then return end
-    if optimize then
-        local raw,why=inventory()
+    local newCopy=another or action=="freshBuild"
+    if newCopy and (not settings.monsterConsent or settings.buildsEnabled==false or settings.onlyTwoSkills) then return end
+    if action=="recoverBuild" then
+        local proof=buildState.rebuilds and buildState.rebuilds[id]
+        if not proof or buildState.draft then return end
+        local raw=fieldPlan and roster.taskSnapshot() or not fieldPlan and roster.snapshot()
+        if not raw or not sameRoster(rawRoster,raw) then return buildAction("viewReserveBuild",id) end
+        local ok,saved=require("build_rework").recover(id,proof,raw,policy,journal,completed.store,prefs,settings,db)
+        if not ok then
+            if saved then return problem(completed.failure(saved)) end
+            return buildAction("viewReserveBuild",id)
+        end
+        settings,pending,resumeSearch,searchCache=saved,nil,false,{}
+        tracker.invalidate()
+        if fieldPlan then
+            fieldPlan.raw,fieldPlan.job,fieldPlan.checked=raw,nil,nil
+        end
+        return buildAction("viewReserveBuild",id)
+    elseif newCopy then
+        -- A field panel may have been open through a party swap. Bind
+        -- the selected archive to a fresh individual before giving consent.
+        local raw,why
+        if fieldPlan then raw,why=roster.taskSnapshot() else raw,why=roster.snapshot() end
         if not raw then return problem(why) end
-        if not sameRoster(rawRoster,raw) then return buildAction("viewReserveBuild",id) end
+        local same=sameRoster(rawRoster,raw)
+        if fieldPlan then
+            if raw.pairSession~=fieldPlan.raw.pairSession then return close(false,true) end
+            fieldPlan.raw=raw
+            if not same then fieldPlan.job,fieldPlan.checked=nil,nil end
+        end
+        if not same then
+            if another then return completed.show("completed") end
+            return buildAction("viewReserveBuild",id)
+        end
         rawRoster=raw
-        result,items=editor.optimize(buildState,action,id,settings.builds,raw,buildReport())
+        local records,err=completed.store:bind(raw)
+        if not records then return problem(completed.failure(err)) end
+        local history,issue=journal:inspect(raw,policy)
+        if not history then return problem(issue) end
+        local slot=another and values.anotherSlot or id
+        if history.rebuilds and history.rebuilds[slot] then return end
+        if another then
+            local m=completed.store.live[id]
+            if not m or not completed.store:verified(m) or m.completionToken~=values.reworkToken then return end
+            local slot,item=completed.anotherTarget(raw,records,db,settings.builds,policy,m)
+            if not slot or slot~=values.anotherSlot then return completed.show("completed") end
+            buildState={favoritesPath=prefs.path,favorites=require("team_favorites").read(prefs.path)}
+            result,items=editor.another(buildState,slot,settings.builds or {},item,m,raw,db)
+        else
+            result,items=editor.optimize(buildState,action,id,settings.builds,raw,buildReport(),values,db)
+        end
     else
         result,items=editor.action(buildState,action,id,values,settings.builds or {},db,skillIndex)
     end
     if focus and settings.builds and settings.builds[focus] then buildState.slot=focus end
     if result=="back" then return dispatch("back") end
     if result=="search" then
-        target=nil
-        return search(false,nil,nil,nil,nil,true)
+        return search("build")
     end
     if result=="save" then
         local saved,err=prefs:setBuilds(items,settings.generation,db)
         if not saved then return problem(err) end
-        settings,pending,resumeSearch=saved,nil,false
+        settings,pending,resumeSearch,searchCache=saved,nil,false,{}
         tracker.invalidate()
         local live=next(saved.builds or {}) and inventory()
         if live then rawRoster=live end
         policy=prefModule.policy(settings,db,skillIndex,rawRoster.registered)
         if live and not completed.refresh(live,policy) then return end
-        if optimize and fieldPlan then shortcuts.replan(false,false,live)
-        elseif action=="freshBuild" and live then
-            target=nil
-            return search(false,nil,nil,nil,nil,true)
+        if newCopy and fieldPlan then
+            fieldPlan.job,fieldPlan.checked=nil,nil
+            shortcuts.replan(false,live,true)
+        elseif newCopy and live and live.nativeRoster and live.pairSession then
+            return search("plan")
         end
     elseif result~="refresh" and result~="tree" then return end
-    if not pending and next(parentPolicy.activeBuilds(settings)) and (action=="builds" or result=="save") then
-        local blocked,why=heldParents(rawRoster,policy)
+    if next(parentPolicy.activeBuilds(settings)) and (action=="builds" or result=="save") then
+        local history,err=journal:inspect(rawRoster,policy)
+        if not history then return problem(err) end
+        buildState.rebuilds=history.rebuilds
+        local blocked,why=heldParents(rawRoster,policy,history)
         if not blocked then return problem(why) end
-        buildState.blockedParents=next(blocked) and blocked or nil
+        buildState.blockedParents=not pending and next(blocked) and blocked or nil
     end
     local checked=pending and pending.search or fieldPlan and fieldPlan.checked
     local report,bound=buildReport(checked)
@@ -1947,22 +2182,30 @@ function completed.items(action,id)
             return
         end
         ctx={id=id.uid,slot=id.slot,before=rawRoster,generation=settings.generation}
-    elseif not ctx or pageName~="trainingItems" then return
+    elseif not ctx or pageName~="trainingItems" then
+        if action=="itemUse" then trace.emit("item","stage","manual","item",id,"result","skip","reason","stale_page") end
+        return
     elseif action=="itemBack" then
         completed.bag=nil
         if ctx.slot then return buildAction("viewReserveBuild",ctx.slot) end
         local records,err=completed.store:bind(rawRoster)
         if not records then return problem(completed.failure(err)) end
         local member=completed.store.live[ctx.id]
-        local model=completed.model(rawRoster,records,db,settings.builds,ctx.id)
+        local model=completed.model(rawRoster,records,db,settings.builds,ctx.id,policy,settings.buildsEnabled)
         if member and not member.completed then model.defaultFacet="add" end
         return display(model)
     end
     local original=module.member(ctx.before,ctx.id)
-    if ctx.blocked then return end
+    local function record(result,reason,remaining)
+        trace.emit("item","stage","manual","action",action,"uid",ctx.id,"kind",original and original.kind,
+            "slot",ctx.slot,"item",action=="itemUse" and id,"stock",ctx.bag and ctx.bag[id],
+            "after",remaining,"result",result,"reason",reason)
+    end
+    if ctx.blocked then record("skip","blocked");return end
     -- An ordinary item rejection must not dismantle the workspace. Never
     -- leave stale counts or a live retry button after an uncertain write.
     local function stopped(code,stage)
+        record(code,stage)
         log("training item "..action.." "..stage.." result="..tostring(code))
         ctx.blocked=text.message(code)
         ctx.keys,ctx.bag,completed.bag={},{},ctx
@@ -1990,12 +2233,14 @@ function completed.items(action,id)
     local focus,notice,used,before
     if not place then
         ctx.blocked=text.message("readOnly")
+        record("skip","readOnly")
         log("training item "..action.." read-only: no active field player or empty parent page")
     elseif action=="itemUse" then
         -- No queued retries, even on an ambiguous native result.
         completed.bag=nil
         local code
         used,code,before=module.use(ctx,live,id)
+        if not used and code~="uncertain" and code~="stale" then record("skip",code) end
         log("training item "..tostring(id).." result="..tostring(code))
         pending,resumeSearch,searchCache=nil,false,{}
         tracker.invalidate()
@@ -2015,6 +2260,7 @@ function completed.items(action,id)
     if used then
         notice=module.receipt(before,m,id,ctx.bag[id],bag[id])
         if not notice then return stopped("uncertain","receipt") end
+        record("used","verified",bag[id])
         log("training item "..tostring(id).." verified: "..notice)
     end
     if fieldPlan then fieldPlan.raw=live end
@@ -2045,9 +2291,9 @@ saveRules=function(values)
     if values.maxPointGap==-1 then values.maxPointGap=nil end
     local saved,err=prefs:filters(values)
     if not saved then return nil,err end
-    settings,pending=saved,nil
-    tracker.invalidate()
-    policy=prefModule.policy(saved,db,skillIndex,rawRoster and rawRoster.registered)
+    local resume=resumeSearch
+    shortcuts.reserveChanged(saved)
+    resumeSearch=resume
     log(("filters saved minLevel=%d maxPlus=%d maxGap=%s team=%s favorites=%s protectMaxPlus=%s onlyTwoSkills=%s priorities=%s"):format(saved.minLevel,saved.maxPlus,tostring(saved.maxPointGap),
         tostring(saved.protectTeam),tostring(saved.protectFavorite),tostring(saved.protectMaxPlus),tostring(saved.onlyTwoSkills),table.concat(saved.priorities,">")))
     return saved
@@ -2067,13 +2313,13 @@ dispatch=function(action,id,values,reviewRows)
     end
     values=values or {}
     if pending and pending.textReview then return end
-    if action=="skills" then action="goals" end
+    if action=="skills" or action=="quotas" then action="goals" end
     if action=="reserves" then
-        -- Talent counts remain available before accepting monster spoilers.
-        action=settings and settings.monsterConsent and "routeReserves" or "quotas"
+        -- The protection list needs no monster catalogue or spoiler consent.
+        action=settings and settings.monsterConsent and not settings.onlyTwoSkills and "routeReserves" or "locks"
     end
-    -- Gate before clearing the current page or loading the catalog. Keyboard
-    -- shortcuts, controller navigation and the cleanup link use this same path.
+    -- Apply the same route guard before keyboard and controller navigation.
+    if settings and settings.onlyTwoSkills and require("reserve_controls").routeAction(action) then return end
     if action=="allowMonsters" or (action=="hideMonsters" and pageName=="monsterSettings") then
         local reveal=action=="allowMonsters"
         if reveal and type(id)~="table" then return end
@@ -2122,26 +2368,24 @@ dispatch=function(action,id,values,reviewRows)
     if action=="monsters" or action=="wanted" or action=="routeReserves" or action=="completed" or action=="builds" or action=="monsterSettings" then
         local saved,err=prefs:read()
         if not saved then return problem(err) end
+        if saved.onlyTwoSkills and require("reserve_controls").routeAction(action) then return end
         if not saved.monsterConsent then
             return view.requestConfirmation(wantedView.spoilerPrompt(),{screen=action,generation=saved.generation})
         end
     end
-    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="quotas" or action=="recovery" or action=="wanted" or action=="monsters" or action=="routeReserves" or action=="completed" or action=="builds" or action=="monsterSettings" or action=="locks" or action=="route" then
-        editingTree,choosing,recovery,routeOpen,lockMenu,discardPrompt=nil,nil,nil,nil,nil,nil
+    if action=="tabPreview" or action=="back" or action=="settings" or action=="goals" or action=="recovery" or action=="wanted" or action=="monsters" or action=="routeReserves" or action=="completed" or action=="builds" or action=="monsterSettings" or action=="locks" then
+        editingTree,recovery,lockMenu,discardPrompt=nil,nil,nil,nil
         textPriorities=nil
     end
     if action=="tabPreview" or action=="back" then
         if pending and not pending.scopeError then return showPreview() end
-        return search(resumeSearch==true)
+        return search(resumeSearch and "resume" or "manual")
     end
     if action=="select" then
-        if pageName=="goals" and choosing then
-            if id==goalView.cleanupId then choosing.cursor=1; return true end
-            for i,v in ipairs(choosing.items) do if v.id==id then choosing.cursor=i; return true end end
-        elseif pageName=="preview" and pending then
+        if pageName=="preview" and pending then
             for i,r in ipairs(pending.scope.base) do if r.a==id then pending.scope.cursor=i; return true end end
         elseif pageName=="locks" and lockMenu then
-            for i,tree in ipairs(lockMenu.targets) do if tree==id then lockMenu.cursor=i; return true end end
+            for i,row in ipairs(lockMenu.model.rows) do if row.id==id then lockMenu.cursor=i; return true end end
         end
         return false
     end
@@ -2155,12 +2399,12 @@ dispatch=function(action,id,values,reviewRows)
         return showWanted(pageName)
     end
     if type(action)=="string" and action:sub(1,9)=="completed" then return completed.show(action,id) end
-    if action=="optimizeBuild" or action=="freshBuild" or action=="cancelOptimizeBuild" then return buildAction(action,id,values) end
+    if action=="archiveAnother" or action=="freshBuild" or action=="recoverBuild" then return buildAction(action,id,values) end
     if type(action)=="string" and action:sub(1,5)=="build" then return buildAction(action,id,values) end
-    if action=="search" then return search(resumeSearch==true) end
+    if action=="search" then return search(resumeSearch and "resume" or "manual") end
     if action=="monsters" or action=="wanted" or action=="routeReserves" or action=="monsterSettings" then
         return showWanted(action)
-    elseif action=="viewReserveBuild" and pageName=="routeReserves" then
+    elseif action=="viewReserveBuild" and (pageName=="routeReserves" or pageName=="completed") then
         return buildAction(action,id)
     elseif action=="viewReserveGoal" and pageName=="routeReserves" then
         return showWanted("wanted",id)
@@ -2203,7 +2447,7 @@ dispatch=function(action,id,values,reviewRows)
         require("species_routes").forgetRoutes(db)
         return showWanted(pageName)
     elseif action=="lineagePreview" and pageName=="wanted" and pending and settings.wantedEnabled then
-        return search(false,nil,nil,nil,{id=id,raw=pending.raw,route=pending.search.wantedRoute,
+        return search("lineage",nil,nil,nil,{id=id,raw=pending.raw,route=pending.search.wantedRoute,
             generation=pending.search.prefsGeneration})
     elseif action=="treeLock" and pageName=="wanted" and settings.wantedEnabled then
         local snapshot,err=inventory()
@@ -2227,18 +2471,29 @@ dispatch=function(action,id,values,reviewRows)
     elseif action=="settings" then
         return shortcuts.rules()
     elseif action=="applySettings" and pageName=="settings" then
-        return search(resumeSearch)
-    elseif action=="quotas" then return listQuotas()
-    elseif action=="toggleQuotas" and pageName=="quotas" then
+        return search(resumeSearch and "resume" or "manual")
+    elseif action=="goals" then return showTalentReserves()
+    elseif action=="toggleQuotas" and pageName=="goals" then
         local saved,err=prefs:pauseQuotas(not policy.quotasPaused,settings.generation)
         if not saved then return problem(err) end
         shortcuts.reserveChanged(saved)
-        return listQuotas()
-    elseif action=="editQuota" and pageName=="quotas" and db.skills[id] then
+        return showTalentReserves(id)
+    elseif (action=="moreQuota" or action=="lessQuota") and pageName=="goals" and db.skills[id] then
+        local key=parentPolicy.key(policy,id)
+        local n=(policy.configuredThresholds[key] or 0)+(action=="moreQuota" and 1 or -1)
+        if n<0 or n>99 then return end
+        local saved,err=prefs:quota(key,n,policy.families[key],settings.generation)
+        if not saved then return problem(err) end
+        shortcuts.reserveChanged(saved)
+        return showTalentReserves(id)
+    elseif action=="editQuota" and pageName=="goals" and db.skills[id] then
+        local origin=id
         id=parentPolicy.key(policy,id)
         editingTree=id
-        return display(ui.quota(id,db.skills[id].name,policy.configuredThresholds[id] or 0,policy.suggested[id] or 0,
-            policy.quotasPaused,policy.coopRare[id],policy.families[id]~=nil))
+        local editor=ui.quota(id,db.skills[id].name,policy.configuredThresholds[id] or 0,policy.suggested[id] or 0,
+            policy.quotasPaused,policy.coopRare[id],policy.families[id]~=nil)
+        editor.originId=origin
+        return display(editor)
     elseif (action=="applyQuota" or action=="defaultQuota") and editingTree and pageName=="quota-"..editingTree then
         local n=action=="applyQuota" and values.copies or nil
         if action=="applyQuota" and math.type(n)~="integer" then return problem(tr("请输入 0 到 99 的整数", "Enter a whole number from 0 to 99.")) end
@@ -2246,13 +2501,9 @@ dispatch=function(action,id,values,reviewRows)
         if not saved then return problem(err) end
         log("skill reserve saved "..db.skills[editingTree].name.."="..tostring(n or "default"))
         shortcuts.reserveChanged(saved)
-        return listQuotas()
-    elseif action=="goals" then return chooseGoal()
-    elseif action=="cleanup" and pageName=="goals" then target=nil; return search(false)
-    elseif action=="target" and pageName=="goals" and db.skills[id] then
-        if math.type(values.copies)~="integer" or values.copies<1 or values.copies>99 then return problem(tr("目标份数须为 1 到 99", "The target must be between 1 and 99 copies.")) end
-        target={target=id,copies=values.copies}
-        return search(false)
+        local edited=editingTree
+        editingTree=nil
+        return showTalentReserves(edited)
     elseif (action=="toggle" or action=="excludeReviewPair") and pageName=="preview" and pending then
         local fromReview=action=="excludeReviewPair"
         if fromReview and (reviewRows~=pending.rows or not pending.scope.byParent[id]) then return end
@@ -2270,19 +2521,16 @@ dispatch=function(action,id,values,reviewRows)
         return scopeAction(action:sub(8))
     elseif action=="filter" and pageName=="preview" then return scopeAction("filter")
     elseif action=="locks" then return openMaterials()
-    elseif action=="route" then return showGoalRoute()
     elseif action=="recovery" then return reviewRecovery()
     elseif action=="freshPreview" and recovery and lastRecovery and lastRecovery.freshPreview then
-        return search(false)
-    elseif action=="resume" and recovery and lastRecovery and #(lastRecovery.pairs or {})>0 then return search(true)
+        return search("manual")
+    elseif action=="resume" and recovery and lastRecovery and #(lastRecovery.pairs or {})>0 then return search("resume")
     elseif action=="discard" and recovery and lastRecovery and lastRecovery.enabled then
         local ok,err=journal:discard()
         if not ok then return problem(err) end
-        return search(false)
-    elseif action=="unlock" and lockMenu then
-        if dispatch("select",id) then return nav("toggle",id) end
-    elseif action=="reserve" and routeOpen then return nav("toggle")
-    elseif action=="unreserve" and routeOpen then return nav("filter",pending.report.target)
+        return search("manual")
+    elseif action=="unlock" and pageName=="locks" and lockMenu and id then
+        return nav("toggle",id)
     elseif action=="all" then
         if reviewRows then return beginBatch(reviewRows) end
         return requestBatchReview()
@@ -2299,7 +2547,7 @@ function shortcuts.review(owner,detected,page)
     return dispatch("recovery")
 end
 bind(Key.F3,function(owner,detected,page)
-    if not run and not scan and valid(pc) and not choosing and not recovery and not routeOpen and not lockMenu and
+    if not run and not scan and valid(pc) and not recovery and not lockMenu and
         (not pageName or pageName=="preview" or pageName=="status") then
         if searchRoom(false,owner,detected,page) then dispatch("settings") end
     end
@@ -2321,15 +2569,13 @@ function shortcuts.find(owner,detected,page)
         if buildState and buildState.draft then return end
         -- The search shortcut is the combined plan on every roster page.
         -- Only the explicit Preview builds button narrows the selection.
-        target=nil
-        return search(false,owner,detected)
+        return search("manual",owner,detected)
     end
-    if pageName=="goals" and view.acceptTarget and view.acceptTarget() then return end
-    if choosing then target=picker.choice(choosing); return search(false,owner,detected) end
-    if recovery and lastRecovery and lastRecovery.freshPreview then return search(false,owner,detected) end
+    if editingTree then return end
+    if recovery and lastRecovery and lastRecovery.freshPreview then return search("manual",owner,detected) end
     if recovery and (not lastRecovery or #(lastRecovery.pairs or {})==0) then return end
     -- Repeating F6 must match Search again even outside the recovery page.
-    search(recovery==true or resumeSearch==true,owner,detected)
+    search((recovery==true or resumeSearch==true) and "resume" or "manual",owner,detected)
 end
 for _,name in ipairs(shortcuts.order) do
     bind(shortcuts.keys[name],nil,false,false,name)
@@ -2350,8 +2596,12 @@ bind(Key.ENTER or Key.RETURN or 0x0D,function()
         beginBatch(review.reviewRows)
     end
 end,true)
-bind(Key.F2,function() if not choosing and not recovery and not run and (not pageName or pageName=="preview" or pageName=="route" or pageName=="status") then showGoalRoute() end end)
-bind(Key.HOME,function() if pageName=="settings" then editPriorities("reset") else chooseGoal() end end)
+bind(Key.F2,function() if not recovery and not run and (not pageName or pageName=="preview" or pageName=="status") then openMaterials() end end)
+bind(Key.HOME,function()
+    if pageName=="settings" then return editPriorities("reset") end
+    -- The read-only text fallback has a scanned roster but no panel name.
+    if rawRoster and not editingTree and (pageName or not (recovery or lockMenu)) then dispatch("goals") end
+end)
 bind(Key.END,function() nav("filter") end)
 bind(Key.INS or Key.INSERT,function() nav("toggle") end)
 bind(Key.PAGE_UP or Key.PRIOR,function() nav("up") end,nil,nil,nil,-1)
@@ -2366,7 +2616,7 @@ RegisterLoadMapPreHook(function()
         log(searchCache.travel and "map changed: holding completed plan for revalidation"
             or "map changed: discarded plan without full native identity")
     end
-    close(false,true)
+    close(false,true,"map change")
     require("panel_skin").reset()
     require("monster_portraits").reset()
 end)
@@ -2426,7 +2676,7 @@ local function padFrame()
         if readySearch then return openResults(player,detected,true) end
         view.beginParentSession(detected._monster_mating)
         view.startPad()
-        return search(false,player,detected,true)
+        return search("manual",player,detected,true)
     end
     if mode=="run" then
         if event=="back" then dismiss() end
@@ -2458,7 +2708,10 @@ local function checkHub()
     local lost=view.modalLostFocus()
     -- Only a focus change or an explicit command discovers top-level widgets.
     -- While another window holds focus, throttle retries to twice a second.
-    local discover=lost and (not hadFocusLoss or not hubProbe or hubProbe<=0)
+    -- A press can briefly move focus to the game. If recovery had to wait
+    -- for its release, probe again before the next click, not 30 ticks later.
+    local discover=lost and (not hadFocusLoss or not hubProbe or hubProbe<=0
+        or (view.focusRetryReady and view.focusRetryReady()))
     hadFocusLoss=lost
     hubProbe=discover and 30 or math.max(0,(hubProbe or 0)-1)
     if discover and not fieldPlan and room.observe(scene,true).stage~="parents_and_child" then close(false,true); return true end
@@ -2477,6 +2730,18 @@ local function checkHub()
     padSlot,padOwner=nil,nil
     return true
 end
+function shortcuts.idleField(probe)
+    local owner=helpers.GetPlayerController()
+    if not valid(owner) or not gameLanguage.inField(helpers,owner) or hubOwnsInput(probe,owner) then return end
+    -- Do not publish a new baseline over a catch while the item menu is
+    -- paused. Recheck on return, including the last frame before publish.
+    if probe and helpers.GetGameplayStatics then
+        local game=helpers.GetGameplayStatics()
+        if not game or not game:IsValid() or game:IsGamePaused(owner) then return end
+    end
+    local world=owner:GetWorld()
+    if valid(world) then return owner,world:GetAddress() end
+end
 local function updateFrame()
     -- Read active before touching field tasks, acceleration or native input.
     -- A released clock may still need a bounded retry after world teardown.
@@ -2488,6 +2753,7 @@ local function updateFrame()
             local ok,cache=pcall(planner.tick,fieldPlan,settings,roster,sameRoster,log)
             if not ok then fieldPlan.job=nil; log("field index skipped: "..tostring(cache))
             elseif cache then searchCache=cache end
+            if ok and fieldPlan.checked and completed.fieldMaterials() then return end
             if ok and fieldPlan.checked and pageName=="builds" and buildState and not buildState.draft
                 and next(parentPolicy.activeBuilds(settings)) then fieldPlan.refreshBuilds=true end
         end
@@ -2518,12 +2784,23 @@ local function updateFrame()
         if view.retryRelease then view.retryRelease() end
         return false
     end
-    tracker.tick(scoutOverlay and not (pc or scene or run or scan or readySearch or noticeUntil),
-        moleDlc,hubOwnsInput,log,scoutPosition,prefs,reserve,journal)
+    local showGuide=scoutOverlay and not (pc or scene or run or scan or readySearch or noticeUntil or returnMenu)
+    -- Never put a live sample in searchCache. The two background readers
+    -- can share a read only within this one game-thread callback.
+    local reads
+    if showGuide then
+        local idle=package.loaded.idle_planner
+        reads={watch=idle and idle.levelWatch and idle.levelWatch(searchCache)}
+    end
+    if feedback.flush then feedback.flush() end
+    tracker.tick(showGuide,moleDlc,hubOwnsInput,log,scoutPosition,prefs,reserve,journal,reads)
+    local hud=package.loaded.scout_overlay
+    if showGuide and hud and hud.tick and not reads.busy then hud.tick() end
     if noticeUntil and os.time()>=noticeUntil then
-        noticeUntil,returnMenu,follow.notice=nil,nil,nil
+        noticeUntil,follow.notice=nil,nil
         if not (pc or scene or pending or scan or run or pageName) then view.close() end
-    elseif returnMenu then
+    end
+    if returnMenu then
         returnToWorkshop()
     end
     if pc and not run then
@@ -2580,6 +2857,36 @@ local function updateFrame()
             if not ok then log("field forecast refresh skipped: "..tostring(shown)) end
         end
     end
+    if not db and room.planningKey and roster.scoutSnapshot and roster.taskSnapshot and gameLanguage.inField
+        and not (pc or scene or fieldPlan or pending or scan or run or readySearch or pageName
+            or noticeUntil or hubCovered or returnMenu or requestedLanguage or reads and reads.busy
+            or searchCache.coldOff) then
+        local ok,arrival=pcall(require("idle_planner").arrived,searchCache,prefs,roster,shortcuts.idleField,reads)
+        if ok and arrival then ok,arrival=pcall(loadRules) end
+        if not ok then
+            searchCache.coldOff=true
+            log("recruit check deferred to F6: "..tostring(arrival))
+        end
+    end
+    if db and skillIndex and not db.planningOnly and room.planningKey and roster.scoutSnapshot
+        and roster.taskSnapshot and gameLanguage.inField and not searchCache.idleError then
+        if pc or scene or fieldPlan or pending or scan or run or readySearch or pageName
+            or noticeUntil or hubCovered or returnMenu or requestedLanguage then
+            searchCache.idle=nil
+        elseif not (reads and reads.busy) then
+            local ok,why,arrivals,world=pcall(require("idle_planner").tick,searchCache,db,skillIndex,prefs,
+                heldParents,moleDlc,roster,sameRoster,shortcuts.idleField,log,reads)
+            if not ok then
+                searchCache.idle,searchCache.idleError=nil,true
+                log("field precomputation suspended: "..tostring(why))
+            elseif arrivals and why and why.buildReport then
+                completed.materials(why,"arrival",arrivals,function()
+                    local owner,here=shortcuts.idleField(true)
+                    return enabled and owner and here==world and helpers.GetGameplayStatics~=nil
+                end)
+            end
+        end
+    end
     if scan or readySearch then
         local ok,err=pcall(step)
         if not ok then pcall(problem,feedback.report(err,"native")) end
@@ -2616,6 +2923,7 @@ LoopInGameThreadWithDelay(16,function()
         pcall(close,false,true)
         log("frame error: "..tostring(result))
     end
+    if trace.pending then trace.flush() end
     return false
 end)
-log("3.2.14 build 118 synthesis search loaded")
+log("3.2.46 build 150 synthesis search loaded")

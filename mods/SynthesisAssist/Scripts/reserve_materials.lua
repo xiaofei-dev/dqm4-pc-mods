@@ -5,6 +5,19 @@ local tr = require("synth_locale").t
 local goals=require("goal_planner")
 local M={}
 
+-- Recipe claims guide ordinary pairing. They cannot hide a build material
+-- just because it reached the minimum level for the ordinary pool.
+-- Reject stale claims, and leave real stock checks to the verified trial.
+function M.usableForBuild(m,claim)
+    if not claim then return true end
+    if type(claim)~="table" or type(claim.trees)~="table" or not next(claim.trees) then return false end
+    if not m or type(m.skills)~="table" then return false end
+    local held={}
+    for _,s in ipairs(m.skills) do held[type(s)=="table" and s.id or s]=true end
+    for id in pairs(claim.trees) do if not held[id] then return false end end
+    return true
+end
+
 function M.assign(index,eligible,thresholds,stock)
     local claims,targets={},{}
     for id,n in pairs(thresholds) do

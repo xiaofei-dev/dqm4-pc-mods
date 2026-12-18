@@ -1,11 +1,21 @@
 local tr = require("synth_locale").t
 local feedback = require("native_feedback")
+local byUid = require("roster_order")
 local M = {}
 local bindings = {}
 
+local bytes={}
+for i=0,255 do bytes[("%02x"):format(i)]=string.char(i) end
 local function unhex(value)
     assert(#value % 2 == 0 and not value:find("[^0-9a-f]"), "invalid roster text")
-    return (value:gsub("..", function(pair) return string.char(tonumber(pair,16)) end))
+    return (value:gsub("..",bytes))
+end
+
+-- Only the spelling of an enum is immutable. Keep one scan of validated
+-- hex -> string conversions. Never infer registration or ownership from it.
+local previousNames={}
+local function species(key)
+    return previousNames[key] or unhex(key)
 end
 
 -- Original enum order (RVA 0456C050). Keys, like monster kinds and talent
@@ -20,9 +30,10 @@ local crowns={[12]="life",[13]="magic",[14]="strength",[16]="agility",
     [17]="wisdom",[50]="fortitude",[58]="impulse"}
 local accessoryTraits={
     [7]=121,[11]=16,[31]=8,[32]=40,[34]=122,[36]=202,[37]=203,[38]=225,
-    [39]=226,[40]=227,[43]=230,[44]=231,[45]=232,[46]=233,[56]=98,[57]=95,
+    [39]=226,[40]=227,[41]=228,[43]=230,[44]=231,[45]=232,[46]=233,
+    [53]=97,[56]=98,[57]=95,
     [61]=37,[62]=91,[64]=17,[66]=29,[67]=22,[68]=78,[70]=116,[71]=10,
-    [72]=96,[82]=249,[90]=257,[98]=265,[99]=266,
+    [72]=96,[78]=245,[82]=249,[90]=257,[98]=265,[99]=266,
 }
 local function enumNumber(value,maximum)
     local n=tonumber(value)
@@ -66,17 +77,18 @@ local function parseBuild(member,fields)
     member.parents,member.grandparents={},{}
     for i=6,#fields do
         if fields[i]~="" then
-            local key=unhex(fields[i])
+            local key=species(fields[i])
             assert(#key<46 and not key:find("%z") and utf8.len(key),"invalid ancestor key")
             if i<=7 then member.parents[i-5]=key else member.grandparents[i-7]=key end
         end
     end
 end
 
-local function parse(raw)
+local function parse(raw,previewOnly,pulse)
     assert(raw:sub(1,8) == "ROSTER2\n" and raw:sub(-1)=="\n", "incomplete or unrecognized roster")
     local monsters, registered, ids = {}, {}, {}
     local pairSession
+    local lines,individuals=0,0
     for line in raw:sub(9):gmatch("([^\n]+)\n") do
         local fields={}
         for value in (line.."\t"):gmatch("([^\t]*)\t") do fields[#fields+1]=value end
@@ -104,7 +116,7 @@ local function parse(raw)
             end
         elseif fields[1]=="K" then
             assert(#fields==2, "invalid bestiary row")
-            registered[unhex(fields[2])]=true
+            registered[species(fields[2])]=true
         else
             assert(fields[1]=="M" and #fields>=11 and #fields<=14, "invalid monster row")
             local id=fields[2]
@@ -112,7 +124,7 @@ local function parse(raw)
             for i=7,9 do
                 assert(fields[i]=="0" or fields[i]=="1","invalid favorite or party flag")
             end
-            local mon={id=id, kind=unhex(fields[3]), experience=assert(tonumber(fields[4])),
+            local mon={id=id, kind=species(fields[3]), experience=assert(tonumber(fields[4])),
                 plus=assert(tonumber(fields[5])), unspent=assert(tonumber(fields[6])),
                 favorite=fields[7]=="1", party=fields[8]=="1", reserve=fields[9]=="1",
                 nickname=unhex(fields[10]), level=assert(tonumber(fields[11])), skills={}}
@@ -125,11 +137,18 @@ local function parse(raw)
             end
             monsters[#monsters+1]=mon
         end
+        if pulse then
+            lines=lines+1
+            if lines>=64 or #monsters-individuals>=24 then
+                lines,individuals=0,#monsters
+                pulse()
+            end
+        end
     end
     assert(#monsters>0,"empty active roster")
-    table.sort(monsters,function(a,b) return #a.id==#b.id and a.id<b.id or #a.id<#b.id end)
+    table.sort(monsters,byUid)
     local snapshot={monsters=monsters, registered=registered,pairSession=pairSession,nativeRoster=true}
-    require("build_growth").observe(snapshot)
+    if not previewOnly then require("build_growth").observe(snapshot) end
     return snapshot
 end
 
@@ -161,15 +180,20 @@ end
 -- the field planner. A damaged lock file cannot mean an empty lock list.
 local completionBinder
 function M.bindCompleted(fn) completionBinder=fn end
-function M.snapshot()
+function M.snapshot(previewOnly,pulse)
+    -- A suspended read must never commit growth or replace the active
+    -- completion binding with a snapshot captured in an earlier frame.
+    if previewOnly~=true then pulse=nil end
     local raw,err=invoke("roster_snapshot","accessories")
     if not raw then return nil,err end
-    local ok,result=pcall(parse,raw)
+    if pulse then pulse() end
+    local ok,result=pcall(parse,raw,previewOnly==true,pulse)
     if not ok then return nil,feedback.report(result,"roster") end
     if completionBinder then
-        local bound,why=completionBinder(result)
+        local bound,why=completionBinder(result,previewOnly==true)
         if not bound then return nil,why end
     end
+    if pulse then return result,raw end
     return result
 end
 
@@ -259,7 +283,8 @@ function M.useItem(raw,m,key)
     local called,code=pcall(invoke,"roster_use_training_item",proof..id.."\t"..expected)
     if not called then return nil,"uncertain" end
     if code=="ok" then return true,code end
-    if code=="unsafe" or code=="preset" or code=="noeffect" or code=="empty" or
+    if code=="service" or code=="registry" or code=="signature" or code=="catalog" or code=="allocation" or
+        code=="unsafe" or code=="preset" or code=="noeffect" or code=="empty" or
         code=="stale" or code=="unavailable" or code=="invalid" then return nil,code end
     return nil,"uncertain"
 end
@@ -293,7 +318,9 @@ local function scoutSnapshot(tracked)
     for line in rows:gmatch("([^\n]*)\n") do
         -- Legacy snapshots leave all three protection flags unknown (nil).
         local id,key,level,favorite,party,reserve
-        if version~="1" then
+        if line:sub(1,2)=="K\t" then
+            key=line:match("^K\t([0-9a-f]+)$")
+        elseif version~="1" then
             local value
             if version=="3" then
                 id,key,value,favorite,party,reserve=line:match("^M\t([1-9a-f][0-9a-f]*)\t([0-9a-f]+)\t([^\t]+)\t([01])\t([01])\t([01])$")
@@ -311,11 +338,10 @@ local function scoutSnapshot(tracked)
         else
             id,key=line:match("^M\t([1-9a-f][0-9a-f]*)\t([0-9a-f]+)$")
         end
-        if not id then key=line:match("^K\t([0-9a-f]+)$") end
         assert(key and #key<=510,"invalid field roster row")
         local kind=names[key]
         if not kind then
-            kind=unhex(key)
+            kind=species(key)
             assert(not kind:find("%z"),"invalid field species")
             names[key]=kind
         end
@@ -329,11 +355,49 @@ local function scoutSnapshot(tracked)
         end
     end
     assert(#monsters>0,"empty field roster")
+    previousNames=names
     return {monsters=monsters,registered=registered,pairSession=session}
 end
 
-function M.scoutSnapshot(tracked)
-    local ok,snapshot,err=pcall(scoutSnapshot,tracked)
+-- The caller supplies a new scope for a single game-thread callback only.
+-- Combining the tracker and idle watches saves a second native traversal
+-- while each consumer still sees only its own level requests.
+local function sharedScout(tracked,reads)
+    local sample=reads.scout
+    if not sample then
+        local watch,count={},0
+        for _,requests in ipairs({reads.watch,tracked or nil}) do
+            for id,value in pairs(requests) do
+                if value and not watch[id] then
+                    -- The native cap applies to a single request. Never let
+                    -- a large union silently remove either consumer's levels.
+                    count=count+1
+                    if count>8192 then return scoutSnapshot(tracked) end
+                    watch[id]=true
+                end
+            end
+        end
+        local live,err=scoutSnapshot(watch)
+        if not live then return nil,err end
+        sample={watch=watch,live=live}
+        reads.scout=sample
+    else
+        for id,value in pairs(tracked or {}) do
+            if value and not sample.watch[id] then return scoutSnapshot(tracked) end
+        end
+    end
+    local monsters,registered={},{}
+    for i,m in ipairs(sample.live.monsters) do
+        monsters[i]={id=m.id,kind=m.kind,favorite=m.favorite,party=m.party,reserve=m.reserve,
+            level=tracked and tracked[m.id] and m.level or nil}
+    end
+    for kind in pairs(sample.live.registered) do registered[kind]=true end
+    return {monsters=monsters,registered=registered,pairSession=sample.live.pairSession}
+end
+
+function M.scoutSnapshot(tracked,reads)
+    local read=reads and reads.watch and sharedScout or scoutSnapshot
+    local ok,snapshot,err=pcall(read,tracked,reads)
     if not ok then return nil,feedback.report(snapshot,"roster") end
     return snapshot,err
 end
@@ -342,11 +406,13 @@ end
 -- talent/lock fingerprints. The roster reader does not query any pairs.
 -- Check ownership and team flags against the lightweight field reader
 -- before publishing. Never hand the result to a batch or a preview.
-function M.taskSnapshot()
+function M.taskSnapshot(previewOnly,pulse)
+    if previewOnly~=true then pulse=nil end
     local first=M.scoutSnapshot()
     if not first or not first.pairSession then return end
-    local raw=M.snapshot()
+    local raw,token=M.snapshot(previewOnly==true,pulse)
     if not raw or raw.pairSession~=first.pairSession then return end
+    if pulse then pulse() end
     local tail=M.scoutSnapshot()
     if not tail or tail.pairSession~=raw.pairSession or #tail.monsters~=#raw.monsters then return end
     local by={}
@@ -359,7 +425,17 @@ function M.taskSnapshot()
     for k in pairs(tail.registered) do if not raw.registered[k] then return end end
     raw.nativeRoster=nil
     raw.itemRoster=true
+    if pulse then return raw,token end
     return raw
+end
+
+-- Revalidate a suspended task just before display. The native wire carries
+-- the save session, parent generations, equipment, stats and all team flags.
+-- A changed order also fails closed. No table decoding or binding is needed.
+function M.taskCurrent(token)
+    if type(token)~="string" or token:sub(1,8)~="ROSTER2\n" then return false end
+    local ok,wire=pcall(invoke,"roster_snapshot","accessories")
+    return ok and wire==token
 end
 
 -- Each result array is in the order returned by the game's preview.

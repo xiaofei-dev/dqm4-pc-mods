@@ -90,7 +90,7 @@ class TaskHotkeys(unittest.TestCase):
                     local expected=planner.status(nil).description
                     assert(expected:find(keys[1],1,true) and pick('TextBlock',expected),code..' '..keys[1])
                     assert(not pick('TextBlock',previous))
-                    assert(window.sections==tasks and pick('TextBlock','F6 · Alpha × 2'))
+                    assert(window.sections==tasks and pick('TextBlock',planner.task({}).header..' · F6 · Alpha × 2'))
                 end
                 V.close(true)
             end

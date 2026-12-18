@@ -431,10 +431,10 @@ class TrainingUiTests(unittest.TestCase):
             local controls=require('wanted_view').controls
             local seed=require('build_seed_mode')
             local settings=assert(require('synthesis_settings').open(scripts..'/__training_test_new__'):read())
-            assert(settings.buildSeedMode=='light')
+            assert(settings.buildSeedMode=='best')
             cases(function()
                 local words=seed.words()
-                for i,mode in ipairs({'ignore','strict','light'}) do
+                for i,mode in ipairs({'ignore','best'}) do
                     settings.buildTrain=i==1
                     local model=controls(settings)
                     local choice=model.fields[6]
@@ -443,12 +443,14 @@ class TrainingUiTests(unittest.TestCase):
                     assert(choice.value==settings.buildSeedMode and choice.value~=mode,case)
                     local key='field:buildSeedMode'
                     local buttons=show(model).nav.keys[key]
-                    assert(#buttons==3,case)
+                    assert(#buttons==2,case)
                     for j,b in ipairs(buttons) do
-                        assert(b.enabled~=false and b.label.w.text==words[j+1],case..' button '..j)
+                        local label=words[j==1 and 2 or 4]
+                        assert(b.enabled~=false and b.label.w.text==label,case..' button '..j)
+                        assert(P.buttonWidth(label,74)<=148,case..' button width '..j)
                     end
                     local old=#actions
-                    press(buttons[seed.code[choice.value]+1].w)
+                    press(buttons[choice.value=='best' and 2 or 1].w)
                     assert(#actions==old,case..' active choice must not write')
                     V.startPad()
                     assert(walk(key)==buttons[1],case)
@@ -471,7 +473,14 @@ class TrainingUiTests(unittest.TestCase):
             local settings=assert(require('synthesis_settings').open(scripts..'/__training_test_new__'):read())
             local controls=require('wanted_view').controls
             cases(function()
-                show(controls(settings))
+                local model=controls(settings)
+                local sp,size,nature=table.unpack(model.fields,7,9)
+                assert(sp.id=='buildAutoPoints' and sp.caption==l.pointHelp and not sp.section,case)
+                assert(size.id=='buildAutoSize' and size.section==l.autoItems and size.caption==l.sizeHelp,case)
+                assert(nature.id=='buildAutoNature' and not nature.section and nature.caption==l.natureHelp,case)
+                show(model)
+                assert(pick('TextBlock',l.autoItems) and pick('TextBlock',l.sizeHelp)
+                    and pick('TextBlock',l.natureHelp),case)
                 V.startPad()
                 for _,pair in ipairs({
                     {'buildMaxPlus','toggleBuildMaxPlus'},{'buildTrain','toggleBuildTrain'},

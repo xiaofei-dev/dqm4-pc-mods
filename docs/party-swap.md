@@ -1,6 +1,6 @@
 # One-Button Party Swap - Utility Pack
 
-**Beta · 1.1.12 build 122.** Hold **F10** or **A / ×** for one second in the field to swap your active party and reserves. Release before holding again. In the online shop the same shortcut shows a quote when Party Swap is active. Review it before confirming.
+**Beta · 1.1.13 build 123.** Hold **F10** or **A / ×** for one second in the field to swap your active party and reserves. Release before holding again. In the online shop the same shortcut shows a quote when Party Swap is active. Review it before confirming.
 
 Open **F4 → Party Swap**. Use **General** for language, **Features** for field swaps, shopping and the optional launcher, **DLC** for cooldowns and expedition rewards, and **Controls** for shortcuts and notifications.
 
@@ -39,6 +39,8 @@ Pausing cancels the current quote and any held shortcut. After resuming, release
 
 Click **Buy all limited items** or hold the shortcut to see the item count, total and balance. Wait at least half a second, then confirm before the 15-second quote expires. A rapid double-click cannot confirm an order. Leave the buy list or let the quote expire to cancel. The button works with both shortcuts turned off.
 
+If the shop panel, button or price label disappears while you are reviewing an order, the mod cancels the quote. Wait for the button to return and request a new quote before confirming.
+
 The quote covers limited stock across categories. It excludes sold-out and unlimited items, ordinary shops and selling. Check the new quote if stock, price or balance changes. Insufficient funds, insufficient space or an unverified quote stop checkout. The game settles purchases one line at a time. If interrupted, check your inventory and balance before retrying. Earlier purchases may already have completed.
 
 ## Gamepad controls
@@ -56,7 +58,7 @@ In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to se
 ## Installation
 
 1. Close the game. Party Swap requires UE4SS and UEHelpers. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) for the F4 settings. If you already have compatible UE4SS, use the ModOnly package.
-2. In Steam, choose **Manage → Browse local files**. Extract `Party-Swap-1.1.12-docs.1.zip` alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/PartySwap/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files**. Extract `Party-Swap-1.1.13.zip` alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/PartySwap/Scripts/main.lua`.
 3. Start the game and open **F4 → Party Swap → General → Language**. Use the arrows or D-pad. Mod Hub saves this choice separately for Party Swap. The shared Mod Hub controls keep their own language.
 
 **Auto** follows the game's text language after it loads. For a fixed language, choose **English**, **French**, **Italian**, **German**, **Spanish**, **Simplified Chinese**, **Traditional Chinese**, **Japanese** or **Korean**. A fixed choice survives restarts and changes to the game's language. Select **Auto** again to resume following the game. Resetting gameplay options preserves the language and picker preference.
@@ -65,7 +67,7 @@ When upgrading from 1.1.9, a selection that matched the game becomes **Auto**. A
 
 ### Optional mode picker
 
-Download the separate **DQM4Launcher-Optional-1.1.12-docs.1.zip** only if you want the picker. The main ZIP contains no EXE. Place `DQM4Launcher.exe` beside `DragonQuestMonsters4.exe`. Back up your existing Steam launch options. Under **Properties → General → Launch Options**, enter the quoted full path followed by a space and `--steam %command%`. Replace the example path with your own.
+Download the separate **DQM4Launcher-Optional-1.1.13.zip** only if you want the picker. The main ZIP contains no EXE. Place `DQM4Launcher.exe` beside `DragonQuestMonsters4.exe`. Back up your existing Steam launch options. Under **Properties → General → Launch Options**, enter the quoted full path followed by a space and `--steam %command%`. Replace the example path with your own.
 
 ```text
 "D:\Games\DQM4\DQM4Launcher.exe" --steam %command%

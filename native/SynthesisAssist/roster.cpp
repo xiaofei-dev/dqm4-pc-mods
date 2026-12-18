@@ -599,7 +599,7 @@ static std::string trainingRequest(Ptr base,std::string_view request,bool use) {
     const auto value=std::from_chars(item.ptr+1,end,expected);
     if (value.ec!=std::errc{} || value.ptr!=end || expected<0) return "invalid";
     training::Methods methods{};
-    if (!training::methodsFor(base,id,methods)) return "unavailable";
+    if (const auto error=training::methodsFor(base,id,methods)) return error;
     return training::useOne(save,currentSave,live,id,expected,methods);
 }
 

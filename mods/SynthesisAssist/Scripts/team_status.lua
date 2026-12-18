@@ -29,12 +29,13 @@ local function assess(p,i,m,accessory,cache)
     -- reading has nil cost. Neither a birth estimate nor a lock suffices.
     -- Every strict match for this UID has its actual size and nature, so
     -- repeated portraits can share the measurement within this pass.
-    local measurable=c and c.strict and m.level==100
+    local pending=c and b.secondary and (not c.secondaryMet or m.completionUnverified) or false
+    local measurable=c and c.strict and m.level==100 and not m.completionUnverified
     if measurable and cache.full==nil then cache.full=growth.trainingCost(m,p,i)==0 end
     local full=measurable and cache.full
     local equipped,gear=require("team_equipment").check(m,accessory)
     local status={kind=full and "full" or skills and "training" or "owned",
-        uid=m.id,scanned=true,equipped=equipped==true,gear=gear,missingTalents=missing}
+        uid=m.id,scanned=true,equipped=equipped==true,gear=gear,missingTalents=missing,secondaryPending=pending}
     -- Compare totals in priority order. On ties keep higher-grade badges
     -- towards the left of identical lineups, then prefer stable UIDs.
     local grade=full and (equipped and 6 or 5) or c and c.strict and 4
@@ -42,7 +43,7 @@ local function assess(p,i,m,accessory,cache)
     return {status=status,quality={
         full and 1 or 0,skills and 1 or 0,1,full and equipped and 1 or 0,
         c and c.met and 1 or 0,c and c.strict and 1 or 0,#b.skills-#missing,
-        c and c.score or 0,m.plus or 0,equipped and 1 or 0,
+        c and c.score or 0,c and c.secondaryScore or 0,m.plus or 0,equipped and 1 or 0,
         grade << (3*(4-i)),
     }}
 end
@@ -53,7 +54,14 @@ function M.individual(m,b,db,accessory)
     if not (m and b and m.kind==b.species) then return end
     local policy={builds={b}}
     require("build_roster").setCaps(policy,db)
-    return assess(policy,1,m,accessory,{}).status
+    local status=assess(policy,1,m,accessory,{}).status
+    -- A pinned comparison may have missing talents as well as a missing
+    -- lineage. Keep this extra check off the team assignment hot path.
+    if b.secondary and status.kind=="owned" then
+        local side=require("build_secondary").describe(b,policy.buildFamilies,m)
+        status.secondaryPending=not (side and side.met)
+    end
+    return status
 end
 
 local function better(from,extra,old)

@@ -30,6 +30,16 @@ local function indexRows(s,rows)
     s.byParent,s.order={},{}
     for i,row in ipairs(rows) do s.byParent[row.a],s.order[row.a]=row,i end
     s.rows=rows
+    -- Mark excluded cleanup rows that still cannot be included on their
+    -- own. A user can include them again after selecting their owner.
+    local policy=s.scan.policy
+    if policy and policy.buildFallback then
+        local trial={table.unpack(rows)}
+        for _,row in ipairs(s.base) do
+            if not row.buildSlot and not s.byParent[row.a] then trial[#trial+1]=row end
+        end
+        s.materialHolds=require("build_seed_step").fallbackConflicts(policy,trial)
+    end
 end
 
 function M.restore(scan,base,rows)

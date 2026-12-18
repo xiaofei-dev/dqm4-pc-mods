@@ -135,28 +135,30 @@ class ConditioningTests(unittest.TestCase):
         """)
 
 
-    def test_limits_use_per_stat_ceiling_and_the_actual_level_gate(self):
+    def test_limits_use_rounded_total_and_the_actual_level_gate(self):
         self.vm.execute("""
             ready()
             local budget=require('build_seed_mode')
-            local function fits(mode,...)
+            local function fits(mode,ceiling,...)
                 local gaps={...}
                 local rows={}
                 for i=1,6 do rows[i]={seeds=((gaps[i] or 0)+2)//3} end
-                return budget.accepts(mode,budget.count(rows))
+                local count,largest,total=budget.count(rows)
+                return budget.accepts(mode,count,largest,total,ceiling)
             end
-            assert(fits('light',0,25) and fits('light',27,27))
-            assert(not fits('light',28) and not fits('light',1,1,1))
-            assert(fits('strict') and not fits('strict',1))
-            assert(fits('ignore',430,280,160))
+            assert(fits('best',16,0,46) and fits('best',16,21,21,6))
+            assert(not fits('best',16,49) and not fits('best',16,21,21,1,1,1))
+            assert(fits('strict') and not fits('strict',16,1))
+            assert(fits('ignore',nil,430,280,160))
             assert(not budget.accepts('strict',budget.count({})))
-            -- Actual golden slime target. Wisdom threshold is 436, at 411
-            -- it needs nine ordinary seeds. One less than 409 needs ten.
+            -- Wisdom threshold 436. (900+528)/4 plus 54 is 411 and
+            -- needs nine ordinary seeds. One less than 409 needs ten.
             body.baseStats={9999,9999,9999,9999,9999,900}
-            matter.baseStats={9999,9999,9999,9999,9999,744}
-            p.buildSeedMode='light'
+            matter.baseStats={9999,9999,9999,9999,9999,528}
+            assert(require('build_inheritance').project(goalD,body,matter,p,1).rows[6].bonus==54)
+            p.buildSeedMode='best'
             local rows,s=scan(list,p.builds,p)
-            assert(#rows==1)
+            assert(#rows==0 and s.buildReport[1].condition.cost>0)
             p.buildTrain=false
             p.buildSeedMode='strict'
             rows,s=scan(list,p.builds,p)
@@ -171,7 +173,7 @@ class ConditioningTests(unittest.TestCase):
             rows,s=scan(list,p.builds,p)
             assert(#rows==1 and not hit)
             body.baseStats[6]=888
-            p.buildSeedMode='light'
+            p.buildSeedMode='best'
             rows,s=scan(list,p.builds,p)
             assert(#rows==0 and s.buildReport[1].condition.cost==10)
             p.buildSeedMode='ignore'

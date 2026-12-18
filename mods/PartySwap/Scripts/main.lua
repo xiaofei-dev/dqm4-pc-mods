@@ -1,4 +1,4 @@
-local version="1.1.12"
+local version="1.1.13"
 -- UE4SS can resolve require() with a custom searcher even when Lua's
 -- package.searchpath cannot find the file. Use the game's relative paths.
 local roots={"ue4ss/Mods/","Mods/","DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/"}
@@ -18,19 +18,14 @@ end
 local delay=math.max(1000,math.min(5000,settings.hold_ms))
 local keyName=settings.key==0x79 and "F10" or ("VK 0x%X"):format(settings.key)
 local padName="A / ×"
+local bothNames=keyName.." / "..padName
 local padStatus
 local hub,hasOnlineGuard,refreshSchema
 -- Registered clients wait for the first active payload, including on reload
 -- with the online shop already open. Standalone mode is selected below.
 local enabled,keyboard,gamepad,feedback=false,true,true,true
 local swapEnabled,shopEnabled=true,true
-local Marathon,Vip,Ring=1,2,4
-local dlcMask,requested,nextCheck,lastBonus=-1,0,0,nil
-local rewardFactor,ringMinutes,vipMinutes=3,0,0
-local function cooldownMinutes(value)
-    local m=tonumber(value)
-    return (m==10 or m==5 or m==1) and m or 0
-end
+local nextCheck=0
 local preferencesLoaded=false
 local function launcherPresent()
     -- UE4SS normally runs from Binaries/Win64. Relative paths work with a
@@ -79,12 +74,7 @@ local saved=previousSettings()
 -- language immediately so the first schema doesn't reset a localized tab.
 locale.follow(saved:match('\n        language = "([%a%-%/]+)",'))
 local keepToggle=linked or saved:find("\n        showLauncher = ",1,true)~=nil or (found and not (os and os.getenv))
--- Old switches are invalid list values. Migrate each enabled switch on
--- first registration only. Reset then uses the original game settings.
-local migrated={}
-for id,value in pairs({bonus="10",ring="5",vip="5"}) do
-    if saved:find("\n        "..id.." = true,",1,true) then migrated[id]=value end
-end
+local dlc=require("party_dlc").new(saved,locale,log)
 local function guide() return t(found and "notLinked" or "missing") end
 local function command() return '"'..t("path")..'" --steam %command%' end
 local function hint()
@@ -126,34 +116,12 @@ local function schema()
         end
         return opt
     end
-    local function dlcOption(id,bit)
-        local opt={tab="DLC",id=id,kind="list",label=t(id),help=t(id.."Help")}
-        if bit==Marathon then
-            opt.default=migrated[id] or "3"
-            opt.values={"3","5","10","20"}
-            opt.names={["3"]=t("baseReward"),["5"]="×5",["10"]="×10",["20"]="×20"}
-        else
-            opt.default=migrated[id] or "original"
-            opt.values={"original","10","5","1"}
-            opt.names={original=t("originalWait")}
-            for _,n in ipairs({10,5,1}) do opt.names[tostring(n)]=t("minutes",n) end
-        end
-        if dlcMask<0 or (dlcMask & bit)==0 then
-            -- Mod Hub's disabledBy compares a setting with a literal. This
-            -- menu is rebuilt on every language or availability change.
-            -- Keep the actual option so returning owners retain their preference.
-            opt.disabledBy,opt.disabledIf="language",locale.token()
-            opt.disabledText=t(dlcMask<0 and "dlcPending" or "dlcNeeded")
-            opt.help=opt.disabledText.." · "..opt.help
-        end
-        return opt
-    end
     return locale.withLanguage({
         protocol=1,id="PartySwap",name="Party Swap",version=version,noPresets=true,
         description=t("desc",keyName,padName,delay/1000),tabs={features,"DLC",controls},
         options={
             toggle(features,"field"),toggle(features,"shop"),launcherOption(features),
-            dlcOption("ring",Ring),dlcOption("vip",Vip),dlcOption("bonus",Marathon),
+            dlc.option("ring"),dlc.option("vip"),dlc.option("bonus"),
             toggle(controls,"keyboard"," · "..keyName),toggle(controls,"gamepad"," · "..padName),
             toggle(controls,"feedback"),
         }
@@ -250,123 +218,10 @@ local function checkBinding()
     return keyReserved
 end
 
-local function valid(o) return o and o:IsValid() end
-local function name(o) return o:GetClass():GetFName():ToString() end
-local function id(o) return valid(o) and o:GetAddress() or 0 end
-local function same(a,b) return id(a)~=0 and id(a)==id(b) end
-local modes={LevelFieldState_Playable=1}
-
--- The physical floor (PL_*) and the persistent player world (L_Field)
--- may have different controllers. Use the actual viewport player as anchor.
-local function player(pc)
-    local viewport=helpers.GetGameViewportClient()
-    local gameplay=helpers.GetGameplayStatics()
-    if valid(viewport) and valid(gameplay) then
-        local pawn=gameplay:GetPlayerPawn(viewport,0)
-        if valid(pawn) then return pawn end
-    end
-    if valid(pc.Pawn) then return pc.Pawn end
-end
-local function fieldScore(f,world,pawn,root)
-    if not valid(f) then return 0 end
-    local data=f._level_field_data
-    if not valid(data) or not valid(data.level_field_state_manager) then return 0 end
-    if same(pawn,data.player) then return 3 end
-    local fw=f:GetWorld()
-    if same(root,fw) then return 2 end
-    if same(world,fw) then return 1 end
-    return 0
-end
-local function fieldIn(world,pawn,root)
-    local selected,best,tied=nil,0,false
-    local function consider(f)
-        local score=fieldScore(f,world,pawn,root)
-        if score>best then selected,best,tied=f,score,false
-        elseif score>0 and score==best and not same(f._level_field_data,selected._level_field_data) then
-            tied=true
-        end
-    end
-    local cls=StaticFindObject("/Script/Blossom.LevelField")
-    local function inspect(w)
-        if not valid(cls) or not valid(w) then return end
-        local level=w.PersistentLevel
-        local script=valid(level) and level.LevelScriptActor or nil
-        if valid(script) and script:IsA(cls) then consider(script) end
-    end
-    inspect(root)
-    if not same(root,world) then inspect(world) end
-    for _,f in ipairs(FindAllOf("LevelField") or {}) do consider(f) end
-    if tied then return nil,"ambiguous field" end
-    if not selected then return nil,"no active field" end
-    return selected
-end
-local function window(pc,other,mode)
-    local lib=StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-    local cls=StaticFindObject("/Script/UMG.UserWidget")
-    if not valid(lib) or not valid(cls) then return false,"UI unavailable" end
-    local widgets={}
-    local function collect(context)
-        local list={}
-        lib:GetAllWidgetsOfClass(context,list,cls,true)
-        -- Resolve the entire borrowed array before calling another UFunction.
-        for _,ref in ipairs(list) do
-            local widget=ref
-            if ref.get then widget=ref:get() end
-            if widget then widgets[#widgets+1]=widget end
-        end
-    end
-    collect(pc)
-    if other then collect(other) end
-    for _,w in ipairs(widgets) do
-        if valid(w) and w:IsVisible() then
-            local n=name(w)
-            -- Mod Hub and other interactive overlays. Ignore the transparent
-            -- noninteractive guidance widgets created by the other mods.
-            if n=="UserWidget" and w:GetVisibility()==0 then return false,"overlay" end
-            if n=="W_MonsterSwap_C" then return false,"swap already open" end
-            if mode==1 and (n=="W_BattleTop_C" or n=="W_MainMenu_C" or n=="W_ItemShop_C") then
-                return false,"menu"
-            end
-        end
-    end
-    return true
-end
-
+local field=require("party_field")
 local watching,frameTime
 local function scene()
-    local pc=helpers.GetPlayerController()
-    if not valid(pc) then return nil,"no controller" end
-    if shopEnabled then
-        local s=shop.current()
-        if s then
-            local ok,why=window(pc,nil,4)
-            if ok then return s end
-            return nil,why
-        end
-    end
-    if not swapEnabled then return nil,"field disabled" end
-    if watching then return nil,"refreshing" end
-    local world=pc:GetWorld()
-    if not valid(world) then return nil,"no world" end
-    local pawn=player(pc)
-    local root=valid(pawn) and pawn:GetWorld() or nil
-    local f,why=fieldIn(world,pawn,root)
-    if not f then return nil,why end
-    local data=f._level_field_data
-    if not valid(data) then return end
-    local mgr=data.level_field_state_manager
-    if not valid(mgr) then return end
-    local state=mgr._level_field_state
-    if not valid(state) then return end
-    local mode=modes[name(state)]
-    if not mode then return nil,"state "..name(state) end
-    local other=valid(root) and not same(root,world) and pawn or nil
-    local allowed,blocked=window(pc,other,mode)
-    if not allowed then return nil,blocked end
-    local owner=data.field_ui_manager
-    if not valid(owner) then return nil,"no UI owner for "..name(state) end
-    return {mode=mode,owner=id(owner),data=id(data),state=id(state),manager=mgr,
-        pawn=id(pawn),controllerWorld=id(world),playerWorld=id(root)}
+    return field.current(shop,swapEnabled,shopEnabled,watching)
 end
 
 local messages={
@@ -406,34 +261,12 @@ local function report(code)
     status(results[code] or "fieldOnly",
         code==2 and "ok" or "warn",true)
 end
--- Read the game's state only. There is no retry, fallback menu or second
--- roster mutation if the world is destroyed or an event takes over.
 local function observeRefresh(now)
-    local w=watching
-    if not w then return end
-    local pc=helpers.GetPlayerController()
-    if not valid(pc) or id(pc:GetWorld())~=w.world or not valid(w.manager)
-        or now-w.started>=8000 then
-        watching=nil
-        report(-10)
-        return
-    end
-    local current=w.manager._level_field_state
-    if not valid(current) then return end
-    local state=name(current)
-    if state=="LevelFieldState_ChangeCharacter" and not w.entered then
-        w.entered=true
-        log("Field entered ChangeCharacter.")
-    elseif state=="LevelFieldState_Playable" and (w.entered or id(current)~=w.previous) then
-        watching=nil
-        log(("Field returned to Playable in %d ms, animation state observed=%s."):format(
-            now-w.started,tostring(w.entered==true)))
-        status(results[2],"ok",true)
-    elseif state~="LevelFieldState_ChangeCharacter" and state~="LevelFieldState_Playable" then
-        watching=nil
-        log("Field refresh interrupted by "..state)
-        report(-10)
-    end
+    local result=field.observe(watching,now,log)
+    if not result then return end
+    watching=nil
+    if result==2 then status(results[2],"ok",true)
+    else report(result) end
 end
 local lastRefusal
 local function decide(ticket,s,reason)
@@ -458,31 +291,22 @@ local function park()
     if parked or not api then return end
     clearInput()
     api.poll(0,0,delay)
-    api.dlc(0,3,0,0)
+    dlc.park(api)
     parked=true
-    nextCheck,lastBonus,padStatus=0,nil,nil
+    nextCheck,padStatus=0,nil
 end
 if hub then
     hub.onApply(function(values,active,changed,first)
         local wasEnabled=enabled
         enabled=false
         clearInput()
-        if locale.apply(values.language,changed,first) or next(migrated) then
-            migrated={}
-            refreshSchema=true
-        end
+        if locale.apply(values.language,changed,first) then refreshSchema=true end
         if not linked and not first and values.showLauncher==true then
             for _,key in ipairs(changed) do if key=="showLauncher" then hint();break end end
         end
         keyboard,gamepad,feedback=values.keyboard~=false,values.gamepad~=false,values.feedback~=false
         swapEnabled,shopEnabled=values.field~=false,values.shop~=false
-        local choice=tonumber(values.bonus)
-        local factor=(choice==5 or choice==10 or choice==20) and choice or 3
-        if factor~=rewardFactor then lastBonus=nil end
-        rewardFactor=factor
-        ringMinutes,vipMinutes=cooldownMinutes(values.ring),cooldownMinutes(values.vip)
-        requested=(rewardFactor~=3 and Marathon or 0) | (vipMinutes>0 and Vip or 0) |
-            (ringMinutes>0 and Ring or 0)
+        if dlc.apply(values) then refreshSchema=true end
         preferencesLoaded=true
         nextCheck=0
         enabled=active==true
@@ -506,25 +330,14 @@ local function update()
     if now>=nextCheck then
         if not newPress and (nextCheck==0 or keyReserved or shop.current()) then checkBinding() end
         nextCheck=now+1000
-        local wanted=preferencesLoaded and requested or 0
-        local mask,result,distance,changed=api.dlc(wanted,rewardFactor,ringMinutes,vipMinutes)
-        if mask~=dlcMask then
-            dlcMask=mask
-            log("DLC availability mask: "..mask)
-            refreshSchema=true
-        end
-        if changed~=0 then log("Shortened active timers: "..changed) end
-        if result~=lastBonus then
-            log(("Expedition: status=%s, top distance=%s, selected=x%d"):format(result,distance,rewardFactor))
-            lastBonus=result
-        end
+        if dlc.poll(api,preferencesLoaded) then refreshSchema=true end
     end
     frameTime=now
     if watching then observeRefresh(now) end
-    local keys={}
-    if keyboard and not keyReserved and settings.key~=0 then keys[#keys+1]=keyName end
-    if gamepad and connected==1 and settings.pad~=0 then keys[#keys+1]=padName end
-    shop.update(now,shopEnabled and source~=-1,table.concat(keys," / "))
+    local hasKey=keyboard and not keyReserved and settings.key~=0
+    local hasPad=gamepad and connected==1 and settings.pad~=0
+    local keys=hasKey and (hasPad and bothNames or keyName) or (hasPad and padName or "")
+    shop.update(now,shopEnabled and source~=-1,keys)
     if connected~=padStatus then
         padStatus=connected
         log("A input adapter: "..tostring(connected))
@@ -573,4 +386,4 @@ if EngineTickAvailable then
 else
     LoopInGameThreadWithDelay(20,tick)
 end
-log("1.1.12 build 122 "..(api and ("ready, keyboard 0x%X, XInput 0x%X."):format(settings.key,settings.pad) or failure))
+log("1.1.13 build 123 "..(api and ("ready, keyboard 0x%X, XInput 0x%X."):format(settings.key,settings.pad) or failure))

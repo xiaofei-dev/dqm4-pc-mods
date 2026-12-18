@@ -446,9 +446,15 @@ local function render(ctx, area, sheet, entries, active)
                     tostring(rawChoice),mimic and "mimic" or (rawChoice~=nil and "other" or "unknown"),
                     target or "-",tostring(visible)))
             end
-            if recordedTaken then suppressed[key]="save"
-            elseif hiddenMimics[key] then suppressed[key]="mimic" end
-            local confirmed,pending=checks.record(ctx,key,info,opened,choice,rawChoice,suppressed[key],visible)
+            -- A live prompt can override a reused save flag only. Preserve
+            -- stronger evidence even when the same ID was also searched.
+            if not suppressed[key] then
+                if hiddenMimics[key] or (recordedTaken and info.mimicIndices and info.mimicIndices[rawChoice]) then
+                    suppressed[key]="mimic"
+                elseif recordedTaken then suppressed[key]="save" end
+            end
+            local reason=recordedTaken and "save" or suppressed[key]
+            local confirmed,pending=checks.record(ctx,key,info,opened,choice,rawChoice,reason,visible)
             states[key] = opened
             total=total+1
             if opened then openedCount=openedCount+1 elseif opened==nil then unknown=unknown+1 end

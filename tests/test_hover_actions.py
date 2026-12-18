@@ -21,10 +21,9 @@ class HoverActionTests(unittest.TestCase):
             local screens={
                 preview='tabPreview settings skills monsters reserves guide recovery toggle all filter_all filter_upgrades filter_graduates facet_monsterRoute facet_material facet_newEntry facet_evolved',
                 settings='parents priorities minLevel maxPlus maxPointGap onlyTwoSkills protectFavorite protectTeam allowMaxPlus unlimited applySettings discovery enhancement diversity talents rank raise lower reset',
-                goals='goals route copies target cleanup browseCleanup searchQuery clearQuery costFilter',
-                route='reserve unreserve',
+                goals='goals searchQuery clearQuery costFilter lessQuota editQuota moreQuota toggleQuotas facet_all facet_owned facet_missing facet_fusion',
                 locks='unlock',
-                quotas='routeReserves quotas locks editQuota toggleQuotas facet_all facet_owned facet_reserved',
+                quotas='routeReserves quotas locks editQuota toggleQuotas facet_all facet_owned facet_missing',
                 ['quota-123']='copies applyQuota defaultQuota quotas',
                 wanted='wanted wantedEnabled enableWanted disableWanted toggleWantedLimits addWanted removeWanted facet_selected facet_unselected facet_collected rankFilter search planTree treeLock lineagePreview',
                 monsterSettings='monsterConsent hideMonsters allowMonsters toggleBuildTrain',
@@ -55,15 +54,18 @@ class HoverActionTests(unittest.TestCase):
                 assert(H.action('all','preview')~=H.action('confirmBatch','preview'))
                 assert(H.action('filter_all','preview')~=H.action('facet_all','quotas'))
                 assert(H.action('filter_upgrades','preview')~=H.action('facet_evolved','preview'))
-                assert(H.action('facet_owned','goals')~=H.action('facet_owned','quotas'))
-                assert(H.action('facet_missing','goals')~=H.action('facet_missing','quotas'))
+                assert(H.action('facet_owned','goals')==H.action('facet_owned','quotas'))
+                assert(H.action('facet_missing','goals')==H.action('facet_missing','quotas'))
                 assert(locale.t('　· 当前方案',' · Current plan')~=locale.t('　出战',' · Active'),code)
                 local model=require('wanted_view').model({monsters={},registered={}},{species={}},
                     {wantedEnabled=true,wantedSpecies={},wantedIgnoreLimits=true})
                 assert(not model.fields and H.action('toggleWantedLimits','monsterSettings')==model.routeCaption,code)
-                assert(H.action('copies','goals')~=H.action('copies','quota-1'))
+                assert(H.action('lessQuota','goals')==H.action('copies','quota-1'))
+                assert(H.action('moreQuota','goals')==H.action('copies','quota-1'))
                 assert(H.action('quotas','quotas')~=H.action('quotas','quota-1'))
-                assert(H.action('cleanup','goals'):find('X',1,true))
+                for _,id in ipairs({'route','reserve','copies','target','cleanup','browseCleanup','facet_reserved','facet_lineStock'}) do
+                    assert(not H.action(id,'goals'),code..'/'..id)
+                end
                 assert(H.action('talents','settings')~=H.action('talents','preview'))
                 assert(H.action('enableWanted')~=H.action('disableWanted'))
                 assert(H.action('disableWanted')==H.action('wantedEnabled'))

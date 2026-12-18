@@ -11,6 +11,7 @@ Store.__index=Store
 -- The v1 reader preserves unknown named overrides. This reserved key lets
 -- both plugin versions share the same atomic settings file across a rollback.
 local onlyTwoKey="@settings.onlyTwoSkills"
+local resumeRoutesKey="@settings.resumeRoutes"
 local allowMaxPlusKey="@settings.allowMaxPlus"
 local retiredRankKey="@settings.protectX"
 local minLevelKey="@settings.levelAbove10"
@@ -26,8 +27,18 @@ local buildKey=buildRoster.key
 local pausedBuildKey="@settings.slots."
 local buildsEnabledKey="@settings.buildsEnabled"
 local peakKey="@settings.peak."
+local secondaryKey="@settings.secondary."
 local reworkKey="@settings.rework."
+local childKey="@settings.reworkChild."
+local bestKey="@settings.best."
+local missKey="@settings.reworkMiss."
+local bridgeKey="@settings.roundTrip."
+local bridgeFields={"bridgeKind","bridgeReturn","bridgeKey","bridgeTried","bridgeVia","bridgeViaKind"}
+local costKey="@settings.copyCost."
 local freshKey="@settings.fresh."
+-- Legacy fresh rows keep their conservative protection. Only a matching
+-- annotation distinguishes a new, anonymous set of exclusions on reload.
+local setKey="@settings.exclusionsOnly."
 local redoKey="@settings.optimize."
 local buildCapKey="@settings.buildMaxPlus"
 local buildTrainKey="@settings.buildTrain"
@@ -46,7 +57,7 @@ local retiredKeptKey="@settings.keepSpecies."
 local endgame=require("endgame_skills")
 local function fresh()
     return {minLevel=30,maxPlus=50,maxPointGap=100,protectTeam=true,protectFavorite=true,protectMaxPlus=true,
-        onlyTwoSkills=false,overrides={},generation=0,builds={},buildsEnabled=true,buildMaxPlus=true,buildTrain=true,buildSeedMode="light",monsterConsent=false,
+        onlyTwoSkills=false,overrides={},generation=0,builds={},buildsEnabled=true,buildMaxPlus=true,buildTrain=true,buildSeedMode="best",monsterConsent=false,
         buildAutoPoints=true,buildAutoSize=true,buildAutoNature=true,
         priorities=priorities.normalize(),wantedEnabled=false,wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
 end
@@ -66,6 +77,25 @@ local function revealMonsters(s,directed)
         s.wantedEnabled,s.pausedWanted,s.pausedLocks,s.legacyWanted=true,nil,nil,nil
     end
 end
+-- Save the two switches independently. The live fields stay off even for
+-- consumers that read preferences directly (including older versions).
+local function twoTreeMode(s,enabled)
+    if enabled==s.onlyTwoSkills then return end
+    s.onlyTwoSkills=enabled
+    if enabled then
+        s.resumeRoutes=(s.wantedEnabled and 1 or 0)+(s.buildsEnabled and 2 or 0)
+        if s.wantedEnabled then pauseTargets(s) end
+        s.buildsEnabled=false
+    else
+        local previous=s.resumeRoutes or 0
+        s.resumeRoutes=nil
+        if previous&1~=0 and s.monsterConsent then revealMonsters(s,true) end
+        s.buildsEnabled=previous&2~=0
+    end
+end
+local function twoTreeError()
+    return nil,tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
+end
 -- Leaving the planning switch off must still allow editing the saved slots.
 -- The separate spoiler gate owns pausedBuilds and cannot be opened here.
 M.activeBuilds=parentPolicy.activeBuilds
@@ -77,6 +107,10 @@ function M.policy(settings,db,index,registered)
         onlyTwoSkills=settings.onlyTwoSkills==true,thresholds={},coopRare={},
         priorities=priorities.normalize(settings.priorities),wantedIgnoreLimits=false,wantedSpecies={},treeLocks={}}
     buildRoster.setCaps(p,db)
+    for _,b in pairs(p.builds or {}) do
+        -- No unverified inventory may imply access to automatic training.
+        if b.focus or b.rework or b.fresh then p.reworkItems={} break end
+    end
     if settings.wantedEnabled and not p.onlyTwoSkills then
         p.wantedSpecies,p.treeLocks=settings.wantedSpecies,settings.treeLocks
         p.wantedIgnoreLimits=settings.wantedIgnoreLimits==true
@@ -128,6 +162,7 @@ local function encode(s)
     local lines={("DQMSET1 %d %d %s %d %d"):format(s.generation,s.maxPlus,s.maxPointGap or "*",
         s.protectTeam and 1 or 0,s.protectFavorite and 1 or 0)}
     if s.onlyTwoSkills then lines[#lines+1]="1\t"..onlyTwoKey end
+    if s.resumeRoutes then lines[#lines+1]=s.resumeRoutes.."\t"..resumeRoutesKey end
     if s.protectMaxPlus==false then lines[#lines+1]="1\t"..allowMaxPlusKey end
     if s.minLevel>10 then lines[#lines+1]=(s.minLevel-10).."\t"..minLevelKey end
     if s.quotasPaused then lines[#lines+1]="1\t"..pauseKey end
@@ -158,12 +193,35 @@ local function encode(s)
             -- S uses 1–6 and L uses 7–12. This scalar travels with the slot
             -- even while the monster menu is hidden. Keep talent IDs intact.
             if b.fresh then lines[#lines+1]="1\t"..freshKey..slot.."."..b.fresh end
-            if b.rework then lines[#lines+1]="1\t"..reworkKey..slot.."."..b.rework end
+            if b.exclusionsOnly then lines[#lines+1]="1\t"..setKey..slot.."."..b.fresh end
+            if b.copySource then
+                lines[#lines+1]="1\t"..costKey..slot.."."..b.fresh.."."..b.copySource.."."..b.copyCost
+            end
+            if b.rework then
+                lines[#lines+1]="1\t"..reworkKey..slot.."."..b.rework
+                for i,field in ipairs(bridgeFields) do
+                    if b[field] then
+                        lines[#lines+1]="1\t"..bridgeKey..slot.."."..b.rework.."."..i.."."..b[field]
+                    end
+                end
+            end
+            if b.rework and b.reworkChild then
+                lines[#lines+1]="1\t"..childKey..slot.."."..b.rework
+            end
+            if b.rework and b.reworkBest then
+                lines[#lines+1]="1\t"..bestKey..slot.."."..b.rework.."."..b.reworkBest
+            end
+            if b.rework and b.reworkMiss then
+                lines[#lines+1]="1\t"..missKey..slot.."."..b.rework.."."..b.reworkMiss
+            end
             local excluded={}
             for token in pairs(b.redo or {}) do excluded[#excluded+1]=token end
             table.sort(excluded)
             for _,token in ipairs(excluded) do lines[#lines+1]="1\t"..redoKey..slot.."."..token end
-            if b.focus then lines[#lines+1]=(b.focus+(b.size=="L" and 6 or 0)).."\t"..peakKey..slot end
+            if b.focus then
+                lines[#lines+1]=(b.focus+(b.size=="L" and 6 or 0)).."\t"..peakKey..slot
+                lines[#lines+1]=(b.secondary or 0).."\t"..secondaryKey..slot
+            end
         end
     end
     local defaults=priorities.normalize()
@@ -185,7 +243,7 @@ local function encode(s)
     local data=table.concat(lines,"\n").."\n"
     return data..hash(data).."\n"
 end
-local function decode(data)
+local function decode(data,historical)
     local body,check=data:match("^(.-\n)(%x+)\n$")
     if not body or hash(body)~=check then return end
     local gen,plus,gap,team,fav,rest=body:match("^DQMSET1 (%d+) (%d+) ([%d%*]+) ([01]) ([01])\n(.*)$")
@@ -231,6 +289,14 @@ local function decode(data)
     if enabled~=nil and enabled~=0 and enabled~=1 then return end
     s.buildsEnabled=enabled~=0
     s.overrides[buildsEnabledKey]=nil
+    local previous=s.overrides[resumeRoutesKey]
+    s.overrides[resumeRoutesKey]=nil
+    if previous and previous>3 then return end
+    if s.onlyTwoSkills then
+        -- Before this preference existed, two-tree mode only paused the dex.
+        s.resumeRoutes=previous or (s.buildsEnabled and 2 or 0)
+        s.buildsEnabled=false
+    end
     local gate=s.overrides[monsterConsentKey]
     if gate~=nil and gate~=0 and gate~=1 then return end
     s.overrides[monsterConsentKey]=nil
@@ -243,7 +309,10 @@ local function decode(data)
         s.wantedIgnoreLimits=true
         s.overrides[wantedLimitsKey]=nil
     end
-    local order,wanted,peaks,redo,rework,fresh={},{},{},{},{},{}
+    local secondary,best,children,miss={},{},{},{}
+    local bridges={}
+    local comparison={}
+    local order,wanted,peaks,redo,rework,fresh,sets={},{},{},{},{},{},{}
     for id,n in pairs(s.overrides) do
         if id:sub(1,#priorityKey)==priorityKey then
             if n<1 or n>4 or order[n] then return end
@@ -264,10 +333,41 @@ local function decode(data)
             end
             s.builds[slot]=b
             s.overrides[id]=nil
-        elseif id:sub(1,#freshKey)==freshKey then
-            local slot,token=id:sub(#freshKey+1):match("^([1-4])%.([0-9a-f]+)$")
-            if not token or #token~=16 or n~=1 or fresh[tonumber(slot)] then return end
-            fresh[tonumber(slot)]=token
+        elseif id:sub(1,#costKey)==costKey then
+            local slot,key,source,cost=id:sub(#costKey+1):match("^([1-4])%.([0-9a-f]+)%.([0-9a-f]+)%.(%d+)$")
+            if not slot or #key~=16 or #source~=16 or #cost>5 or tonumber(cost)<1 or n~=1
+                or comparison[tonumber(slot)] then return end
+            comparison[tonumber(slot)]={key=key,source=source,cost=tonumber(cost)}
+            s.overrides[id]=nil
+        elseif id:sub(1,#freshKey)==freshKey or id:sub(1,#setKey)==setKey then
+            local key=id:sub(1,#freshKey)==freshKey and freshKey or setKey
+            local records=key==freshKey and fresh or sets
+            local slot,token=id:sub(#key+1):match("^([1-4])%.([0-9a-f]+)$")
+            if not token or #token~=16 or n~=1 or records[tonumber(slot)] then return end
+            records[tonumber(slot)]=token
+            s.overrides[id]=nil
+        elseif id:sub(1,#bridgeKey)==bridgeKey then
+            local slot,token,pos,value=id:sub(#bridgeKey+1):match("^([1-4])%.([0-9a-f]+)%.([1-6])%.(.+)$")
+            if not token or #token~=16 or n~=1 then return end
+            slot,pos=tonumber(slot),tonumber(pos)
+            bridges[slot]=bridges[slot] or {}
+            local fields=bridges[slot][token] or {}
+            if fields[pos] then return end
+            fields[pos]=value
+            bridges[slot][token]=fields
+            s.overrides[id]=nil
+        elseif id:sub(1,#childKey)==childKey then
+            local slot,token=id:sub(#childKey+1):match("^([1-4])%.([0-9a-f]+)$")
+            if not token or #token~=16 or n~=1 or children[tonumber(slot)] then return end
+            children[tonumber(slot)]=token
+            s.overrides[id]=nil
+        elseif id:sub(1,#bestKey)==bestKey or id:sub(1,#missKey)==missKey then
+            local key=id:sub(1,#bestKey)==bestKey and bestKey or missKey
+            local records=key==bestKey and best or miss
+            local slot,token,value=id:sub(#key+1):match("^([1-4])%.([0-9a-f]+)%.(%d+)$")
+            if not token or #token~=16 or #value>5 or n~=1 or records[tonumber(slot)]
+                or records==miss and tonumber(value)==0 then return end
+            records[tonumber(slot)]={token=token,value=tonumber(value)}
             s.overrides[id]=nil
         elseif id:sub(1,#reworkKey)==reworkKey then
             local slot,token=id:sub(#reworkKey+1):match("^([1-4])%.([0-9a-f]+)$")
@@ -280,6 +380,11 @@ local function decode(data)
             slot=tonumber(slot)
             redo[slot]=redo[slot] or {}
             redo[slot][token]=true
+            s.overrides[id]=nil
+        elseif id:sub(1,#secondaryKey)==secondaryKey then
+            local slot=id:sub(#secondaryKey+1):match("^[1-4]$")
+            if not slot or n>6 then return end
+            secondary[tonumber(slot)]=n
             s.overrides[id]=nil
         elseif id:sub(1,#peakKey)==peakKey then
             local slot=id:sub(#peakKey+1):match("^[1-4]$")
@@ -313,23 +418,47 @@ local function decode(data)
         local b=s.builds[slot]
         if b then b.focus,b.size=(code-1)%6+1,code>6 and "L" or "S" end
     end
-    -- Versions through 3.2.5 excluded all old parents for a retry. Returning
-    -- to the original locked match is safe. Only a new explicit request may
-    -- turn an archived individual into the parent of its own slot.
-    for slot,token in pairs(rework) do
-        local b=s.builds[slot]
-        if b and redo[slot] and redo[slot][token] then
-            b.rework,b.redo=token,{[token]=true}
+    -- Migrate even hidden or disabled recipes before any policy can see
+    -- them. A retired route or cost alone cannot create a new slot.
+    for slot,b in pairs(s.builds) do
+        local token=rework[slot]
+        if token and fresh[slot] then return end
+        if not historical then
+            b.rework,b.fresh,b.redo=token,fresh[slot],redo[slot]
+            buildRoster.migrateRequest(b)
+        elseif token and redo[slot] and redo[slot][token] then
+            -- Exact receipt replay only. Never restore routes during play.
+            b.rework,b.redo=token,redo[slot]
+            local fields=bridges[slot] and bridges[slot][token]
+            if fields then
+                for i,field in ipairs(bridgeFields) do b[field]=fields[i] end
+            end
+            if children[slot]==token then
+                b.reworkChild=true
+                if miss[slot] and miss[slot].token==token then b.reworkMiss=miss[slot].value end
+            end
+            if best[slot] and best[slot].token==token then b.reworkBest=best[slot].value end
+        elseif fresh[slot] and redo[slot] and redo[slot][fresh[slot]] then
+            b.fresh,b.redo=fresh[slot],redo[slot]
         end
+        if sets[slot] and sets[slot]==fresh[slot] and b.fresh==sets[slot] then b.exclusionsOnly=true end
     end
-    for slot,token in pairs(fresh) do
-        if rework[slot] then return end
+    for slot,entry in pairs(comparison) do
         local b=s.builds[slot]
-        if b and redo[slot] and redo[slot][token] then
-            b.fresh,b.redo=token,{[token]=true}
-        end
+        if not b or fresh[slot]~=entry.key or b.fresh~=entry.key then return end
+        b.copySource,b.copyCost=entry.source,entry.cost
     end
     if not buildRoster.copy(s.builds) then return end
+    for slot,b in pairs(s.builds) do
+        local stat=secondary[slot]
+        if stat and stat>0 then
+            if not b.focus or stat==b.focus then return end
+            b.secondary=stat
+        elseif stat==nil and b.focus then
+            b.secondary=require("build_teams").legacySecondary(b)
+            b.legacySecondary=b.rework and b.secondary or nil
+        end
+    end
     -- A previous explicit rare-entry opt-in or saved custom team establishes
     -- consent on migration. Never infer consent just from a stale target ID.
     s.monsterConsent=gate==1 or (gate==nil and (s.wantedEnabled or next(s.builds)~=nil))
@@ -345,11 +474,11 @@ local function decode(data)
     s.overrides[buildTrainKey]=nil
     local mode=s.overrides[seedModeKey]
     if mode~=nil then
-        s.buildSeedMode=seedBudget.modes[mode+1]
+        s.buildSeedMode=seedBudget.saved[mode]
         if not s.buildSeedMode then return end
     else
         -- Keep legacy opt-outs, including when settings are next saved.
-        s.buildSeedMode=s.buildTrain and "light" or "ignore"
+        s.buildSeedMode=s.buildTrain and "best" or "ignore"
     end
     s.overrides[seedModeKey]=nil
     for _,key in ipairs(trainingKeys) do
@@ -398,7 +527,7 @@ function M.open(path)
     end
     return setmetatable({path=path},Store)
 end
-function Store:read()
+local function readSlots(self,historical)
     if not self.path then return nil,tr("无法定位合成偏好文件", "Could not locate the synthesis preferences file.") end
     local latest
     for slot=0,1 do
@@ -406,12 +535,18 @@ function Store:read()
         if f then
             local data=f:read(262145)
             f:close()
-            local s=data and #data<=262144 and decode(data)
+            local s=data and #data<=262144 and decode(data,historical)
             if not s then return nil,tr("合成偏好校验失败，已暂停搜索", "Synthesis preferences failed verification. Search paused.") end
             if not latest or latest.generation<s.generation then latest=s end
         elseif code~=2 then return nil,tr("无法读取合成偏好 ", "Could not read synthesis preferences: ")..tostring(err) end
     end
     return latest or fresh()
+end
+function Store:read()
+    return readSlots(self,false)
+end
+function Store:readLegacy()
+    return readSlots(self,true)
 end
 local function publish(self,s)
     s.generation=s.generation+1
@@ -451,9 +586,6 @@ function Store:filters(values)
     if values.generation~=nil and values.generation~=s.generation then
         return nil,tr("亲本设置或技能预留已修改，请重新搜索", "Parent settings or talent reserves changed. Search again.")
     end
-    if values.onlyTwoSkills and s.wantedEnabled then
-        return nil,tr("请先关闭定向开图鉴。","Turn off targeted entries first.")
-    end
     if values.priorities then s.priorities=priorities.normalize(values.priorities) end
     s.minLevel,s.maxPointGap=values.minLevel or s.minLevel,values.maxPointGap
     s.protectFavorite,s.protectTeam=values.protectFavorite,values.protectTeam
@@ -466,7 +598,7 @@ function Store:filters(values)
         s.maxPlus=parentPolicy.effectiveMax(s)
     end
     s.protectMaxPlus=s.maxPlus<100
-    if values.onlyTwoSkills~=nil then s.onlyTwoSkills=values.onlyTwoSkills end
+    if values.onlyTwoSkills~=nil then twoTreeMode(s,values.onlyTwoSkills) end
     return publish(self,s)
 end
 -- Sort the IDs to make the file deterministic without assigning
@@ -525,9 +657,7 @@ function Store:setMonsterConsent(enabled,generation,source)
         or (source~=nil and (not enabled or (source~="builds" and source~="dex"))) then
         return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
     end
-    if source=="dex" and s.onlyTwoSkills then
-        return nil,tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
-    end
+    if source and s.onlyTwoSkills then return twoTreeError() end
     if s.monsterConsent==enabled then return s end
     if enabled then
         -- Restore only the selected route on a reserve-switch reveal. Opening
@@ -546,9 +676,7 @@ function Store:enableWanted(enabled,expectedGeneration)
     if type(enabled)~="boolean" or s.generation~=expectedGeneration then
         return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
     end
-    if enabled and s.onlyTwoSkills then
-        return nil,tr("请先关闭配对规则中的「只考虑两条技能树」。","Turn off Exactly two talent trees in Pairing rules first.")
-    end
+    if s.onlyTwoSkills then return twoTreeError() end
     if s.wantedEnabled==enabled then return s end
     if enabled then revealMonsters(s,true) else pauseTargets(s) end
     return publish(self,s)
@@ -570,6 +698,7 @@ local function setBuildToggle(self,field,enabled,generation)
     if type(enabled)~="boolean" or s.generation~=generation then
         return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
     end
+    if s.onlyTwoSkills and (field=="buildsEnabled" or field=="buildMaxPlus" or field=="buildTrain") then return twoTreeError() end
     if s[field]==enabled then return s end
     s[field]=enabled
     return publish(self,s)
@@ -592,6 +721,7 @@ function Store:setSeedMode(mode,generation)
     if not seedBudget.code[mode] or s.generation~=generation then
         return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
     end
+    if s.onlyTwoSkills then return twoTreeError() end
     if s.buildSeedMode==mode then return s end
     s.buildSeedMode=mode
     return publish(self,s)
@@ -605,17 +735,26 @@ function Store:setBuilds(builds,generation,db)
     if math.type(generation)~="integer" or s.generation~=generation then
         return nil,tr("设置已变化，请重新打开目标列表。","Settings changed. Reopen the monster goal list.")
     end
+    if s.onlyTwoSkills then return twoTreeError() end
     local checked=type(db)=="table" and type(db.species)=="table" and type(db.skills)=="table"
         and (db.maxPoints==nil or type(db.maxPoints)=="table") and buildRoster.copy(builds,db)
     if not checked then return nil,tr("毕业怪物或技能无效。","Invalid monster or talents for this build.") end
     if s.pausedBuilds then return nil,tr("请先启用怪物目标。","Enable monster goals first.") end
+    -- The editor can still hold a pre-upgrade draft. Normalize the copy
+    -- before publication so the returned policy and the next read agree.
+    if self.read~=Store.readLegacy then
+        for _,b in pairs(checked) do buildRoster.migrateRequest(b) end
+    end
     if next(checked) then s.monsterConsent=true end
     s.builds=checked
     return publish(self,s)
 end
 function Store:quota(id,value,members,generation)
-    if not validId(id) or id:match("^@settings%.buildAuto") or id:sub(1,#freshKey)==freshKey or id:sub(1,#redoKey)==redoKey or id:sub(1,#reworkKey)==reworkKey or id==seedModeKey or id==buildTrainKey or id==monsterConsentKey or id:sub(1,#pausedBuildKey)==pausedBuildKey or id:sub(1,#peakKey)==peakKey or id==buildCapKey or id==onlyTwoKey or id==allowMaxPlusKey or id==retiredRankKey or id==minLevelKey or id==pauseKey or id==enhancementKey or id:sub(1,#priorityKey)==priorityKey or
-        id:sub(1,#buildKey)==buildKey or id==buildsEnabledKey or id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#treeKey)==treeKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
+    if type(id)=="string" and (id:sub(1,#bridgeKey)==bridgeKey or id:sub(1,#setKey)==setKey) then
+        return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.")
+    end
+    if not validId(id) or id:match("^@settings%.buildAuto") or id:sub(1,#costKey)==costKey or id:sub(1,#freshKey)==freshKey or id:sub(1,#redoKey)==redoKey or id:sub(1,#reworkKey)==reworkKey or id==seedModeKey or id==buildTrainKey or id==monsterConsentKey or id:sub(1,#pausedBuildKey)==pausedBuildKey or id:sub(1,#peakKey)==peakKey or id:sub(1,#secondaryKey)==secondaryKey or id:sub(1,#bestKey)==bestKey or id:sub(1,#missKey)==missKey or id:sub(1,#childKey)==childKey or id==buildCapKey or id==onlyTwoKey or id==allowMaxPlusKey or id==retiredRankKey or id==minLevelKey or id==pauseKey or id==enhancementKey or id:sub(1,#priorityKey)==priorityKey or
+        id:sub(1,#buildKey)==buildKey or id==buildsEnabledKey or id==resumeRoutesKey or id==wantedEnabledKey or id==rareConsentKey or id==wantedLimitsKey or id:sub(1,#treeKey)==treeKey or id:sub(1,#wantedKey)==wantedKey or id:sub(1,#retiredKeptKey)==retiredKeptKey or (value~=nil and not range(value,99)) then return nil,tr("技能预留数值无效", "Invalid talent reserve quantity.") end
     local s,err=self:read()
     if not s then return nil,err end
     if generation and generation~=s.generation then

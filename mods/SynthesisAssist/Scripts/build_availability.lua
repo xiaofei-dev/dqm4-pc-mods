@@ -20,7 +20,8 @@ function M.missing(view,db,id)
     local status=known and tr("未持有","Missing") or tr("未获得","Uncollected")
     local detail
     if gift then
-        detail=tr("联动特典，查看对应活动的领取条件。","Event gift. Check the promotion's redemption requirements.")
+        local title,action=require("scout_path").giftHint(db,id)
+        detail=title.." · "..action
     elseif known then
         detail=tr("图鉴已解锁，牧场里没有这只怪物。","The entry is unlocked, but there are no copies in the paddock.")
     else

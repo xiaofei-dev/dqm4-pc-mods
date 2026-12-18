@@ -151,6 +151,7 @@ function M.compare(s,live)
     end
     local carrier=next(lost) and require("species_route_graph").carrier
     local adults=s.trainingSpare and {}
+    local arrivals=s.route.trackBuilds and {}
     local function credit(pool,uid,kind,level)
         local parents=s.original[uid]==kind and s.pedigree and s.pedigree[uid]
         if level and level<s.minimum then
@@ -160,9 +161,13 @@ function M.compare(s,live)
             return
         end
         inc(pool,kind)
+        if arrivals and pool==gained then
+            local list=arrivals[kind] or {}
+            list[#list+1],arrivals[kind]=uid,list
+        end
         if adults and s.trainingSpare[kind] then adults[uid]=kind end
         if carrier and parents and parents[1] and parents[2] then
-            carriers[#carriers+1]={pool=pool,kind=kind,parents=parents}
+            carriers[#carriers+1]={pool=pool,kind=kind,parents=parents,uid=uid}
         end
     end
     for _,m in ipairs(live.monsters) do
@@ -197,6 +202,10 @@ function M.compare(s,live)
             if (lost[slot] or 0)>0 then
                 lost[slot]=lost[slot]-1
                 m.pool[m.kind]=m.pool[m.kind]-1
+                if arrivals and m.pool==gained then
+                    local list=arrivals[m.kind]
+                    for i,uid in ipairs(list) do if uid==m.uid then table.remove(list,i);break end end
+                end
             end
         end
     end
@@ -226,7 +235,12 @@ function M.compare(s,live)
             table.insert(pool[m.kind],m)
         end
     end
-    return {seen=seen,levels=levels,active=active,gained=gained,flags=flags,party=party,fresh=fresh,adults=adults,
+    if arrivals then
+        for _,list in pairs(arrivals) do
+            if #list>1 then table.sort(list,function(x,y) return x>y end) end
+        end
+    end
+    return {seen=seen,levels=levels,active=active,gained=gained,flags=flags,party=party,fresh=fresh,adults=adults,arrivals=arrivals,
         favorites=favorites,lost=lost,free=free,low=low,blocked=blocked,moved=moved,standby=standby,training=training}
 end
 
@@ -303,7 +317,15 @@ end
 function M.label(d,row)
     if not d.flags or row.mode=="training" or row.mode=="optional" or row.family then return end
     local team=d.party[row.kind]
-    if team then
+    if row.seedInput then
+        -- Keep target size and personality actionable. Protection describes
+        -- why owned copies cannot pay the request, not how to raise a new one.
+        local note=team and tr("队伍保护%d只","Party keeps %d"):format(team)
+        if d.favorites[row.kind] then
+            note=(note and note.." · " or "")..tr("已收藏","Favorite")
+        end
+        row.protection=note
+    elseif team then
         row.action,row.reason=tr("队伍保护%d只","Party keeps %d"):format(team),tr("另抓","Scout more")
     elseif d.favorites[row.kind] then
         row.action,row.reason=tr("必须抓","Required"),tr("已收藏","Favorite")

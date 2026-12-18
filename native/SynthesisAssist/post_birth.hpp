@@ -212,13 +212,13 @@ PostBirthResult handleBirth(Ptr base,Ptr save,const std::vector<Ptr>& directions
             reinterpret_cast<BirthName>(base+0x57fcc00),reinterpret_cast<BirthApplyName>(base+0x567cfb0),
             reinterpret_cast<BirthNotify>(base+0x1267f70),reinterpret_cast<BirthNotify>(base+0x5a824e0)))
             return {"stopped","default-name handoff could not be verified"};
-        if (onTeam) return {"named_team","default species name accepted; newborn filled an empty team slot"};
+        if (onTeam) return {"named_team","default species name accepted; newborn joined the team"};
         return {"named_ranch","default species name accepted; newborn stays at ranch"};
     }
     if (match.phase==5) {
         if (!match.ticks && finalField(dir+0x1a4,uint8_t{})) {
             if (!finishRanch(dir,false)) return {"stopped","ranch handoff could not be verified"};
-            if (onTeam) return {"named_team","newborn filled an empty team slot"};
+            if (onTeam) return {"named_team","newborn joined the team"};
             return {"named_ranch","newborn stays at ranch"};
         }
         return {"need_player","native party placement already open"};

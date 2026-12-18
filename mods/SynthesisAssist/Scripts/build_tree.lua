@@ -4,6 +4,17 @@ local tr=require("synth_locale").t
 local plus=require("synthesis_priorities")
 local graph=require("species_route_graph")
 local M={}
+local recovery={
+    ["zh-Hans"]={"接回已出生的子代","另做的子代已出生，原个体保持锁定。"},
+    ["zh-Hant"]={"接回已出生的子代","另做的子代已出生，原個體保持鎖定。"},
+    en={"Link verified offspring","The new monster was born. The original stays protected."},
+    ja={"生まれた子を引き継ぐ","別の親から子が生まれました。元の個体は保護中です。"},
+    ko={"태어난 자식 연결","새 개체가 태어났습니다. 기존 개체는 계속 보호됩니다."},
+    fr={"Rattacher le descendant","Le nouveau monstre est né. Le précédent reste protégé."},
+    it={"Collega il figlio","Il nuovo mostro è nato. Il precedente rimane protetto."},
+    de={"Nachwuchs zuordnen","Der Nachwuchs ist da. Das ursprüngliche Monster bleibt geschützt."},
+    es={"Vincular cría","La cría ya ha nacido. El monstruo original sigue protegido."},
+}
 
 local function name(list,id) return list[id] and list[id].name or id end
 local function holder(m,id)
@@ -95,17 +106,45 @@ local function boosts(raw,p,cap,level,value,body,pair,spent)
 end
 
 function M.project(raw,db,index,item,slot,report,p,cache)
+    -- A birth receipt supersedes any cached proposal, including a fresh
+    -- cross that did not consume the original. Never display it a second time.
+    local proof=p and p.rebuilds and p.rebuilds[slot]
+    if proof and proof.slot==slot and item.rework and proof.token==item.rework
+        and p.buildsEnabled~=false and not (report and report.finished) then
+        for _,m in ipairs(raw.monsters or {}) do
+            if m.id==proof.id and m.kind==(proof.bridge and proof.bridge.kind or item.species) and not m.completionUnverified
+                and (not m.completed or proof.archived==true) then
+                local words=recovery[require("synth_locale").current()] or recovery.en
+                local label=words[1].."  #"..m.id
+                local detail=proof.fresh and words[2] or tag(m)
+                local root={id="build",label=name(db.species,item.species),portraitKind=item.species,
+                    actions={},estimate=words[1],sections={{label=label,text=detail,mark="lock"}}}
+                return {rows={root},hints={},text=words[1],scanned=true,recoverId=m.id,recoverLabel=label,
+                    waiting={status=words[1],short=words[1],detail=detail,reworkPaused=true}}
+            end
+        end
+    end
+    if report and report.cross then
+        return require("bridge_view").tree(db,item,report)
+    end
     -- An unavailable archived parent cannot be replaced by another copy's
     -- stats, talent stock or a generic recipe estimate.
-    if report and report.reworkPaused and not report.body then
+    if report and (report.budgetPending or report.reworkPaused and not report.body) then
         local root={id="build",label=name(db.species,item.species),portraitKind=item.species,
             actions={},estimate=report.status,sections={{label=report.status,text=report.detail,mark="flag",role="warn"}}}
-        return {rows={root},hints={},text=report.status,scanned=true}
+        return {rows={root},hints={},text=report.status,scanned=true,waiting=report.budgetPending and report or nil}
     end
     cache=cache or {}
     local assigned
     for _,done in pairs(p and p.buildLocks or {}) do
         if done==slot then assigned=true;break end
+    end
+    if not assigned and p and (not report or not report.pair and not report.finished)
+        and require("build_seed_mode").bound(p,slot) then
+        local state=require("build_seed_mode").terminal()
+        local root={id="build",label=name(db.species,item.species),portraitKind=item.species,
+            actions={},estimate=state.short,sections={{label=state.short,text=state.detail,mark="flag",role="warn"}}}
+        return {rows={root},hints={},text=state.short,scanned=true,waiting=state}
     end
     if not assigned then report=require("build_donors").forecast(item,db,index,raw,report,p,cache) end
     local hasReport=report~=nil and not report.needsScan
@@ -195,6 +234,17 @@ function M.project(raw,db,index,item,slot,report,p,cache)
         -- A stock candidate is enough to avoid pricing the species recipe
         -- again, but it is not this slot's verified individual.
         if body and body.id and (anchor or locked[body.id]==slot or report.body==body.id) then actual=body end
+        if finished and report.body and not anchor then
+            local owner=byId[report.body]
+            if owner and owner.kind==species and owner.completed then actual=owner end
+        end
+        if finished and spec.secondary and (report.secondaryPending or not actual or actual.completionUnverified
+            or not require("build_dual").met(spec,actual,p.buildFamilies or require("build_peak").families(db))) then
+            -- The archive lock stays in force. Showing zero remaining births
+            -- would paint every progress counter as a completed build.
+            report=setmetatable({secondaryPending=true},{__index=report})
+            result.secondaryPending=true
+        end
         if pair and not anchor and pair.species==species then
             -- Only compare against an actual participant. The highest
             -- talent count may belong to a different copy in the paddock.
@@ -274,7 +324,7 @@ function M.project(raw,db,index,item,slot,report,p,cache)
     for _,id in ipairs(item.skills) do
         local title=name(db.skills,id)
         local state,detail,pic
-        if body and holder(body,id) then
+        if body and holder(body,id) and not report.autoFresh then
             state,detail=tr("已持有","Owned"),tag(body)
         elseif pair and (pair.required or {})[id] then
             state,detail=tr("本批产出","This batch"),report.detail
@@ -384,13 +434,20 @@ function M.project(raw,db,index,item,slot,report,p,cache)
             lowerBound=not lineage.nextMate
         end
         if actual then
-            local growth=require("build_growth").section(actual,db,spec)
+            local target=not spec.rework and spec or nil
+            local growth=require("build_growth").section(actual,db,target)
             if growth then root.sections[#root.sections+1]=growth end
         end
     end
     -- The selected Monsterpedia pair may produce a complete build. Its
     -- inheritance will be known only after birth. Never price it twice.
     if birthForecast then root.sections[#root.sections+1]=birthForecast end
+    if not finished and require("build_seed_band").reference(p,slot) then
+        local adults={table.unpack(available.monsters)}
+        if anchor and body and not body.completed then adults[#adults+1]=body end
+        local route=require("build_seed_route").plan(p,slot,db,adults,nil,body)
+        page("seedRoute",route.heading,route.sections,species)
+    end
     -- A rejected pair is still reserved, but the replacement is unknown.
     -- Even at the plus and lineage caps this slot needs at least one birth.
     if (report.pendingDex or blockedCross) and not finished then total,lowerBound,uncertain=1,true,false end
@@ -406,7 +463,9 @@ function M.project(raw,db,index,item,slot,report,p,cache)
         section(tr("预览制作","Preview builds"),note,"target")
     end
     result.lowerBound=not not (result.remaining and lowerBound)
-    if report.reworkPaused then
+    if result.secondaryPending then
+        result.remaining,result.lowerBound,result.text=nil,false,require("build_secondary").words()[5]
+    elseif report.reworkPaused then
         result.remaining,result.lowerBound,result.text=nil,false,report.status
     else
         result.text=require("synthesis_count").label(result.remaining,result.lowerBound,result.scanned)

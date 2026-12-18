@@ -1,96 +1,91 @@
 -- Keep the exact bindings of active X trees and explicitly locked S
 -- trees. Only incomplete, unlocked S goals use the one-parent fallback.
 local graph=require("species_route_graph")
+local safety=require("parent_policy")
+local claims=require("route_claim_policy")
 local M={}
 
-local function missing(d,isX)
-    if d.finishedLineage then return false end
-    if d.feasibility and d.feasibility.impossible then return true end
-    if d.recruit and d.recruit.targetMissing then return true end
-    -- A failed native offer is a gap too. A complete tree waiting for
-    -- training or for a user filter to change keeps its exact inputs.
-    local flags=d.blockers or {}
-    return (d.missing or 0)>0 or d.unresolved==true or
-        (isX and d.manual and (d.ready or 0)==0 and (flags.native or flags.reserve) and not flags.training)
-end
-
-local function prefer(a,b)
-    if not b then return true end
-    if a.priority~=b.priority then return a.priority>b.priority end
-    if a.unique~=b.unique then return a.unique end
-    if a.rank~=b.rank then return a.rank>b.rank end
-    if a.copies~=b.copies then return a.copies<b.copies end
-    if a.level~=b.level then return a.level>b.level end
-    return tostring(a.id)<tostring(b.id)
-end
-
-function M.commit(scan)
-    local route=scan.wantedRoute
-    route.blocked=(scan.input.parentContext or {}).blocked
-    route.scoutPolicy=(scan.input.parentContext or {}).policy
-    local function x(id) return graph.grade((scan.db.species[id] or {}).rank)==9 end
-    local byId,stock,busy={},{},{}
-    for _,m in ipairs(scan.raw.monsters) do
-        byId[m.id]=m
-        if not m.completed and not m.protected then stock[m.kind]=(stock[m.kind] or 0)+1 end
-    end
-    for _,r in ipairs(route.rows) do busy[r.a],busy[r.b]=true,true end
-    local held,paused={},{}
-    -- Preserve exact parents even when a blocked pair has no drawable branch.
-    -- tree_lock.apply prunes unused subtrees after route selection.
-    local locks=(route.scoutPolicy or {}).treeLocks or {}
-    for target,d in pairs(route.goals) do
-        if not locks[target] and missing(d,x(target)) then paused[#paused+1]=target
+-- Training and diagnostic holds can precede a legal pairing. Check the
+-- effective protection flags once, without imposing today's level or + cap.
+local function inventory(monsters,ctx)
+    local available,blocked={},{}
+    local policy=ctx.policy or {protectFavorite=true,protectTeam=true}
+    for _,m in ipairs(monsters) do
+        local flags=m
+        -- Detached advice can contain species and UID only. A workshop
+        -- snapshot must always supply the original protection evidence.
+        if not ctx.policy and m.protected==nil then
+            flags=setmetatable({protected=false},{__index=m})
+        end
+        if m.completed or ctx.blocked and ctx.blocked[m.id] or not safety.flags(flags,policy) then
+            blocked[m.id]=true
         else
-            for uid in pairs(d.held) do
-                if not busy[uid] and route.held[uid] then held[uid]=true end
-            end
+            available[m.id]=m
         end
     end
-    if #paused==0 then return end
-    local g=graph.build(scan.db,scan.input.pulse)
-    table.sort(paused,function(a,b)
-        if x(a)~=x(b) then return x(a) end
-        return a<b
-    end)
-    for _,target in ipairs(paused) do
-        local d=route.goals[target]
-        local best
-        for uid,slot in pairs(d.held) do
-            local m=byId[uid]
-            if m and route.held[uid] and not m.completed and not m.protected and not busy[uid] and not held[uid] then
-                local copies=stock[m.kind] or 1
-                local direct=d.recipe and (m.kind==d.recipe[1] or m.kind==d.recipe[2])
-                local candidate={id=uid,slot=slot,level=m.level or 0,copies=copies,unique=copies==1,
-                    rank=(g.rank or {})[m.kind] or graph.grade((scan.db.species[m.kind] or {}).rank) or 0,
-                    priority=g.carriers[slot] and 4 or direct and 3 or graph.familySlot(slot) and 1 or 2}
-                if prefer(candidate,best) then best=candidate end
-            end
+    return available,blocked
+end
+
+local function owners(scan,policy)
+    local selected,active={},{}
+    for _,id in ipairs(scan.wanted or {}) do selected[id]=true end
+    local locks=policy and policy.treeLocks or {}
+    for id in pairs(scan.wantedRoute.goals) do
+        if (not scan.wanted or selected[id]) and not (scan.raw.registered and scan.raw.registered[id]) then
+            active[id]={locked=locks[id],x=graph.grade((scan.db.species[id] or {}).rank)==9}
         end
+    end
+    return active
+end
+
+local function publish(d,plan,g)
+    d.held=plan.held
+    if plan.single then
+        local uid,slot=next(d.held)
+        local spec=uid and d.deferred and d.deferred[uid]
+        d.singleReserve,d.deferred,d.familyLeaves=true,nil,nil
         -- An ordinary loose ingredient may return as its own species
         -- after verification. Exact ancestry must stay on the living UID.
-        local spec=best and d.deferred and d.deferred[best.id]
-        d.singleReserve=true
-        d.held,d.deferred,d.familyLeaves={},nil,nil
-        if best then
-            d.held[best.id]=best.slot
-            held[best.id]=true
-            if spec and not spec.mate and not spec.family then
-                local carry=(d.missing or 0)>0 and not g.carriers[best.slot] and not d.gateTrainingById
-                    and not (g.gates and g.gates[best.slot]) and not (g.lineage and g.lineage[best.slot])
-                d.deferred={[best.id]={loose=false,carry=carry or nil}}
-            end
-        end
-        for _,r in ipairs(d.familyReserves or {}) do
-            r.held=best and r.slot==best.slot and 1 or 0
-        end
-        for kind,ids in pairs(d.supplyHolds or {}) do
-            d.supplyHolds[kind]=best and ids[best.id] and {[best.id]=true} or nil
+        if spec and not spec.mate and not spec.family then
+            local carry=(d.missing or 0)>0 and not g.carriers[slot] and not d.gateTrainingById
+                and not (g.gates and g.gates[slot]) and not (g.lineage and g.lineage[slot])
+            d.deferred={[uid]={loose=false,carry=carry or nil}}
         end
         for _,item in ipairs(d.recruit and d.recruit.materials or {}) do
             if item.pedigree then item.pedigree.adviceOnly=true end
         end
+    else
+        d.singleReserve=nil
+        for uid,spec in pairs(d.deferred or {}) do
+            if not d.held[uid] or spec.mate and not d.held[spec.mate] then d.deferred[uid]=nil end
+        end
     end
-    route.held=held
+    for _,r in ipairs(d.familyReserves or {}) do
+        r.held=0
+        for _,slot in pairs(d.held) do if r.slot==slot then r.held=r.held+1 end end
+    end
+    for kind,ids in pairs(d.supplyHolds or {}) do
+        for uid in pairs(ids) do if not d.held[uid] then ids[uid]=nil end end
+        if not next(ids) then d.supplyHolds[kind]=nil end
+    end
+end
+
+function M.commit(scan)
+    local route,ctx=scan.wantedRoute,scan.input.parentContext or {}
+    local available,blocked=inventory(scan.raw.monsters,ctx)
+    local g
+    local function score(m,slot,d)
+        g=g or graph.build(scan.db,scan.input.pulse)
+        local direct=d.recipe and (m.kind==d.recipe[1] or m.kind==d.recipe[2])
+        local priority=g.carriers[slot] and 4 or direct and 3 or graph.familySlot(slot) and 1 or 2
+        local rank=(g.rank or {})[m.kind] or graph.grade((scan.db.species[m.kind] or {}).rank) or 0
+        return priority,rank
+    end
+    local held,plans=claims.allocate(route,available,owners(scan,ctx.policy),score)
+    -- Only publish once the entire allocation is known. Tree and scout
+    -- passes rebuild their UID indexes using the same exclusions.
+    for target,d in pairs(route.goals) do publish(d,plans[target],g) end
+    route.treeLocksByUid,route.taskSlots=nil,nil
+    route.held,route.blocked,route.scoutPolicy=held,blocked,ctx.policy
 end
 return M

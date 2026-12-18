@@ -143,10 +143,20 @@ function M.tick(d, api, root, room, visible, now)
             local recorded,reason=checkpoint(d,job.index,"allocating")
             if not recorded then return stop(d,reason) end
             d.spendIndex=job.index
-            local applied,reason=api.allocate(root,row)
+            d.allocationIndex,d.allocationStatus=job.index,"unverified"
+            local applied,reason,dispatch=api.allocate(root,row)
+            if not applied and dispatch=="not_sent" then
+                -- Only a local validation failure can prove there was no
+                -- native call. A missing reply must stay uncertain.
+                d.spendIndex=nil
+                d.allocationStatus="not_sent"
+                local saved,err=checkpoint(d,job.index,row.resumeSpent and "spent" or "pending")
+                if not saved then return stop(d,err) end
+            end
             if not applied then return stop(d,reason or tr("游戏未确认加点", "The game did not confirm the point allocation.")) end
             local updated=api.snapshot()
             if not updated or not B.acceptAllocation(job,updated) then return stop(d,tr("实际加点与预览不符", "The actual point allocation differs from the preview.")) end
+            d.allocationStatus="verified"
             recorded,reason=checkpoint(d,job.index,"spent")
             if not recorded then return stop(d,reason) end
             matches,why=hasSelection(api,row)

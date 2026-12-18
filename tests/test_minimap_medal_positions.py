@@ -222,6 +222,174 @@ class MinimapMedalPositions(unittest.TestCase):
             assert(#map==0 and #hud==0 and stats.taken==1)
         """)
 
+    def test_taken_pot_prompt_is_a_live_container_only_on_the_current_floor(self):
+        self.lua.execute("""
+            local icons=require("map_icons")
+            areaOpen,taken,choice=true,pot,0
+            local p=pickup(pot,11,22,42)
+            p.potPrompt=true
+            live={p}
+            scan(false,true)
+            for _,rows in ipairs({hud,map}) do
+                assert(#rows==1 and rows[1].id==pot and icons.name(rows[1])=="pot")
+            end
+            assert(stats.taken==1 and stats.confirmed==0 and stats.pending==0)
+            change()
+            assert(filter=="medals" and #map==0 and #hud==1,"ordinary pot in medals filter")
+            change()
+            assert(filter=="containers" and #map==1 and icons.name(map[1])=="pot")
+            scan(true,true)
+            assert(#hud==0 and #map==0,"a prompt cannot confirm the original medal")
+            scan(false,false)
+            assert(#hud==0 and #map==0,"containers disabled")
+            p.z=900
+            scan(false,true)
+            assert(#hud==0 and #map==0,"other floor")
+            p.z,p.potPrompt=42,false
+            scan(false,true)
+            assert(#hud==0 and #map==0,"interaction ended")
+            live={}
+            scan(false,true)
+            assert(#hud==0 and #map==0,"unloaded pot")
+            assert(not io.open(cachefile,'rb'),"taken pot should never teach a position")
+            taken=nil
+            scan(false,true)
+            assert(#hud==0 and #map==0,"no phantom medal after a save change")
+        """)
+
+    def test_live_reused_pots_survive_prompt_changes_but_not_opening_or_floor_changes(self):
+        self.lua.execute("""
+            areaOpen,taken,choice=true,pot,0
+            local p=pickup(pot,11,22,42)
+            p.reusedPot=true
+            live={p}
+            for _,near in ipairs({false,true,false}) do
+                p.potPrompt=near
+                scan(false,true)
+                for _,rows in ipairs({hud,map}) do
+                    assert(#rows==1 and rows[1].x==11 and not rows[1].medal and not rows[1].potLoot)
+                    assert(require("map_icons").name(rows[1])=="pot")
+                end
+                assert(stats.taken==1 and stats.pending==0 and stats.confirmed==0)
+                scan(true,true)
+                assert(#hud==0 and #map==0)
+            end
+            p.z=900
+            scan(false,true)
+            assert(#hud==0 and #map==0)
+            p.z,areaOpen=42,false
+            scan(false,true)
+            live,areaOpen={},true
+            update()
+            assert(#map==0,"a pot opened after the HUD scan must not come back")
+            scan(false,true)
+            assert(#hud==0 and #map==0)
+            assert(not io.open(cachefile,'rb'),"a reused pot cannot teach an old reward position")
+        """)
+
+    def test_opening_area_map_rechecks_a_prompt_that_just_disappeared(self):
+        self.lua.execute("""
+            taken,choice=pot,0
+            local p=pickup(pot,11,22,42)
+            p.potPrompt=true
+            live={p}
+            scan(false,true)
+            assert(#hud==1 and not map)
+            live={}
+            areaOpen=true
+            update()
+            assert(#map==0,"opening the map reused a stale HUD interaction")
+        """)
+
+    def test_taken_pot_prompt_without_design_rows_clears_previous_medal(self):
+        self.lua.execute("""
+            local icons=require("map_icons")
+            local function empty() return {} end
+            C.nearby,C.snapshot=empty,empty
+            areaOpen=true
+            local p=pickup(pot,11,22,42)
+            p.potPrompt=true
+            live={p}
+            scan(false,true)
+            assert(hud[1].medal and map[1].medal)
+            taken=pot
+            scan(false,true)
+            for _,rows in ipairs({hud,map}) do
+                assert(#rows==1 and icons.name(rows[1])=="pot")
+            end
+            scan(true,true)
+            assert(#hud==0 and #map==0)
+            p.potPrompt=nil
+            scan(false,true)
+            assert(#hud==0 and #map==0)
+        """)
+
+    def test_reused_pot_id_survives_a_stale_duplicate_in_either_order(self):
+        self.lua.execute("""
+            local icons=require("map_icons")
+            areaOpen,taken=true,pot
+            local current,stale=pickup(pot,11,22,42),pickup(pot,55,66,42)
+            current.potPrompt=true
+            current.reusedPot,stale.reusedPot=true,true
+            for _,source in ipairs({{stale,current},{current,stale}}) do
+                live=source
+                scan(false,true)
+                for _,rows in ipairs({hud,map}) do
+                    assert(#rows==1 and rows[1].x==11 and icons.name(rows[1])=="pot")
+                end
+                scan(true,true)
+                assert(#hud==0 and #map==0)
+            end
+        """)
+
+    def test_live_pot_prompt_respects_actor_and_mimic_suppression(self):
+        self.lua.execute("""
+            areaOpen,choice=true,0
+            local p=pickup(pot,11,22,42)
+            p.potPrompt=true
+            live={p}
+            local function hidden(reason)
+                for _,opened in ipairs({false,true}) do
+                    taken=opened and p.id or nil
+                    scan(false,true)
+                    assert(#hud==0 and #map==0,reason.." taken="..tostring(opened))
+                    if opened then assert(stats.taken==1,"preserve taken medal accounting") end
+                end
+            end
+            -- A stale pot row can overlap a newer observation for the same placement.
+            actors[1]=object({ExplorerChestPlacementId=pot,ExplorerLargeMapChestState=1,
+                IsA=function() return true end,IsActorBeingDestroyed=function() return false end})
+            hidden("actor")
+            actors[1]=nil
+            local info=C.collectibleInfo(roll)
+            info.chest,info.symbol,info.mimicIndices=false,'ツボ',{[0]=true}
+            p.id,p.placementId=roll,roll
+            hidden("mimic")
+            local function empty() return {} end
+            C.nearby,C.snapshot,disguised=empty,empty,false
+            hidden("mimic without design rows")
+        """)
+
+    def test_prompt_without_placement_data_respects_each_container_switch(self):
+        self.lua.execute("""
+            local icons=require("map_icons")
+            local function empty() return {} end
+            C.nearby,C.snapshot,C.collectibleInfo=empty,empty,function() return nil end
+            areaOpen=true
+            local p=pickup(pot,11,22,42)
+            p.potPrompt=true
+            live={p}
+            for _,mini in ipairs({true,false}) do
+                apply({zoom=2,medals=true,mapMedals=true,containers=mini,
+                    mapContainers=not mini,mapLootPotsOnly=false},true)
+                update()
+                local shown,hidden=mini and hud or map,mini and map or hud
+                assert(#shown==1 and icons.name(shown[1])=="pot" and #hidden==0)
+            end
+            scan(true,true)
+            assert(#hud==0 and #map==0)
+        """)
+
     def test_live_pots_require_loot_not_just_an_interaction_cursor(self):
         self.lua.execute("""
             local function obj(id,sprite,glow)

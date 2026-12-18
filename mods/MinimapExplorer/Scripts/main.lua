@@ -62,10 +62,19 @@ local function visibleRows(rows,m,filter)
         elseif row.medalOnly and not medal then key=nil end
         -- Streaming can register two actors for one placement. Wait until
         -- floor filtering is complete so an off-floor copy cannot win.
-        if not seen[row.placementId] and m[key] and (filter=="configured" or filter==key or (filter=="chests" and key=="wood")) then
-            if row.placementId then seen[row.placementId]=true end
-            local list=medal and gold or rest
-            list[#list+1]=row
+        if m[key] and (filter=="configured" or filter==key or (filter=="chests" and key=="wood")) then
+            local prior=seen[row.placementId]
+            if not prior then
+                local list=medal and gold or rest
+                list[#list+1]=row
+                if row.placementId then
+                    -- Remember the slot of a passive reused pot. During
+                    -- streaming, a current cursor identifies the live copy.
+                    seen[row.placementId]=row.reusedPot and not row.potPrompt and not medal and #rest or true
+                end
+            elseif type(prior)=="number" and row.potPrompt and not medal then
+                rest[prior],seen[row.placementId]=row,true
+            end
         end
     end
     -- Load medals first even when UMG throttles new widgets per frame.
@@ -126,7 +135,7 @@ local function registerMenu()
         help = t("调整大地图上所有标记的大小。1× 为原始大小。", "Adjusts all area map markers. 1× is the original size.") }
     addMarkers(area)
     hub.register(locale.withLanguage({
-        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.11",
+        protocol = 1, id = "MinimapExplorer", name = "Minimap Explorer", version = "1.0.14",
         description = t("分别设置两张地图上的标记。", "Choose markers separately for each map.").." "..quick,
         -- Only draws local map UI. The Hub's default still pauses visual mods.
         onlineSafe = true, noPresets = true, tabs = {mini,area}, options = options,
@@ -271,15 +280,35 @@ end
 
 local function mergeChests(live, design, includeGather, context, offFloor)
     local byKey, liveBoxes, removed = {}, {}, context.chestSuppressed or {}
+    local mask=context.isFullMap and areaMask or miniMask
+    local pots,prompts,saved,restored=0,0,0,0
+    local function suppress(i,row,reason)
+        if reason=="save" and row.sprite=="pot" then
+            saved=saved+1
+            -- The saved reward stays taken. An idle postgame pot can
+            -- still be searched, even outside the cursor's range.
+            if row.kind=="gather" and (row.potPrompt or row.reusedPot) and not mask.lootPotsOnly then
+                row.medal,row.potLoot=false,false
+                restored=restored+1
+                return
+            end
+        end
+        table.remove(live,i)
+    end
     -- The field actor can survive its collection animation. Its stable ID
     -- also lets us honor the saved flag during that handover.
     for i = #live, 1, -1 do
         local row = live[i]
+        if row.sprite=="pot" then
+            pots=pots+1
+            if row.potPrompt then prompts=prompts+1 end
+        end
         row.medalCheckKey,row.pendingMedal,row.medalEncounter=nil,nil,nil
         row.potLoot=nil
         -- A live row from the HUD may predate the area-map actor scan.
-        if removed[row.placementId or row.id] then
-            table.remove(live,i)
+        local reason=removed[row.placementId or row.id]
+        if reason then
+            suppress(i,row,reason)
         elseif row.placementId then
             local info = fullChests.collectibleInfo(row.placementId)
             if info then
@@ -288,14 +317,15 @@ local function mergeChests(live, design, includeGather, context, offFloor)
                 if row.sprite=="pot" then row.potLoot=potLoot.confirmed(info,reward,choice) end
                 local disguised
                 local hidden = opened == true
-                if not hidden and info.mimicIndices and choice ~= nil and fullChests.isMimic(key,context,choice) then
+                local mimic=info.mimicIndices and choice~=nil and fullChests.isMimic(key,context,choice)
+                if not hidden and mimic then
                     disguised=context.mimicVisible(key,fullChests.mimicTarget(key,choice))
                     hidden=disguised==false
                 end
                 if hidden then
-                    removed[key] = opened==true and "save" or "mimic"
-                    checks.record(context,key,info,opened,reward,choice,removed[key])
-                    table.remove(live, i)
+                    removed[key] = mimic and "mimic" or "save"
+                    checks.record(context,key,info,opened,reward,choice,opened==true and "save" or removed[key])
+                    suppress(i,row,removed[key])
                 else
                     -- A live pot or bag may be the only source of coordinates.
                     -- Only the verified item roll can override its normal icon.
@@ -304,6 +334,11 @@ local function mergeChests(live, design, includeGather, context, offFloor)
                 end
             end
         end
+    end
+    local channel=context.isFullMap and "area-pots" or "mini-pots"
+    if pots>0 or traces[channel] then
+        observe(channel,string.format("sheet=%s lootOnly=%s containers=%s live=%d prompts=%d saved=%d restored=%d",
+            tostring(context.sheetKey),tostring(mask.lootPotsOnly),tostring(mask.containers),pots,prompts,saved,restored))
     end
     for i, row in ipairs(live) do
         if row.id then byKey[row.id] = i end
@@ -426,6 +461,7 @@ local function fieldFloor(rows,predicate)
     for _,row in ipairs(rows) do
         if not predicate or predicate(row.x,row.y,row.z,row.u,row.v) then
             result.rows[#result.rows+1]=row
+            if row.potPrompt or row.reusedPot then result.livePots=true end
         elseif row.placementId then
             result.offFloor[row.placementId]=true
         end
@@ -464,7 +500,8 @@ end
 local function fieldBoxes(context, key)
     local src = fieldSnapshot
     local world = context.fieldWorld or context.world
-    if not src or fieldSnapshotWorld ~= world:GetAddress() or fieldSnapshotSheet ~= key:lower() or tickNumber - fieldSnapshotTick > 10 then
+    if not src or fieldSnapshotWorld ~= world:GetAddress() or fieldSnapshotSheet ~= key:lower()
+            or tickNumber - fieldSnapshotTick > 10 or (src.livePots and fieldSnapshotTick~=tickNumber) then
         local rows = readSource(t("大地图场景物件", "Area map field objects"), items.snapshot, context.world, true, true, context)
         src=fieldFloor(rows,context.onFieldFloor)
     end
@@ -472,7 +509,8 @@ local function fieldBoxes(context, key)
     for _, row in ipairs(src.rows) do
         if row.kind=="chest" then fullChests.observeLivePickup(context,row) end
         if row.kind == "chest" or row.kind=="gather" then
-            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medalOnly=row.medalOnly,sprite=row.sprite,potGlow=row.potGlow,
+            local box = {kind=row.kind, id=row.id, placementId=row.placementId, wood=row.wood, medalOnly=row.medalOnly,sprite=row.sprite,
+                potGlow=row.potGlow,potPrompt=row.potPrompt,reusedPot=row.reusedPot,
                 x=row.x, y=row.y, z=row.z, sheetKey=key}
             boxes[#boxes+1] = box
         end
@@ -852,4 +890,4 @@ LoopInGameThreadWithDelay(50, function()
     end
     return false
 end)
-print("[MinimapExplorer] 1.0.11 build 024 loaded.\n")
+print("[MinimapExplorer] 1.0.14 build 027 loaded.\n")

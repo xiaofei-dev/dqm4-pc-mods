@@ -380,7 +380,7 @@ function M.extend(s,rows,review,sample,score)
             free[best.partner],mobile[role.id]=nil,nil
             if role.mate then mobile[role.mate]=nil end
             rebind(route,role,best.spare)
-            require("species_routes").forgetPlan(s.db,role.target)
+            require("species_routes").forgetPlan(s.db,role.target,s)
             if not births[v.species] and not known[v.species] and s.discovery then
                 s.discovery.planned=s.discovery.planned+1
             end

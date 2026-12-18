@@ -34,9 +34,11 @@ local function signature(s)
     local options=plan..encode({treeLocks=filter.policy.treeLocks,moleDlc=s.moleDlc~=false})
     local parts={}
     for i,m in ipairs(s.raw.monsters) do
+        if s.idlePulse and i%16==0 then s.idlePulse() end
         -- Even screened-out carriers contribute to species and talent stock.
         -- Wanted routes also consider trainable parents below the level floor.
-        local data={id=m.id,kind=m.kind,individual=m.pairIdentity,completed=m.completed,
+        local data={id=m.id,kind=m.kind,individual=m.pairIdentity,completed=m.completed,archive=builds and m.archivedBuild or nil,
+            token=m.completionToken,unverified=m.completionUnverified,
             eligible=eligible[m.id],allowed=s.input.roster[i].allowed,skills={}}
         if eligible[m.id] or #s.wanted>0 or s.goal or builds then
             data.level,data.plus=m.level,m.plus
@@ -59,16 +61,23 @@ local function signature(s)
     return scope..table.concat(parts),options,plan..table.concat(order)
 end
 
-local function copy(value,seen)
+local function copy(value,seen,progress)
     if type(value)~="table" then return value end
     if seen[value] then return seen[value] end
     local result={}
     seen[value]=result
-    for key,item in pairs(value) do result[key]=copy(item,seen) end
+    for key,item in pairs(value) do
+        if progress then
+            progress.n=progress.n+1
+            if progress.n%256==0 then progress.pulse() end
+        end
+        result[key]=copy(item,seen,progress)
+    end
     return result
 end
 
 function M.clear(cache)
+    cache.warm,cache.idle=nil,nil
     cache.last,cache.variants,cache.matches,cache.travel=nil,nil,nil,nil
 end
 
@@ -77,8 +86,8 @@ end
 function M.afterTravel(cache)
     cache.serial=(cache.serial or 0)+1
     local bank=cache.variants
-    if not bank or not bank.continuity or bank.size==0 then return {} end
-    return {serial=cache.serial,variants=bank,matches=cache.matches,edges=cache.edges,travel=true}
+    if not bank or not bank.continuity or bank.size==0 then return {warm=cache.warm,arrivalBaseline=cache.arrivalBaseline} end
+    return {serial=cache.serial,variants=bank,matches=cache.matches,edges=cache.edges,travel=true,warm=cache.warm,arrivalBaseline=cache.arrivalBaseline}
 end
 
 function M.lookup(s,cache,roomKey,continuity)
@@ -133,6 +142,25 @@ function M.lookup(s,cache,roomKey,continuity)
             childrenBatch=s.childrenBatch,readSkills=s.readSkills,entries={},size=0}
     end
     local saved=bank.entries[key]
+    -- A field result is speculative. The regular index wins. Require the
+    -- exact input, parent order, previous route choice and current holds
+    -- before restoring a preview. Execution never consumes this object.
+    local warm=cache.warm
+    cache.warm=nil
+    if not saved and bank.size==0 and warm and complete and continuity and not s.goal then
+        local candidate=warm.variants
+        local entry=candidate.entries[key]
+        if entry and candidate.continuity==continuity and candidate.scope==scope and entry.routeKey==routeKey
+            and candidate.db==s.db and candidate.index==s.index and candidate.children==s.children
+            and candidate.childrenBatch==s.childrenBatch and candidate.readSkills==s.readSkills
+            and warm.hint==require("species_routes").idleHint(s.db) then
+            candidate.room=roomKey
+            if warm.edges then warm.edges.room=roomKey end
+            if warm.matches then warm.matches.room=roomKey end
+            cache.variants,cache.edges,cache.matches=candidate,warm.edges,warm.matches
+            saved,reason=entry,"field-ready"
+        end
+    end
     s.reuseReason=reason or (saved and (travel and "travel-hit" or "hit") or "rules")
     if not saved then
         cache.last=nil
@@ -151,6 +179,12 @@ function M.lookup(s,cache,roomKey,continuity)
     local data=copy(saved.data,{})
     s.wantedRoute,s.withheld,s.exchange,s.discovery=data.route,data.withheld,data.exchange,data.discovery
     s.buildReport=data.buildReport
+    s.input.parentContext.policy.buildFallback=data.buildFallback
+    if data.bridgeOffers then
+        local p=s.input.parentContext.policy
+        p.bridgeOffers,p.bridgeHolds,p.bridgeDb=data.bridgeOffers,data.bridgeHolds,s.db
+    end
+    if data.autoFresh then s.input.parentContext.policy.autoFresh=data.autoFresh end
     if data.hint then require("species_routes").rememberHint(s,data.hint) end
     s.materialReuse,s.refill=data.materialReuse,data.refill
     if s.filterCounts then s.filterCounts.pairStats=data.stats end
@@ -194,7 +228,9 @@ function M.store(s)
     end
     local g=s.goal
     local data={base=scope.base,selected=scope.rows,route=s.wantedRoute,hint=s.routeHint,
-        buildReport=s.buildReport,
+        buildReport=s.buildReport,autoFresh=s.input.parentContext.policy.autoFresh,
+        buildFallback=s.input.parentContext.policy.buildFallback,
+        bridgeOffers=s.input.parentContext.policy.bridgeOffers,bridgeHolds=s.input.parentContext.policy.bridgeHolds,
         materialReuse=s.materialReuse,refill=s.refill,
         withheld=s.withheld,exchange=s.exchange,discovery=s.discovery,
         stats=s.filterCounts and s.filterCounts.pairStats,inherited={},
@@ -202,10 +238,15 @@ function M.store(s)
     for _,row in ipairs(scope.base) do data.inherited[row.a]=s.inherited[row.a] end
     local goalOffers=g and require("goal_planner").reportOffers(g,s.input.pulse)
     if request.cache.serial~=request.serial then return end
+    local progress=s.input.pulse and {n=0,pulse=s.input.pulse}
     local saved={used=request.serial,routeKey=request.routeKey,checked=request.checked,hint=request.hint,
-        data=copy(data,{}),goalOffers=goalOffers}
+        data=copy(data,{},progress),goalOffers=goalOffers}
+    if request.cache.serial~=request.serial then return end
     pairCache.finish(s,request.cache)
     local bank=request.bank
+    if bank.continuity and not g then
+        bank.observed=require("idle_planner").observe(s.raw)
+    end
     if bank.size>=maxVariants then
         local oldest
         for k,v in pairs(bank.entries) do

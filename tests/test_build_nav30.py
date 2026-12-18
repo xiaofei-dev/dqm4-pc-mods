@@ -12,7 +12,7 @@ class BuildNavigationTests(unittest.TestCase):
         self.vm.globals().scripts = SYNTH_SCRIPTS.as_posix()
         self.vm.execute("""
             package.path=scripts..'/?.lua;'..package.path
-            package.loaded['mh.ui']={}
+            package.loaded['mh.ui']={valid=function(w) return w~=nil and w.alive==true end}
             package.loaded.window_geometry={open=function() return {} end}
             local view=require('search_view')
             local pad=require('pad_focus')
@@ -22,7 +22,7 @@ class BuildNavigationTests(unittest.TestCase):
                 local ui={group={},state=state,padActive=true}
                 view.padOwner=function() return ui end
                 local function button(hint,disabled)
-                    local b={enabled=not disabled,outline={SetBrushColor=function() end}}
+                    local b={w={alive=true},enabled=not disabled,outline={alive=true,SetBrushColor=function() end}}
                     return pad.add(ui,b,hint)
                 end
                 pad.row(ui,'row:'..selected)

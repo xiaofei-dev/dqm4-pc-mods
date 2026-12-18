@@ -1,8 +1,9 @@
 -- Only the online shop's active buy list is eligible. All item IDs,
 -- quantities, available gold and prices come from the current game session.
-local t=require("ui_locale").t
+local locale=require("ui_locale")
+local t=locale.t
 local M={}
-local panel,active,prompt,api,log,helpers,hint,hotkeys
+local panel,active,prompt,api,log,helpers,hotkeys
 local lastScan,now,message,untilMs,lastButton=-1000,0,nil,0,false
 local ownerHint,viewHint,watching,lastUI,diagnostic
 
@@ -43,9 +44,22 @@ local function build()
     return {root=w,button=button,text=text}
 end
 
+local function panelReady()
+    return panel and valid(panel.root) and panel.root:IsInViewport() and panel.root:IsVisible()
+        and valid(panel.button) and valid(panel.text)
+end
+local function idleLabel()
+    local language=locale.current()
+    if panel.keys~=hotkeys or panel.language~=language then
+        local hint=hotkeys~="" and t("hold",hotkeys) or t("total")
+        panel.label=t("shopButton").."  ·  "..hint
+        panel.keys,panel.language=hotkeys,language
+    end
+    return panel.label
+end
 local function show()
-    if not panel or not valid(panel.root) or not panel.root:IsInViewport() then panel=build() end
-    local value=message or (t("shopButton").."  ·  "..hint)
+    if not panel then panel=build() end
+    local value=message or idleLabel()
     if value~=panel.value then
         panel.text:SetText(FText(value))
         panel.button:SetBackgroundColor(prompt and {R=.72,G=.32,B=.045,A=1} or {R=.05,G=.32,B=.39,A=1})
@@ -117,8 +131,7 @@ local function quoteMessage()
     return prompt.total.."\n"..confirm
 end
 function M.press(s)
-    if not active or active~=s or not panel or not valid(panel.root) or
-       not panel.root:IsInViewport() or not panel.root:IsVisible() or not visible(s) then reset();return end
+    if not active or active~=s or not panelReady() or not visible(s) then reset();return end
     if prompt and now-prompt.at<500 then return end
     if message and not prompt and now<untilMs then return end
     local key=prompt and prompt.key or 0
@@ -135,6 +148,8 @@ function M.press(s)
         untilMs=now+3500
     end
     log("Shop: "..message)
+    -- The native action may have replaced the overlay during this press.
+    if not panelReady() then reset();return end
     show()
 end
 function M.update(time,enabled,keys)
@@ -143,16 +158,13 @@ function M.update(time,enabled,keys)
         hotkeys=keys
         if prompt then message=quoteMessage() end
     end
-    hint=keys~="" and t("hold",keys) or t("total")
     if not enabled or not api or not api.shop then
         if active then reset() end
         return
     end
     -- A rebuilt HUD is a new interaction, even when the game's buy list
     -- still has the same address. Never pair a press with a different button.
-    if active and (not visible(active) or (panel and
-        (not valid(panel.root) or not panel.root:IsInViewport() or not panel.root:IsVisible()
-         or not valid(panel.button)))) then reset() end
+    if active and (not visible(active) or not panelReady()) then reset() end
     if not active then
         if now-lastScan<350 then return end
         lastScan=now

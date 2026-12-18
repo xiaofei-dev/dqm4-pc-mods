@@ -1,19 +1,16 @@
 -- Only a saved graduation target authorizes SP use. A manual archive entry
 -- or a comparison preset can change the view but cannot spend points.
 local roster=require("roster")
-local builds=require("build_roster")
-local peak=require("build_peak")
-local M={}
+local authority=require("training_authority")
+local M={keptOriginal=authority.keptOriginal,matchesArchive=authority.matchesArchive}
 
-local function spend(raw,m,build,db)
-    local goals=builds.copy({build},db)
-    if not (goals and build.focus and builds.match(goals,{m})[1]==m.id) then
-        return nil,"completed skill target is unavailable"
+local function spend(raw,m,store,db,builds,log)
+    local build,err,skip=authority.target(raw,store,m,db,builds)
+    if not build then
+        if err then return nil,err end
+        if log and skip then log("completed SP skipped: "..skip) end
+        return 0
     end
-    local policy={builds=goals,buildMaxPlus=true}
-    builds.setCaps(policy,db)
-    local check=peak.check(policy,1,m)
-    if not (check and check.met) then return nil,"completed lineage or enhancement changed" end
 
     local byKey,ordered={},{}
     for _,s in ipairs(m.skills) do
@@ -55,12 +52,9 @@ function M.apply(raw,store,db,log,id,builds)
     if not (raw and (raw.nativeRoster==true or raw.itemRoster==true)
         and raw.pairSession and store and store.records) then return true,0 end
     local total=0
-    for _,m in ipairs(raw.monsters) do
-        local record=store.records[m.id]
-        if (not id or id==m.id) and m.completed and m.favorite==true and m.pairIdentity
-            and not require("build_rework").slot(builds,m)
-            and record and record.build and store:verified(m) and math.type(m.unspent)=="integer" and m.unspent>0 then
-            local ok,n,why=pcall(spend,raw,m,record.build,db)
+    for _,m in ipairs(authority.candidates(raw,id)) do
+        if math.type(m.unspent)=="integer" and m.unspent>0 then
+            local ok,n,why=pcall(spend,raw,m,store,db,builds,log)
             if not ok or not n then
                 local err=tostring(ok and why or n)
                 if log then log("completed SP stopped: "..err) end

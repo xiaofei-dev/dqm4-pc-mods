@@ -5,11 +5,33 @@ local places=require("scout_places").species
 local M={}
 
 -- No confirmed field site or dungeon reappearance for the seven event gifts.
-local gifts={["Vジャンキーマ"]=true,["ファミリナイト"]=true,["コロコロゴン"]=true,
-    ["てれびあん"]=true,["ギルティバブル"]=true,["やみつきサタン"]=true,["よくぼうキャット"]=true}
-
+-- Distribution partners: https://gamewith.jp/monsters4/589364, 588255,
+-- 594309, 589533, 589110, 589111, 589109. Availability is account-specific.
+local gifts={["Vジャンキーマ"]="V Jump",["ファミリナイト"]="FamilyMart",["コロコロゴン"]="CoroCoro",
+    ["てれびあん"]="Televi-Kun",["ギルティバブル"]="NOPE",["やみつきサタン"]="NOPE",["よくぼうキャット"]="NOPE"}
+local redeem={
+    ["zh-Hans"]="核对联动兑换码和追加内容，或使用已有个体",
+    ["zh-Hant"]="確認合作兌換碼與追加內容，或使用現有個體",
+    en="Check the promo code and add-ons or use an existing copy",
+    ja="特典コードと追加コンテンツを確認、または手持ちの個体を使用",
+    ko="특전 코드와 추가 콘텐츠 확인 또는 보유 개체 사용",
+    fr="Vérifiez le code et les extensions ou utilisez un monstre déjà acquis",
+    de="Aktionscode und Zusatzinhalte prüfen oder vorhandenes Monster nutzen",
+    es="Revisa el código y los complementos o usa un ejemplar que ya tengas",
+    it="Verifica il codice e i contenuti aggiuntivi o usa un esemplare già ottenuto",
+}
 function M.gift(c,id)
-    return gifts[c.db.species[id].catalogId or id]
+    local row=c.db.species[id]
+    if row and gifts[row.catalogId or id] then return true end
+end
+
+function M.giftHint(db,id)
+    local row=db.species[id]
+    local partner=row and gifts[row.catalogId or id]
+    if partner then
+        local language=require("synth_locale").current()
+        return (row.name or id).." · "..partner,redeem[language] or redeem.en
+    end
 end
 
 function M.source(c,id)
@@ -345,7 +367,8 @@ local function routes(c,spent,preferReady)
     local changed=true
     while changed do
         changed=false
-        for _,out in ipairs(g.outputs) do
+        for i,out in ipairs(g.outputs) do
+            if c.pulse and i%128==1 then c.pulse() end
             local prev=best[out]
             if not prev or prev.a or grammar.familySlot(out) or (preferReady and not prev.stock) then
                 for _,r in ipairs(g.rules[out]) do

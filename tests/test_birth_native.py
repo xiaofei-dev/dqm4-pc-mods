@@ -16,7 +16,7 @@ class NativeBirthPlacement(unittest.TestCase):
             self.assertIn(status + b"\0", dll)
 
     @unittest.skipUnless(os.name == "nt" and shutil.which("cl"), "Requires x64 MSVC")
-    def test_only_the_verified_child_can_fill_one_empty_slot(self):
+    def test_verified_child_and_team_compaction_after_parent_removal(self):
         with TemporaryDirectory() as stage:
             exe = Path(stage) / "birth_placement.exe"
             subprocess.run(["cl", "/nologo", "/W4", "/EHsc", "/std:c++20", "/UNDEBUG",

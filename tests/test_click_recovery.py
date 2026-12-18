@@ -6,12 +6,13 @@ import test_mouse_panel
 
 
 class ClickRecoveryTests(unittest.TestCase):
-    def run_view(self, scenario, *, native=True, pad=False, field=False):
+    def run_view(self, scenario, *, native=True, pad=False, field=False, cursor=False):
         harness = test_mouse_panel.MousePanelTests()
         harness.setUp()
         harness.vm.globals().native = native
         harness.vm.globals().pad = pad
         harness.vm.globals().field = field
+        harness.vm.globals().cursor = cursor
         harness._run_widget_case("""
             props.AddChildToOverlay=props.AddChild
             function props:SetHorizontalAlignment(n) self.align=n end
@@ -24,6 +25,7 @@ class ClickRecoveryTests(unittest.TestCase):
             end
             if field then V.beginPlanSession() end
             if pad then V.startPad() end
+            if cursor then inputMode,pc.bShowMouseCursor='game',true end
             assert(V.panel(pc,model,cb))
             V.tick()
             local owner=assert(V.padOwner())
@@ -81,6 +83,114 @@ class ClickRecoveryTests(unittest.TestCase):
             hit.hover,hit.checked=true,true
             drift()
             frame()
+            selectedOnce()
+        """)
+
+    def test_visible_cursor_does_not_guarantee_a_clickable_workshop(self):
+        self.run_view("""
+            assert(inputMode=='both','workshop opened with game-only mouse capture')
+            local writes=modeWrites
+            frame(); frame()
+            assert(modeWrites==writes)
+            V.close(true)
+            assert(focus==nativeParent and pc.bShowMouseCursor)
+        """,cursor=True)
+
+    def test_game_only_capture_with_a_visible_cursor_is_repaired_once_after_release(self):
+        self.run_inputs("""
+            local writes=modeWrites
+            physical,hit.hover,hit.pressed=1,true,true
+            inputMode='game'
+            drift()
+            frame()
+            assert(modeWrites==writes and not V.focusRetryReady())
+            physical,hit.pressed,hit.checked=0,false,true
+            frame()
+            selectedOnce()
+            assert(modeWrites==writes+1 and inputMode==(field and 'ui' or 'both'))
+            assert(not V.focusRetryReady())
+        """)
+
+    def test_main_reprobes_hub_when_a_deferred_press_finishes(self):
+        import test_field_planner
+
+        harness = test_field_planner.FieldPlannerTests()
+        harness.workspace(True).execute("""
+            local v=require('search_view')
+            local lost,held,covered,attempts=false,false,false,0
+            v.hasModal=function() return ui~=nil end
+            v.modalLostFocus=function() return lost end
+            v.coverForHub=function(value) covered=value;lost=false;return true end
+            v.focusRetryReady=function() return not held end
+            v.recoverFocus=function()
+                assert(not hubOpen and not covered)
+                attempts=attempts+1
+                if held then return false end
+                lost=false
+                return true
+            end
+            keys[6]();advance()
+            lost,held=true,true
+            for i=1,5 do tick() end
+            assert(attempts==1 and lost,'probing on every held frame')
+            held=false;tick()
+            assert(attempts==2 and not lost,'release should not wait for the 30-tick timeout')
+            tick()
+            lost,held=true,true;tick()
+            held,hubOpen=false,true;tick()
+            assert(attempts==3 and covered,'reclaimed focus from the Hub')
+        """)
+
+    def test_navigation_click_survives_motion_after_the_release(self):
+        self.run_view("""
+            physical,hit.hover,hit.pressed=1,true,true
+            frame()
+            physical,hit.pressed=0,false
+            frame()
+            assert(#events==0)
+            hit.hover=false
+            owner.visibleRows.pairA.latch.hover=true
+            selectedOnce()
+            hit.checked=true
+            frame()
+            assert(#events==1 and not hit.checked)
+        """)
+
+    def test_no_repair_when_pointer_leaves_before_release(self):
+        self.run_view("""
+            physical,hit.hover,hit.pressed=1,true,true
+            frame()
+            physical,hit.hover,hit.pressed=0,false,false
+            frame()
+            hit.hover=true
+            frame();frame()
+            assert(#events==0)
+        """)
+
+    def test_pressed_navigation_control_wins_over_a_stale_hover_on_down(self):
+        self.run_view("""
+            local stale=owner.visibleRows.pairA.latch
+            physical,stale.hover,hit.pressed=1,true,true
+            frame()
+            stale.hover,hit.hover=false,true
+            frame()
+            physical,hit.pressed=0,false
+            frame()
+            selectedOnce()
+        """)
+
+    def test_focus_return_waits_for_neutral_foreground_sample(self):
+        self.run_view("""
+            physical,focus,inputMode=-1,nativeParent,'game'
+            frame()
+            assert(not V.focusRetryReady())
+            physical=1
+            assert(not V.focusRetryReady())
+            physical=0
+            assert(V.focusRetryReady())
+            frame()
+            assert(V.padOwner() and not V.focusRetryReady() and inputMode=='both')
+            hit.checked=true
             selectedOnce()
         """)
 

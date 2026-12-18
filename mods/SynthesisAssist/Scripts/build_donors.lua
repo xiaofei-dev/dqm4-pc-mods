@@ -66,6 +66,79 @@ function M.unknown()
     return (messages[locale.current()] or messages.en)[3]
 end
 
+-- A booster line can be started from a random secondary talent. These
+-- recruits have ordinary, all-day field encounters. Keep them OUT of
+-- sources(): owning the species alone cannot pay a talent requirement.
+local randomBoosters={
+    ["HPアップ"]="コドラ",["MPアップ"]="メーダ",
+    ["攻撃力アップ"]="リップス",["守備力アップ"]="ぐんたいガニ",
+    ["すばやさアップ"]="ギズモ",["かしこさアップ"]="おおがらす",
+}
+local randomHint={
+    ["zh-Hans"]="捕获%s，核对随机技能",["zh-Hant"]="捕獲%s，核對隨機技能",
+    en="Scout %s and check its random talent",fr="Recrutez %s et vérifiez son talent aléatoire",
+    it="Recluta %s e verifica il talento casuale",de="%s anwerben und Zufallstalent prüfen",
+    es="Recluta a %s y comprueba su talento aleatorio",ja="%sをスカウトし、ランダムスキルを確認",
+    ko="%s 스카우트 후 무작위 스킬 확인",
+}
+
+function M.booster(db,id)
+    local row=db.skills and db.skills[id]
+    local key=row and row.catalogId or id
+    if type(key)~="string" or not key:find("アップ",1,true) then return end
+    local catalog=require("catalog")
+    if catalog.skillKey then key=catalog.skillKey(db,id) end
+    local stem=key and key:match("^(.-)[1-4]$")
+    if randomBoosters[stem] then return stem,tonumber(key:sub(-1)) end
+end
+
+-- The workshop stores skill rows, the field tracker stores parallel arrays.
+-- Even when the protection switches allow a favourite or a team member to
+-- breed, pairing and batch validation never invest SP on that pair.
+function M.needsInvestment(db,m,i)
+    local skill=m.skills[i]
+    local id=type(skill)=="table" and skill.id or skill
+    local points=type(skill)=="table" and skill.points or m.points and m.points[i]
+    local cap=db.maxPoints and db.maxPoints[id]
+    return points==0 or type(points)=="number" and type(cap)=="number" and points<cap
+end
+
+function M.randomHint(db,id)
+    local stem,tier=M.booster(db,id)
+    local kind=randomBoosters[stem]
+    local species=kind and db.species[kind]
+    if not species then return end
+    local code=locale.current()
+    local site=require("scout_locations").lookup(kind,code)[1]
+    if not site then return end
+    local action=(randomHint[code] or randomHint.en):format(species.name or kind)
+    return action,site.area,kind,tier>1 and M.title(db,stem.."1") or nil
+end
+
+-- A special distribution is a source hint, never a request to recruit
+-- its owner. Keep it separate from both the wild and random talent pools.
+function M.hint(db,id)
+    local hint,area,portrait,root=M.randomHint(db,id)
+    if hint then return hint,area,portrait,root end
+    for _,kind in ipairs(index(db)[id] or {}) do
+        local owner,action=paths.giftHint(db,kind)
+        if owner then return owner,action,nil,nil,kind end
+    end
+    -- Use actual catalog pools when a random tree has no booster alias.
+    local best,site
+    for kind,s in pairs(db.species or {}) do
+        for _,tree in ipairs(s.randomTalents or {}) do
+            if tree==id and (not best or kind<best) and roster.playable(db,kind) then
+                local loc=require("scout_locations").lookup(s.catalogId or kind,locale.current())[1]
+                if loc then best,site=kind,loc.area end
+            end
+        end
+    end
+    if best then
+        return (randomHint[locale.current()] or randomHint.en):format(db.species[best].name or best),site,best
+    end
+end
+
 -- A checked report includes the native offspring offers. Do not overwrite
 -- it with a roster-only estimate, even if a talent is absent right now.
 function M.missing(item,db,index,raw,report,cache)
@@ -101,6 +174,10 @@ function M.blocked(ids,db,sourceIds,raw,moleDlc,policy)
         else
             local donor=M.sources(db,id,raw,moleDlc)[1]
             local action=donor and locale.t("捕获 %s × %d","Scout %s × %d"):format(db.species[donor].name,1)
+            if not action then
+                local hint,area,_,root=M.hint(db,id)
+                if hint then action=(root and root.." · " or "")..hint.." · "..area end
+            end
             lines[#lines+1]=M.title(db,id).." · "..(action or words[3])
         end
     end

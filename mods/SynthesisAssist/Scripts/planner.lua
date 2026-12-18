@@ -1227,6 +1227,7 @@ function M.subset(snapshot,requested)
             rows[#rows+1]={a=source.a,b=source.b,goalSkill=source.goalSkill,skills={},unlock=unlock or nil,
                 buildUse=buildUse or nil,
                 buildSlot=source.buildSlot,buildTarget=source.buildTarget,buildFinal=source.buildFinal,buildRequired=source.buildRequired,
+                bridge=source.bridge,seedStep=source.seedStep,
                 routeSwap=source.routeSwap,routeCarry=source.routeCarry,
                 materialParent=source.materialParent,materialSpare=source.materialSpare,materialMate=source.materialMate,
                 wantedTarget=source.wantedTarget,wantedFinal=source.wantedFinal,xRouteGoal=source.xRouteGoal,alsoTargets=source.alsoTargets,

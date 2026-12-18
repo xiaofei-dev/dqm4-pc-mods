@@ -50,14 +50,15 @@ class BuildSettingsTests(unittest.TestCase):
     def test_seed_mode_is_saved_independently_and_propagated_to_policy(self):
         self.vm.execute(r"""
             local s=assert(store:read())
-            assert(s.buildTrain and s.buildSeedMode=='light')
+            assert(s.buildTrain and s.buildSeedMode=='best')
             s=assert(store:setBuilds({[3]=goal('b')},s.generation,db))
             assert(not store:quota('@settings.buildSeedMode',1))
             assert(not store:setSeedMode('unknown',s.generation))
-            assert(not store:setSeedMode('strict',s.generation-1))
-            assert(not store:setSeedMode('strict',nil))
-            assert(store:setSeedMode('light',s.generation).generation==s.generation)
-            for _,mode in ipairs({'ignore','strict','light'}) do
+            assert(not store:setSeedMode('ignore',s.generation-1))
+            assert(not store:setSeedMode('ignore',nil))
+            assert(not store:setSeedMode('strict',s.generation))
+            assert(store:setSeedMode('best',s.generation).generation==s.generation)
+            for _,mode in ipairs({'ignore','best'}) do
                 s=assert(store:setSeedMode(mode,s.generation))
                 s=assert(store:setBuildTrain(not s.buildTrain,s.generation))
                 local saved=assert(store:read())
@@ -78,7 +79,7 @@ class BuildSettingsTests(unittest.TestCase):
             assert(file:write(body..('%08x\n'):format(n))); file:close()
             local saved=assert(store:read())
             assert(saved.buildMaxPlus and saved.builds[4].species=='Dragon')
-            assert(saved.buildTrain and saved.buildSeedMode=='light')
+            assert(saved.buildTrain and saved.buildSeedMode=='best')
             assert(prefs.policy(saved,db,{},raw.registered).buildCaps[4].cap==100)
             assert(store:setBuildMaxPlus(false,saved.generation))
             assert(not store:read().buildMaxPlus and store:read().builds[4].skills[1]=='a')
@@ -95,9 +96,9 @@ class BuildSettingsTests(unittest.TestCase):
             assert(not s.buildTrain and s.buildSeedMode=='ignore')
             s=assert(store:setBuildTrain(true,s.generation))
             assert(store:read().buildTrain and store:read().buildSeedMode=='ignore')
-            s=assert(store:setSeedMode('light',s.generation))
+            s=assert(store:setSeedMode('best',s.generation))
             assert(store:setBuildTrain(false,s.generation))
-            assert(not store:read().buildTrain and store:read().buildSeedMode=='light')
+            assert(not store:read().buildTrain and store:read().buildSeedMode=='best')
         """)
 
     def test_sparse_slots_repeats_filters_and_independent_edits(self):
@@ -118,13 +119,16 @@ class BuildSettingsTests(unittest.TestCase):
             assert(saved.onlyTwoSkills and saved.quotasPaused and saved.overrides.a==7)
             assert(not saved.builds[2] and saved.builds[3].species=='Dragon')
             assert(table.concat(saved.builds[1].skills)=='cab' and table.concat(saved.builds[4].skills)=='cab')
+            assert(not next(prefs.policy(saved,db,{}).builds) and not store:setBuilds({},saved.generation,db))
+            saved.onlyTwoSkills=false
+            saved=assert(store:filters(saved))
             local copy=prefs.policy(saved,db,{})
             local q=assert(policy.copy(copy))
             copy.builds[1].skills[1]='b'
             assert(saved.builds[1].skills[1]=='c' and q.builds[1].skills[1]=='c')
             assert(store:setBuilds({},saved.generation,db))
             local empty=assert(store:read())
-            assert(not next(empty.builds) and empty.overrides.a==7 and empty.onlyTwoSkills)
+            assert(not next(empty.builds) and empty.overrides.a==7 and not empty.onlyTwoSkills)
         """)
 
     def test_invalid_or_stale_edits_cannot_rewrite_a_slot_or_inject_settings(self):

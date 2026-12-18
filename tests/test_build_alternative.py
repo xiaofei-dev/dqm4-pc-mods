@@ -111,15 +111,16 @@ class FreshBirthTests(unittest.TestCase):
             assert(uses(r.freshAlternative,strong) and uses(r.freshAlternative,fresh))
         """)
 
-    def test_strict_light_pedigree_and_enhancement(self):
+    def test_strict_best_pedigree_and_enhancement(self):
         self.vm.execute("""
-            strong.baseStats={9999,9999,9999,9999,9999,370}
+            strong.baseStats={9999,9999,9999,9999,9999,150}
             assert(seedCost(fresh,strong)==9 and not report().freshAlternative)
-            p.buildSeedMode='light'
-            assert(report().freshAlternative)
+            p.buildSeedMode='best'
+            assert(not report().freshAlternative)
             strong.baseStats=weak.baseStats
             assert(not report().freshAlternative)
             strong.baseStats=body.baseStats
+            assert(report().freshAlternative)
             fresh.parents={'D','Z'}
             assert(not report().freshAlternative)
             fresh.parents={'D','P'}
@@ -144,14 +145,14 @@ class FreshBirthTests(unittest.TestCase):
         self.vm.execute("""
             body.grandparents={'D','P','Q','Z'}
             body.baseStats={9999,9999,9999,9999,9999,1150}
-            weak.baseStats[6]=300
+            weak.baseStats[6]=76
             local r=report()
             assert(r.progress.before==71 and r.progress.after==25 and r.freshAlternative)
             local strategy=require('build_strategy')
             assert(r.short==strategy.words()[1] and r.status==r.short)
             assert(r.detail:find(strategy.step(r.progress),1,true))
             local trainee=known(mon('08','Q','b','other'),{'Q','Z'})
-            trainee.baseStats={9999,9999,9999,9999,9999,295}
+            trainee.baseStats={9999,9999,9999,9999,9999,71}
             local regular=offer
             function offer(x,y)
                 if x==trainee.id and y==body.id or x==body.id and y==trainee.id then return {'D'} end

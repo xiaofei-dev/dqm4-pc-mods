@@ -30,16 +30,16 @@ class BuildOverviewTests(unittest.TestCase):
             for _,code in ipairs({'zh-Hans','zh-Hant','en','fr','it','de','es','ja','ko'}) do
                 locale.set(code)
                 local tabs=require('build_browser').words()
-                for _,mode in ipairs({'inactive','optimizeBuild','cancelOptimizeBuild'}) do
+                for _,mode in ipairs({'inactive','freshBuild'}) do
                     local window=editor.model({slot=3},{monsters={}},db,{},builds)
                     local slot=window.rows[3]
-                    slot.canOptimize=mode=='optimizeBuild'
-                    slot.optimizing=mode=='cancelOptimizeBuild'
+                    assert(slot.canStartFresh and not slot.card.uid)
+                    if mode=='inactive' then slot.canStartFresh=false end
                     local count=#events
                     assert(V.panel(pc,require('workshop_ui').workspace(window),cb))
                     local ui=assert(V.padOwner())
                     assert(V.selectedId()==3 and ui.nav.keys.buildSections,code)
-                    local row=ui.nav.keys.previewPlan
+                    local row=ui.nav.keys.previewFresh
                     if mode=='inactive' then
                         assert(not row and #events==count,code)
                     else
@@ -47,7 +47,7 @@ class BuildOverviewTests(unittest.TestCase):
                         local title=control.label.w.text
                         assert(control.padHint==mode and control.padScroll==ui.detailScroll,code)
                         if code=='zh-Hans' then
-                            assert(title==(slot.optimizing and '取消重做' or '优化属性'))
+                            assert(title=='新做一只' and not pick('Button','取消重做') and not pick('Button','重做'))
                         end
                         assert(title~='' and (code=='en' or title~='Optimize stats' and title~='Cancel rebuild'),title)
                         click(title)
@@ -99,15 +99,15 @@ class BuildOverviewTests(unittest.TestCase):
             click(require('build_browser').words()[2])
             local ui=assert(V.padOwner())
             ui.nav.focus=ui.nav.keys.buildSections[2]
-            assert(V.handlePad('down') and ui.nav.focus.padHint=='optimizeBuild')
+            assert(V.handlePad('down') and ui.nav.focus.padHint=='freshBuild')
             assert(V.handlePad('accept') and builds[3].redo[original.completionToken])
             ui=assert(V.padOwner())
             assert(ui.state.buildSection==2 and ui.nav.focus==ui.nav.keys.buildSections[2])
-            assert(pick('Button','取消重做') and not pick('Button','优化属性'))
+            assert(not pick('Button','取消重做') and not pick('Button','重做'))
             V.resetPad()
-            click('取消重做')
-            assert(not builds[3].redo and original.completed and V.selectedId()==3)
-            assert(V.padOwner().state.buildSection==2 and pick('Button','优化属性'))
+            click('新做一只')
+            assert(builds[3].redo[original.completionToken] and original.completed and V.selectedId()==3)
+            assert(V.padOwner().state.buildSection==2 and pick('Button','新做一只'))
             V.close(true)
         """)
 

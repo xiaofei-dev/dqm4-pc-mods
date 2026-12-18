@@ -382,8 +382,8 @@ class BuildTeamTests(unittest.TestCase):
                         assert(size==4 and not row.detailActions[1].destructive)
                     end
                 end
-                assert(#m.rows==26 and groups==3 and not m.teamWarning,code..' '..#m.rows)
-                assert(members==68)
+                assert(#m.rows==34 and groups==3 and not m.teamWarning,code..' '..#m.rows)
+                assert(members==87)
             end
             assert(teams.apply('team-fast',db)[3].species=='キラーマシン２')
             assert(teams.apply('team-fast',db)[1].skills[1]=='グルゴーマ２')
@@ -491,7 +491,7 @@ class BuildTeamTests(unittest.TestCase):
                 end
             end
             check('all','',#m.rows)
-            check('pvp','',7)
+            check('pvp','',9)
             check('magic','索玛',2)
             check('stars','',0)
             check('all','',#m.rows)
@@ -512,10 +512,10 @@ class BuildTeamTests(unittest.TestCase):
                 assert(s.selected==(rows[1] and rows[1].id))
                 return rows
             end
-            browse('all','',26)
-            browse('coop','',7)
-            browse('pve','',8)
-            browse('pvp','',7)
+            browse('all','',34)
+            browse('coop','',11)
+            browse('pve','',10)
+            browse('pvp','',9)
             browse('magic','',7)
             browse('stars','',2)
             assert(browse('all','暗之精髓',1)[1].id=='team-arena')
@@ -530,7 +530,7 @@ class BuildTeamTests(unittest.TestCase):
             assert(result=='save' and nextBuilds[1].species=='ゾーマ')
             local nextModel=editor.model(state,{monsters={}},db,{},nextBuilds)
             local nextState=panel.bind(s,nextModel,function() end)
-            assert(#panel.page(nextState)==26 and nextState.selected==1 and nextState.facet=='all' and nextState.query=='')
+            assert(#panel.page(nextState)==34 and nextState.selected==1 and nextState.facet=='all' and nextState.query=='')
             assert(existing[1].species=='ゴールデンスライム')
         """)
 
@@ -575,6 +575,11 @@ class BuildTeamTests(unittest.TestCase):
             end
             assert(details(rush,1).label:find('四小速攻 · S',1,true))
             assert(details(big,1).label:find('双大破掩护 · L',1,true))
+            -- Explicit lineage can now disambiguate a saved preset's role.
+            local one,other=details({rush[1]},1),details({[4]=big[2]},4)
+            assert(one.label:find('四小速攻 · S',1,true),one.label)
+            assert(other.stats or other.label:find('双大破掩护 · L',1,true),other.label)
+            rush[1].secondary,big[2].secondary=nil,nil
             assert(details({rush[1]},1).stats and details({[4]=big[2]},4).stats)
         """)
 
@@ -597,11 +602,11 @@ class BuildTeamTests(unittest.TestCase):
                     assert(not footer.text:find(link,1,true))
                 end
             end
-            assert(#calls==22)
+            assert(#calls==30)
             assert(not editor.action(state,'buildTeamGuide','team-missing',nil,saved,db,{}))
             assert(editor.action(state,'buildTeamGuide','team-arena',nil,saved,db,{})=='refresh')
             local refreshed=view()
-            assert(refreshed.selectedId=='team-arena' and #calls==23)
+            assert(refreshed.selectedId=='team-arena' and #calls==31)
             for _,row in ipairs(refreshed.rows) do
                 if row.team then
                     local failed=row.sections[1].text:find('无法打开浏览器',1,true)
@@ -611,7 +616,7 @@ class BuildTeamTests(unittest.TestCase):
             end
             assert(editor.action(state,'buildEdit',1,nil,saved,db,{})=='refresh')
             assert(not editor.action(state,'buildTeamGuide','team-arena',nil,saved,db,{}))
-            assert(#calls==23 and state.draft.species=='ロックちょう' and #saved==4)
+            assert(#calls==31 and state.draft.species=='ロックちょう' and #saved==4)
         """)
 
     def test_partial_or_ambiguous_catalog_cannot_replace_user_plans(self):
@@ -653,7 +658,7 @@ class BuildTeamTests(unittest.TestCase):
             end
             local live=require('catalog').load()
             local model=editor.model({},{monsters={}},live,{}, {})
-            assert(#model.rows==26 and not model.teamWarning)
+            assert(#model.rows==34 and not model.teamWarning)
             local p={builds=teams.apply('team-break',live),buildMaxPlus=true}
             require('build_roster').setCaps(p,live)
             assert(p.buildCaps[1].cap==100 and p.buildCaps[2].cap==85)

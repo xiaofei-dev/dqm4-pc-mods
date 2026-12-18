@@ -23,18 +23,20 @@ class ParentReportTests(unittest.TestCase):
             end
         """)
 
-    def test_target_mode_exclusion_only_shown_for_nonzero_counts(self):
+    def test_retired_target_mode_cannot_leak_into_parent_exclusion_counts(self):
         self.vm.execute("""
             for _,code in ipairs(locale.option().values) do
                 c.target,c.eligible=nil,48
                 local normal=report(code)
                 c.target=0
                 assert(report(code)[2].text==normal[2].text,code)
-                c.target,c.eligible=11,37
+                c.target=11
                 local rows=report(code)
-                assert(#rows==3 and rows[2].text:find('11   ',1,true),code)
+                assert(#rows==3 and rows[2].text==normal[2].text,code)
                 assert(not rows[3].label:find('150',1,true),code)
-                assert((code=='en')==not not rows[2].text:find('Outside the chosen talent goal',1,true),code)
+                c.locked=11
+                assert(report(code)[2].text:find('11   ',1,true),code)
+                c.locked=1
             end
         """)
 

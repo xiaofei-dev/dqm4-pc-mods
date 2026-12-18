@@ -14,10 +14,13 @@ OUTPUT = SCRIPTS / "team_catalog.lua"
 LANGS = set("zh-Hans zh-Hant en ja ko fr de it es".split())
 MODES = ("coop", "pve", "pvp")
 FOCUS = ("hp", "mp", "atk", "def", "agi", "wis")
+# Opposing stats draw points from disjoint families. With four different
+# grandparent families their scores always add up to twelve.
+OPPOSITE = {"hp": "def", "mp": "wis", "atk": "agi", "def": "hp", "agi": "atk", "wis": "mp"}
 CROWNS = set("life magic strength wisdom agility impulse fortitude".split())
 # Only traits already verified craftable and translated in team_accessories.
-TRAITS = {8, 10, 16, 17, 22, 29, 37, 40, 78, 91, 95, 96, 98, 116, 121, 122, 202,
-          203, 225, 226, 227, 230, 231, 232, 233, 249, 257, 265, 266}
+TRAITS = {8, 10, 16, 17, 22, 29, 37, 40, 78, 91, 95, 96, 97, 98, 116, 121, 122, 202,
+          203, 225, 226, 227, 228, 230, 231, 232, 233, 245, 249, 257, 265, 266}
 # Original localized tactics refer to specific member positions.
 TEMPLATES = {2: "kandar rider break debuff echo rebirth stun",
              3: "argon cover counter reflect", 4: "daily sustain rush scout arena fast duo"}
@@ -116,12 +119,15 @@ def check_team(team, species, talents, roles, innate):
     seats = 0
     markers = set()
     for index, item in enumerate(members, 1):
-        fields(item, "size species skills focus role crown traits", "bossTrait")
+        fields(item, "size species skills focus secondary role crown traits", "bossTrait")
         key, size = item["species"], item["size"]
         require(key in species and key in innate, f"unknown species {key}")
         require(size in ("L", "S"), f"bad size for {key}")
         seats += 2 if size == "L" else 1
         require(item["focus"] in FOCUS, f"bad focus for {key}")
+        secondary = item["secondary"]
+        require(secondary in FOCUS and secondary not in (item["focus"], OPPOSITE[item["focus"]]),
+                f"bad secondary for {key}")
         skills = item["skills"]
         require(isinstance(skills, list) and len(skills) == len(set(skills)) == 3, "need three distinct talents")
         markers.add(str(index))
@@ -195,7 +201,8 @@ def render(doc):
                 lines.append(f"        {k}={lua(v)},")
         lines.append("        members={")
         for member in team["members"]:
-            item = dict(member, focus=FOCUS.index(member["focus"]) + 1)
+            item = dict(member, focus=FOCUS.index(member["focus"]) + 1,
+                        secondary=FOCUS.index(member["secondary"]) + 1)
             lines.append("            " + lua(item) + ",")
         lines.extend(["        },", "    },"])
     lines += ["}", "for _,team in ipairs(teams) do teams[team.id]=team end", "return teams", ""]

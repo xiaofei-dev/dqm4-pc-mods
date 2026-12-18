@@ -23,7 +23,7 @@ local function limitation(family,focus,words)
     return (limitations[require("synth_locale").current()] or limitations.en).." · "..table.concat(alternatives," / ")
 end
 
-function M.make(b,db,m,mode)
+function M.make(b,db,m,mode,rebuilding)
     local species=db.species[b.species]
     if not species then return end
     local ref=require("monster_traits").get(species.catalogId or b.species)
@@ -34,12 +34,19 @@ function M.make(b,db,m,mode)
         label=tr("基础能力上限","Base stat caps"),stats={},traits={}}
     local map=peak.families(db)
     local family=peak.family(map,b.species)
-    local spec={species=b.species,focus=focus}
+    local spec={species=b.species,focus=focus,secondary=b.secondary}
     card.goalScore=peak.goalScore(spec,map)
+    local extra=require("build_secondary").describe(spec,map,m and m.kind==b.species and m or nil)
+    if extra then
+        card.secondary,card.secondaryGoal,card.secondaryScore=extra.stat,extra.target,extra.score
+        card.secondaryLine,card.secondaryMet=extra.line,extra.met
+        card.secondaryPending=m and m.kind==b.species and not extra.met or false
+    end
     card.cap=require("synthesis_priorities").cap(require("species_route_graph").grade(species.rank))
     local info=require("build_progress")
     local example=info.example(spec,db)
-    if example then card.warning=info.copy()[5].." · "..example
+    if example and extra then card.secondaryExample=info.copy()[5].." · "..example
+    elseif example then card.warning=info.copy()[5].." · "..example
     elseif card.goalScore==10 then card.warning=limitation(family,focus,words) end
     if ref then
         for i,v in ipairs(ref.stats) do card.stats[i]={label=words[1][i],value=v} end
@@ -49,8 +56,11 @@ function M.make(b,db,m,mode)
     end
     if m and m.kind==b.species then
         card.uid=m.id
-        card.trainingNotice=m.trainingNotice
-        card.growth=require("build_growth").section(m,db,b,mode)
+        rebuilding=rebuilding or b.rework
+        if not rebuilding then card.trainingNotice=m.trainingNotice end
+        -- Display the active rebuild's current stats separately from its item hints.
+        card.growth=require("build_growth").section(m,db,b,mode,rebuilding)
+        if card.secondaryPending then card.growth.role="warn" end
         card.plus=m.plus
         card.score=peak.score(focus,m.parents,m.grandparents,map)
         if card.score and card.score>=card.goalScore then card.warning=nil end
@@ -86,8 +96,8 @@ function M.stats(d,list,card,attach,horizontal,fit)
             local pair=U.construct("HorizontalBox")
             U.fill(horizontal(row,pair,i==first+2 and 0 or 10))
             local label=d.label(v.label,11,"hint")
-            local value=d.label(tostring(v.value),12,i==card.focus and "ok" or "text")
-            if i==card.focus then d.strong(value) end
+            local value=d.label(tostring(v.value),12,i==card.focus and "ok" or i==card.secondary and "value" or "text")
+            if i==card.focus or i==card.secondary then d.strong(value) end
             U.fill(horizontal(pair,U.sized(fit(label.w,1),nil,19),3)):SetSize({SizeRule=1,Value=1.6})
             U.fill(horizontal(pair,U.sized(fit(value.w,3),nil,19)))
         end
@@ -97,6 +107,7 @@ end
 function M.draw(d,list,card,showGoal,attach,horizontal,fit,wrap)
     if showGoal then
         attach(list,wrap(d.strong(d.label(card.title,13,"ok"))),3)
+        if card.secondaryLine then attach(list,wrap(d.strong(d.label(card.secondaryLine,12,"value"))),3) end
         if card.status then attach(list,wrap(d.strong(d.label(card.status,13,card.trained and "ok" or "value"))),2) end
         if card.nextStep then attach(list,wrap(d.strong(d.label(card.nextStep,13,"gold"))),3) end
     end

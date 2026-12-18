@@ -1,5 +1,5 @@
 local M = {}
-local active, registered, onStart
+local active, onStart
 local field, battle = {}, {}
 local newField, newBattle, lastBattle
 
@@ -100,22 +100,17 @@ local function update(stage, isField, multiplier)
     end
 end
 
-local function listen()
-    -- Constructors can run before gameplay fields are initialized. Save the
-    -- newly created owner and inspect its reflected properties on the game tick.
-    NotifyOnNewObject("/Script/Blossom.BattleOccurDirection", function(owner)
-        if active then newField = owner end
-    end)
-    NotifyOnNewObject("/Script/Blossom.InBattlePlaySequencerComponent", function(owner)
-        if active then newBattle = owner end
-    end)
-    RegisterLoadMapPreHook(function()
-        newField, newBattle, lastBattle = nil, nil, nil
-        clear(field)
-        clear(battle)
-    end)
-    registered = true
+local function reset()
+    newField, newBattle, lastBattle = nil, nil, nil
+    clear(field)
+    clear(battle)
 end
+
+-- Store references only. Inspect reflected properties on the game tick.
+local listen = require("pace_listeners").group({
+    {"BattleOccurDirection", function(owner) if active then newField = owner end end},
+    {"InBattlePlaySequencerComponent", function(owner) if active then newBattle = owner end end},
+}, reset)
 
 function M.onStart(fn)
     onStart = fn
@@ -125,14 +120,14 @@ function M.tick(multiplier)
     if not multiplier then
         if active then
             active = false
-            clear(field)
-            clear(battle)
-            newField, newBattle, lastBattle = nil, nil, nil
+            reset()
         end
         return
     end
-    active = true
-    if not registered then listen() end
+    if not active then
+        listen()
+        active = true
+    end
     if newField then
         local owner = newField
         newField = nil

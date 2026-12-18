@@ -1,6 +1,6 @@
 local t = require("ui_locale").t
 local helpers = require("UEHelpers")
-local M = {}
+local M = {project = require("map_projection").area}
 local menus, newMenus = {}, {}
 local owners = {}
 local worldAddress, proxyAddress, sheet, mapId, candidates
@@ -329,17 +329,6 @@ local function sheetInfo(menu, current, stored, sheetForMap)
     return id, rows
 end
 
-local function rectangle(rows, exactKey)
-    if #rows == 0 then return nil end
-    local first = rows[1]
-    local identical = true
-    for _, r in ipairs(rows) do
-        if exactKey and r.key:lower() == exactKey:lower() then return r end
-        if first.x ~= r.x or first.y ~= r.y or first.w ~= r.w or first.h ~= r.h then identical = false end
-    end
-    if identical and not exactKey then return first end
-end
-
 local function inCanvas(source, target, x, y)
     local absolute = slate:LocalToAbsolute(source, { X = x, Y = y })
     local localPoint = slate:AbsoluteToLocal(target, absolute)
@@ -656,28 +645,6 @@ function M.refresh(sheetForMap)
         M.reason, M.stage = nil, "image-sibling"
         return c
     end
-end
-
-function M.project(c, x, y, z, padding, record)
-    local u, v
-    local key = record and record.sheetKey
-    if key and c.sheetKey and key:lower() ~= c.sheetKey:lower() then return end
-    if record and (record.u ~= nil or record.v ~= nil) then
-        u, v = record.u, record.v
-    else
-        local row = rectangle(c.sheetRows, key or c.sheetKey)
-        if not row or type(x) ~= "number" or type(y) ~= "number" then return end
-        u, v = (x - row.x) / row.w, (y - row.y) / row.h
-    end
-    if type(u) ~= "number" or type(v) ~= "number" or not (u >= 0 and u <= 1 and v >= 0 and v <= 1) then return end
-    local clip = c.clip
-    if clip then
-        local vx,vy = clip.x + u*clip.xx + v*clip.yx, clip.y + u*clip.xy + v*clip.yy
-        padding = padding or 0
-        if vx < padding or vy < padding or vx > c.width-padding or vy > c.height-padding then return end
-    end
-    local a = c.art
-    return a.x + u * a.xx + v * a.yx, a.y + u * a.xy + v * a.yy
 end
 
 return M

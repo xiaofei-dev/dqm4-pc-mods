@@ -8,7 +8,7 @@ class WorkspaceNavigationTests(unittest.TestCase):
     def setUp(self):
         self.vm = entry.BatchReviewEntryTests.fixture(self, mouse=True)
         self.vm.execute("""
-            require('goal_planner').targets=function() return {{id='hp2',name='HP提升2'}} end
+            require('goal_planner').targets=function() return {{id='hp2',name='HP提升2'},{id='hp3',name='HP提升3'}} end
             function clickTab(id)
                 for _,list in ipairs({ui.model.tabs,ui.model.subtabs or {}}) do
                     for _,item in ipairs(list) do
@@ -31,14 +31,11 @@ class WorkspaceNavigationTests(unittest.TestCase):
             keys[8]()
             assert(ui.model.screen=='preview' and ui.selected=='c')
             clickTab('skills')
-            assert(ui.model.screen=='goals' and #ui.model.subtabs==2)
-            assert(ui.model.subtabs[2].id=='route' and ui.model.subtabs[2].disabled)
-            clickTab('route')
-            assert(ui.model.screen=='goals')
+            assert(ui.model.screen=='goals' and not ui.model.subtabs and ui.model.inlineQuotas)
+            assert(#ui.model.rows==2 and ui.model.rows[1].id=='hp2' and ui.model.rows[1].quota==0)
             clickTab('reserves')
-            assert(ui.model.screen=='quotas' and ui.model.tabs[5].active and #ui.model.subtabs==3)
-            assert(ui.model.subtabs[2].active and ui.model.subtabs[3].id=='locks')
-            clickTab('locks')
+            assert(ui.model.screen=='locks' and ui.model.tabs[5].active and #ui.model.subtabs==2)
+            assert(ui.model.subtabs[2].active and ui.model.subtabs[2].id=='locks')
             assert(ui.model.screen=='locks' and #ui.model.rows==0 and #ui.model.sections==3)
             keys[5](); assert(ui.model.screen=='recovery')
             keys[8](); assert(ui.model.screen=='preview' and ui.selected=='c')
@@ -54,7 +51,8 @@ class WorkspaceNavigationTests(unittest.TestCase):
             assert(store:saveMaterials(raw,'hp3',{a=true}))
             clickTab('reserves'); clickTab('locks')
             local row=assert(ui.model.rows[1])
-            assert(row.id=='hp3' and row.detail:find('史莱姆') and row.detail:find(tostring(raw.monsters[1].level)))
+            assert(row.id=='a' and row.sections[1].text:find('HP提升3') and row.heading:find('史莱姆'))
+            assert(row.heading:find('Lv.'..raw.monsters[1].level,1,true))
             clickTab('monsters'); clickTab('tabPreview')
             assert(store:inspect(raw).held.a and started==0)
         """)
@@ -84,15 +82,29 @@ class WorkspaceNavigationTests(unittest.TestCase):
             keys[8](); assert(not ui)
         """)
 
-    def test_step_sections_are_distinct_and_empty_groups_omitted(self):
+    def test_retired_commands_cannot_change_a_legacy_lock_or_start_a_plan(self):
         self.vm.execute("""
-            local W=require('workshop_ui')
-            local report={lines={'target','plan A','plan B','needs','next'},ownedStart=4,
-                materialStart=4,followStart=5,reserved={}}
-            local model=W.workspace(W.steps(report,true))
-            assert(#model.subtabs==2 and model.subtabs[2].active)
-            assert(model.description=='target' and #model.sections==3)
-            assert(model.sections[1].text=='plan A'..string.char(10)..'plan B')
-            assert(model.sections[2].text=='needs' and model.sections[3].text=='next')
-            assert(model.actions[1].id=='unreserve' and model.actions[2].id=='back')
+            local store=require('goal_reserve').open()
+            local raw=require('roster').snapshot()
+            assert(store:saveMaterials(raw,'hp3',{a=true}))
+            assert(not require('workshop_ui').steps)
+            keys[36]()
+            assert(ui.model.screen=='goals' and ui.model.inlineQuotas and not ui.model.subtabs)
+            local function stale()
+                local page=ui.model
+                for _,id in ipairs({'target','cleanup','browseCleanup','reserve','unreserve','route','steps'}) do
+                    ui.dispatch(id,'hp2',{copies=2})
+                    assert(ui.model==page and not ui.confirm and store:inspect(raw).held.a,id)
+                    assert(started==0 and discarded==0 and backupGates==0,id)
+                end
+            end
+            stale()
+            keys[8](); assert(ui.model.screen=='preview')
+            keys[2](); assert(ui.model.screen=='locks' and #ui.model.rows==2)
+            -- The explicit material and the owned HP3 carrier share this lock.
+            assert(ui.model.rows[1].id=='a' and ui.model.rows[2].id=='c')
+            for _,row in ipairs(ui.model.rows) do
+                assert(#row.detailActions==1 and row.detailActions[1].id=='unlock')
+            end
+            stale()
         """)

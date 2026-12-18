@@ -5,6 +5,7 @@ local M={}
 
 local function sameBuild(a,b)
     if not a or a.species~=b.species or #a.skills~=#b.skills then return false end
+    if a.secondary and (a.secondary~=b.secondary or a.focus~=b.focus or a.size~=b.size) then return false end
     local found={}
     for _,id in ipairs(a.skills) do found[id]=true end
     for _,id in ipairs(b.skills) do if not found[id] then return false end end
@@ -25,7 +26,9 @@ function M.match(matches,builds,items,preview,title)
     if exact then score=score+1 end
     for n=1,4 do
         for i,b in ipairs(items) do
-            if sameBuild(builds[n],b) then
+            -- Identical twins may carry different gear. A complete lineup
+            -- identifies their slots even when the saved builds are equal.
+            if (not exact or i==n) and sameBuild(builds[n],b) then
                 local weight=score-(sameBuild(builds[i],b) and 1 or 0)
                 local old=matches[n]
                 if not old or weight>old.weight then

@@ -34,9 +34,11 @@ local function ancestry(db,spec,map,who,phase,child,state,states)
     local score=peak.score(stat,parents,grand,map)
     local goal=peak.goalScore(spec,map)
     local title=phase.." · "..l[1][stat].." · "..l[6].." "..fraction(score,goal)
-    local summary={label=title,mark="target",role=score and score>=goal and "ok" or "warn"}
+    local extra=require("build_secondary").describe(spec,map,child)
+    local met=not extra or extra.met
+    local summary={label=title,mark="target",role=score and score>=goal and met and "ok" or "warn"}
     if not score then
-        summary.text=l[11]
+        summary.text=extra and extra.line.."\n"..l[11] or l[11]
         return summary,nil,score
     end
     local seen,num={},0
@@ -59,11 +61,12 @@ local function ancestry(db,spec,map,who,phase,child,state,states)
     for f,n in ipairs(l[3]) do
         if peak.included(stat,f) and not seen[f] then missing[#missing+1]=n end
     end
-    if score<goal then summary.label=title.." · "..l[10]
+    if score<goal or not met then summary.label=title.." · "..l[10]
     elseif state=="history" then summary.label=title.." · "..l[14] end
     summary.text=l[16].." · "..p[1].caption.." / "..p[2].caption.."\n"..
         l[17].." · "..g[1].caption.." / "..g[2].caption.." / "..g[3].caption.." / "..g[4].caption.."\n"..
         c[4].." +"..(num==4 and 2 or 0)
+    if extra then summary.text=extra.line.."\n"..summary.text end
     if #missing>0 and score<goal and goal==10 then summary.text=summary.text.."\n"..c[5].." · "..table.concat(missing," / ") end
     local pic
     if parents[1] or parents[2] then
@@ -87,7 +90,7 @@ local function heldMate(spec,branch,report,byId,map,p,slot,pair)
         local owner=(p.buildUnavailable or {})[id]
         if m and m~=branch and (not owner or owner==slot)
             and not (pair and (pair.a==id or pair.b==id)) and (peak.predict(spec,branch,m,map) or -1)>=peak.goalScore(spec,map)
-            and peak.partnerLevels(p,slot,branch,m) then return m end
+            and require("build_dual").canPair(spec,branch,m,map) and peak.partnerLevels(p,slot,branch,m) then return m end
     end
 end
 
@@ -100,7 +103,7 @@ local function needsPartner(spec,branch,byId,p,slot,pair,map,prepared)
     local safety=require("parent_policy")
     local function usable(m)
         local part=peak.branch(spec,m,map)
-        return part and ((peak.fits(need,part) and peak.partnerLevels(p,slot,branch,m)) or
+        return part and ((peak.fits(need,part) and require("build_dual").canPair(spec,branch,m,map) and peak.partnerLevels(p,slot,branch,m)) or
             not need and own and part&(1<<own)==0)
     end
     -- A talent-carrying birth can simultaneously prepare the other
@@ -172,7 +175,10 @@ function M.project(db,spec,p,slot,body,anchor,finished,pair,a,b,report,byId)
     end
     if finished and body and p.builds and p.builds[slot] then
         local check=peak.check(p,slot,body)
-        if check.met then
+        if report.secondaryPending then
+            local w=require("build_secondary").words()
+            add({label=w[5],mark="lock",role="warn",text=w[6]})
+        elseif check.met then
             local tasks={}
             if not check.nature then tasks[#tasks+1]=peak.book(spec.focus) end
             if not check.size then tasks[#tasks+1]=l[9].." · "..(body.size or "?").." → "..(spec.size or "?") end
@@ -206,7 +212,7 @@ function M.project(db,spec,p,slot,body,anchor,finished,pair,a,b,report,byId)
                 r.minimum=steps+1
                 add({label=l[10],text=l[19]..(example and ("\n"..example) or ""),role="warn"})
             end
-        elseif points<goal or belowCap or check and check.reworking then
+        elseif points<goal or not require("build_dual").met(spec,branch,map) or belowCap or check and check.reworking then
             local left,right=peak.sides(spec,branch,map)
             local prepared=pair and not selected and birth(db,a,b,pair.species)
             local prepare=not mate and needsPartner(spec,branch,byId,p,slot,pair,map,prepared)

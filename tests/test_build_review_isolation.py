@@ -7,15 +7,23 @@ import test_progressive_rework
 
 
 class YoungReworkTests(unittest.TestCase):
-    def test_direct_finish_after_training_beats_an_extra_generation(self):
+    def setUp(self):
         test_progressive_rework.Progressive.setUp(self)
+        self.vm.execute("""
+            -- After the +70 birth bonus the adult needs 43 seeds,
+            -- above the previous best of 40. Young donors can beat it.
+            body.baseStats=stats(1250)
+            body.baseStats[6]=970
+            p.builds[1].reworkBest=40
+        """)
+
+    def test_direct_finish_after_training_beats_an_extra_generation(self):
         self.vm.execute("""
             local adult,final={},{}
             for k,v in pairs(matter) do adult[k],final[k]=v,v end
-            body.baseStats=stats(1250)
             adult.id,adult.level,adult.baseStats='04',100,stats(150)
             matter.level,matter.baseStats=8,stats(90)
-            final.id,final.level,final.baseStats='05',5,stats(250)
+            final.id,final.level,final.baseStats='05',5,stats(305)
             local step=cond.assess(p,1,body,matter,db)
             local finish=cond.assess(p,1,body,final,db)
             assert(step.condition.improving and step.training[matter.id]==99)
@@ -34,12 +42,11 @@ class YoungReworkTests(unittest.TestCase):
         """)
 
     def test_unhelpful_mature_donor_cannot_hide_a_progressive_training_task(self):
-        test_progressive_rework.Progressive.setUp(self)
         self.vm.execute("""
             local adult={}
             for k,v in pairs(matter) do adult[k]=v end
             adult.id,adult.level,adult.baseStats='04',100,stats(150)
-            body.baseStats,matter.baseStats,matter.level=stats(1250),stats(90),5
+            matter.baseStats,matter.level=stats(86),5
             assert(cond.assess(p,1,body,adult,db).condition.blocked)
             local target=cond.assess(p,1,body,matter,db)
             assert(target.condition.improving and target.training[matter.id]==100)

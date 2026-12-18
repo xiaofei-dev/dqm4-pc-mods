@@ -209,15 +209,23 @@ class GraduationTraining(unittest.TestCase):
             assert(train() and #requests==1 and #calls==2)
         """)
 
-    def test_postgame_shop_retry_and_no_ambiguous_replay(self):
+    def test_stock_allows_training_before_or_without_story_proof(self):
+        for flag in ("false", "nil", "true"):
+            self.setup_training()
+            self.vm.execute("bag.postgame=" + flag + """
+                archive()
+                assert(train()==raw and #calls==2 and body.size=='S' and body.personality=='冷静')
+                assert(train()==raw and #calls==2 and not body.trainingNotice)
+            """)
+
+    def test_shop_retry_and_no_ambiguous_replay(self):
         self.setup_training()
         self.vm.execute("""
             archive()
             bag.postgame=false
-            assert(train()==raw and #requests==1 and #calls==0)
-            assert(body.trainingNotice:find('通关'))
-            bag.postgame,bag.S=true,0
+            bag.S=0
             assert(train()==raw and #calls==1 and body.personality=='冷静')
+            assert(body.trainingNotice:find('通关'))
             assert(body.trainingNotice:find('S') and body.trainingNotice:find('枯木') and body.trainingNotice:find('F6'))
             bag.S=1
             assert(train()==raw and #calls==2 and body.size=='S' and not body.trainingNotice)

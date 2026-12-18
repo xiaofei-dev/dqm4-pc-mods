@@ -275,7 +275,16 @@ end
 local function appendActor(result, actor, registryId, boxes, current, seen, showChests, showGather, scene, overlapping)
     if not valid(actor) or actor:IsActorBeingDestroyed() then return end
     local addr = actor:GetAddress()
-    if seen[addr] then return end
+    local previous=seen[addr]
+    if previous then
+        -- The registry runs before the player's current interaction list.
+        -- Only a visible, idle pot can leave a row here for promotion.
+        if overlapping and type(previous)=="table" and not previous.potPrompt then
+            previous.potPrompt=true
+            scene.promptPots=scene.promptPots+1
+        end
+        return
+    end
     seen[addr] = true
     if registryId and (scene.scope.area or scene.scope.sheet) and
             not sources.matches(scene,actor,actor:IsA(class.pot) and "FieldPotObject" or "FieldExamineBase") then
@@ -283,7 +292,7 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
         return
     end
     if not sources.visible(scene,actor) then scene.rejectedLevel=scene.rejectedLevel+1; return end
-    local key, sprite, medalOnly, potGlow
+    local key, sprite, medalOnly, potGlow, potPrompt, canPrompt, reusedPot
     if actor:IsA(class.plant) then
         if not showGather or actor.bHidden or actor._is_event_only then return end
         if actor:IsA(class.lifebud) then sprite = "lifebud"
@@ -311,17 +320,22 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
         if actor:IsA(class.chest) then
             sprite = (sprite == "crate" or (info and info.dynamic)) and "crate" or "chest"
         elseif actor:IsA(class.pot) then
-            if not info then
-                -- An interaction cursor alone can also lead to an empty pot.
+            sprite = sprite == "barrel" and "barrel" or "pot"
+            if sprite=="pot" then
+                -- A postgame pot can reuse a searched key from the
+                -- original room. Its cursor only lights at short range.
+                -- Require a real idle actor and a verified room alias.
+                -- Never extend this exception to a same-room save flag.
                 local ok,active,glow=pcall(activePrompt,actor)
-                potGlow=ok and glow==true
-                if not registryId then
-                    if actor.bHidden~=false or not actor:GetActorEnableCollision() then return end
-                    if not overlapping and not (ok and active) then return end
-                    scene.promptPots = scene.promptPots + 1
+                canPrompt=actor.bHidden==false and actor:GetActorEnableCollision()
+                potPrompt=canPrompt and (overlapping or (ok and active)) or false
+                reusedPot=canPrompt and scene.scope.baseArea and key and
+                    key:match("^([^!]+)!.+$")==scene.scope.baseArea and (info~=nil or registryId~=nil)
+                if not info then
+                    potGlow=ok and glow==true
+                    if not registryId and not potPrompt then return end
                 end
             end
-            sprite = sprite == "barrel" and "barrel" or "pot"
         elseif actor:IsA(class.dresser) then
             if not registryId and not info then return end
             sprite = "dresser"
@@ -353,7 +367,12 @@ local function appendActor(result, actor, registryId, boxes, current, seen, show
     if nativeFloor(pos.X,pos.Y,pos.Z,boxes,current)~=false then
         if kind == "chest" and key and not scene.deferFloor then scene.chestKeys[key] = true end
         result[#result + 1] = { id = key or registryId or ("actor/" .. addr), placementId = key,
-            kind = kind, sprite = sprite, potGlow=potGlow, medalOnly = medalOnly, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
+            kind = kind, sprite = sprite, potGlow=potGlow, potPrompt=potPrompt, reusedPot=reusedPot,
+            medalOnly = medalOnly, wood = sprite == "crate", x = pos.X, y = pos.Y, z = pos.Z }
+        if canPrompt then
+            seen[addr]=result[#result]
+            if potPrompt then scene.promptPots=scene.promptPots+1 end
+        end
     end
 end
 
@@ -441,12 +460,12 @@ function M.snapshot(world, showChests, showGather, ctx)
         -- distinct actors until visibleRows deduplicates the filtered rows.
         boxes,current=nil,nil
     end
+    scene.promptPots=0
     for _, map in ipairs(maps) do
         registryReady = appendMap(result, map, showChests, showGather, boxes, current, seen,scene) or registryReady
     end
     local direct,unfiltered=0,0
     local pots,totalPots=0,0
-    scene.promptPots=0
     if showChests then
         direct,unfiltered=appendWorldActors(result,scene,"FieldTresureBoxObject",seen,boxes,current,showChests,showGather)
     end

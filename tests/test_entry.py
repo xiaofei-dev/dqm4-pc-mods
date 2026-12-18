@@ -300,7 +300,7 @@ class EntryTest(unittest.TestCase):
             assert(started==0 and backupGates==0)
         """)
 
-    def test_one_eligible_parent_can_browse_targets_and_inspect_next_generation(self):
+    def test_one_eligible_parent_can_read_talent_reserves_without_starting_a_target(self):
         vm=self.entry_vm()
         vm.execute("""
         Key={F2=2,F5=5,F6=6,F7=7,F8=8,F9=9,F10=10,F11=11,HOME=36,END=35,INS=45,PAGE_UP=33,PAGE_DOWN=34}
@@ -329,13 +329,17 @@ class EntryTest(unittest.TestCase):
         dofile(scripts..'/main.lua')
         keys[6](); assert(screen:find('符合条件 1',1,true),screen)
         keys[5](); assert(screen:find('没有未完成',1,true),screen)
-        keys[8](); keys[6](); keys[36](); keys[34](); keys[45]()
-        assert(screen:find('HP4',1,true) and screen:find('目标持有 2 份',1,true),screen)
-        keys[6](); tick(); keys[6]()
-        assert(screen:find('目标',1,true) and screen:find('需要 2 份',1,true),screen)
-        assert(keys[11]==nil); keys[2](); assert(screen:find('HP3',1,true),screen)
-        keys[9](); assert(keys[10]==nil); keys[8]()
-        assert(screen:find('需要 2 份',1,true),screen)
+        keys[8](); keys[6](); keys[36]()
+        local summary=screen
+        assert(summary:find('技能预留',1,true) and summary:find('HP4   0 /',1,true),summary)
+        assert(summary:find('HP3   1 /',1,true) and not summary:find('目标持有',1,true),summary)
+        keys[34](); keys[45](); keys[35](); keys[9]()
+        assert(screen==summary,screen)
+        keys[6](); tick()
+        assert(screen:find('符合条件 1',1,true),screen)
+        assert(keys[11]==nil and keys[10]==nil)
+        keys[2](); assert(screen:find('已锁亲本',1,true),screen)
+        keys[8]()
         """)
 
     def test_one_pair_requires_clear_room_and_review_before_committing_the_preview(self):
@@ -404,10 +408,12 @@ class EntryTest(unittest.TestCase):
         self._finish_f9('text')
 
     def test_finished_batch_returns_to_f6_only_after_the_new_parent_page_is_ready(self):
-        self._finish_f9('menu')
+        for action in ('menu', 'expired'):
+            with self.subTest(action=action):
+                self._finish_f9(action)
 
     def test_dismissing_or_leaving_the_birth_notice_cancels_the_return(self):
-        for action in ('dismiss','expired','world'):
+        for action in ('dismiss','world'):
             with self.subTest(action=action):
                 self._finish_f9(action)
 
@@ -583,15 +589,29 @@ class EntryTest(unittest.TestCase):
             return {ready=true,screen=stage,parentA=held}
         end
         frames()
-        assert(opened==0)
+        assert(opened==0 and queries==checkedQueries)
+        -- Queries are unique within a scan. After birth the two unselected
+        -- parents must be reconsidered alongside the new eligible child.
+        checked={}
         held=false
         frames()
-        if completion~='menu' then assert(opened==0);return end
-        assert(opened==1 and panel.screen=='status' and panel.description:find(summary,1,true),table.concat(logs))
+        if completion=='dismiss' or completion=='world' then assert(opened==0 and queries==checkedQueries);return end
+        assert(opened==1 and panel.screen=='preview',table.concat(logs))
+        local lastBatch=panel.metrics[1].report.sections[1]
+        assert(lastBatch.text:find(summary,1,true))
         assert(#panel.tabs==5 and panel.tabs[2].id=='settings')
-        assert(panel.actions[1].id=='settings' and panel.actions[2].id=='search')
-        binds[9]();binds[13]();frames()
-        assert(count==1 and queries==checkedQueries and opened==1)
+        local available={}
+        for _,m in ipairs(raw.monsters) do if m~=trained then available[m.id]=true end end
+        local pairsChecked=0
+        for key in pairs(checked) do
+            local a,b=key:match('^(%d+),(%d+)$')
+            assert(available[a] and available[b] and not checked[b..','..a])
+            pairsChecked=pairsChecked+1
+        end
+        assert(available['5'] and pairsChecked==3 and queries>checkedQueries)
+        local afterRefresh=queries
+        binds[13]();frames()
+        assert(count==1 and queries==afterRefresh and opened==1)
         dispatch('settings')
         assert(panel.screen=='settings' and panel.saveRules)
         """)

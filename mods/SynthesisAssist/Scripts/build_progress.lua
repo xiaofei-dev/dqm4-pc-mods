@@ -52,12 +52,16 @@ function M.training(g)
 end
 
 function M.status(card,complete)
+    card.trained,card.nextStep=nil,nil
     local growth=card.growth and card.growth.growth
     local score=card.score or growth and growth.rows[card.focus].score
     local l=require("build_peak_text")()
     local parts={l[6].." "..(score and score.."/"..card.goalScore or l[11])}
+    if card.secondary and card.secondaryGoal then
+        parts[#parts+1]=l[1][card.secondary].." "..(card.secondaryScore or "?").."/"..card.secondaryGoal
+    end
     if card.plus and card.cap then parts[#parts+1]="+"..card.plus.."/"..card.cap end
-    if complete then
+    if complete and (not card.secondary or card.secondaryMet) then
         local nextStep,full=M.training(growth)
         parts[#parts+1]=full and M.copy()[2] or M.copy()[1]
         card.trained=full==true

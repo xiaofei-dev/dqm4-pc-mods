@@ -36,14 +36,19 @@ return function(p,slot,species,a,b,db)
     local goal=p and p.builds and p.builds[slot]
     local cap=p and p.buildCaps and p.buildCaps[slot]
     if not (goal and goal.focus and goal.species==species and cap and cap.cap) then return end
-    local child=inheritance.project(goal,a,b,p,slot)
+    local unadjusted=require("build_condition").intermediate(p,slot,a,b)
+    local child=inheritance.project(goal,a,b,p,slot,unadjusted)
     if not child or child.plus<cap.cap or child.score<peak.goalScore(goal,p.buildFamilies) then return end
     local l=copy[locale.current()] or copy.en
     local lines={l[1].." · "..child.capped.."/6",require("build_growth_text")().seedTotal:format(child.seedTotal)}
     local budget=require("build_seed_mode")
     local mode=budget.mode(p)
-    if p.buildSeedMode then lines[2]=budget.title(mode).." · "..lines[2] end
-    if not child.full and (not p.buildSeedMode or not budget.accepts(mode,budget.count(child.rows))) then
+    if mode=="best" and child.seedLow then
+        local text=require("build_seed_band_text")
+        lines[2]=text.pair(child)
+        if child.seedTotal>child.seedLow then lines[2]=lines[2].."\n"..text.note() end
+    elseif p.buildSeedMode then lines[2]=budget.title(mode).." · "..lines[2] end
+    if not child.full and (not p.buildSeedMode or not require("build_seed_band").accepts(p,slot,child.seedTotal,child.count,child.largest)) then
         local x,y=potential(a,p.buildFamilies,child.rows),potential(b,p.buildFamilies,child.rows)
         if y>x then a,b,x,y=b,a,y,x end
         local function name(m)
@@ -52,6 +57,7 @@ return function(p,slot,species,a,b,db)
         end
         if x>0 then lines[3]=l[2].." · "..name(a)..(y>0 and (" / "..name(b)) or "") end
     end
+    if child.adjustmentPending then lines[#lines+1]=require("build_condition").adjustmentNote() end
     child.title,child.caption=lines[1],table.concat(lines,"\n",2)
     return table.concat(lines,"\n"),child
 end

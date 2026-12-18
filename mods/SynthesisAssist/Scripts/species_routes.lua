@@ -331,15 +331,8 @@ end
 local function result(node,used,cost,steps,missing,ready)
     return {node=node,used=used,cost=cost,steps=steps,missing=missing,ready=ready}
 end
-local function improves(missing,ready,cost,b)
-    if missing~=b.missing then return missing<b.missing end
-    if missing>0 and (ready>0)~=(b.ready>0) then return ready>0 end
-    if cost~=b.cost then return cost<b.cost end
-    return ready>b.ready
-end
-local function better(a,b)
-    return a and (not b or improves(a.missing,a.ready,a.cost,b))
-end
+local ranking=require("species_order")
+local improves,better,insert=ranking.improves,ranking.better,ranking.insert
 -- All options for an ordinary intermediate produce the very same species.
 -- Their discovery, grade and diversity values are identical. Classify by
 -- inherited-talent value and remaining native alternatives just once so we
@@ -427,29 +420,10 @@ end
 -- cheapest pair can be the only source of an ingredient on the other side.
 -- Reuse the complete plans across the selected goals. Only the leaves ever
 -- contain a native offer; the inner nodes describe later searches.
-local function disjoint(a,b)
-    for uid in pairs(a) do if b[uid] then return false end end
-    return true
-end
+local disjoint=ranking.disjoint
 local function contains(n,id)
     if n.id==id then return true end
     return n.first and (contains(n.first,id) or contains(n.second,id))
-end
-local function insert(list,p,width)
-    if #list>=width and not better(p,list[width]) then return false end
-    local duplicate
-    for i,old in ipairs(list) do
-        if old.key==p.key then
-            if not better(p,old) then return false end
-            duplicate=i;break
-        end
-    end
-    if duplicate then table.remove(list,duplicate) end
-    local i=#list+1
-    while i>1 and better(p,list[i-1]) do i=i-1 end
-    table.insert(list,i,p)
-    list[width+1]=nil
-    return true
 end
 local function key(c,used)
     local ids={}
@@ -526,6 +500,7 @@ local function prepare(c,targets)
         if #order%64==0 then c.pulse() end
     end
     for _,id in ipairs(targets) do visit(id) end
+    c.costParents=parents
     local pending={}
     for _,id in ipairs(order) do
         pending[id]=true
@@ -573,9 +548,29 @@ local function prepare(c,targets)
             elseif #left>0 and #right>0 and (#list<width or list[width].cost>=left[1].cost+right[1].cost+1) then
                 for _,a in ipairs(left) do
                     if #list==width and a.cost+right[1].cost+1>list[width].cost then break end
-                    for _,b in ipairs(right) do
-                        if #list==width and a.cost+b.cost+1>list[width].cost then break end
-                        if join(c,id,a,b,list,width,r) then changed=true end
+                    -- All prepared plans have zero missing leaves. At equal
+                    -- cost, right[1] has the most ready births. If even that
+                    -- cannot improve a full list, skip the entire tie. Gated
+                    -- pairs must still check training before comparing cost.
+                    local worst=list[width]
+                    local initial=right[1]
+                    if worst and a.cost+initial.cost+1==worst.cost and a.ready+initial.ready<=worst.ready
+                        and not (c.g.gates and c.g.gates[id]) then
+                        local n=#right
+                        while right[n].cost~=initial.cost do n=n-1 end
+                        -- At most width (12) joins. Preserve the pulse boundary.
+                        local nextPulse=128-c.work%128
+                        if nextPulse<=n then
+                            c.work=c.work+nextPulse
+                            c.pulse()
+                            n=n-nextPulse
+                        end
+                        c.work=c.work+n
+                    else
+                        for _,b in ipairs(right) do
+                            if #list==width and a.cost+b.cost+1>list[width].cost then break end
+                            if join(c,id,a,b,list,width,r) then changed=true end
+                        end
                     end
                 end
             end
@@ -623,55 +618,9 @@ local function bounds(c,excluded)
     if c.population<=63 then
         return require("species_route_bounds")(c)
     end
-    local live,later,any={},{},{}
-    for id in pairs(c.full) do
-        for _,m in ipairs(c.owned[id] or {}) do
-            if not m.future and not (excluded and excluded[m.id]) then
-                if c.eligible[m.id] then live[id]=1 else later[id]=1 end
-            end
-        end
-        if not later[id] and c.direct[id] then
-            for _,v in ipairs(c.direct[id]) do
-                if not excluded or not (excluded[v.a] or excluded[v.b]) then
-                    later[id]=2
-                    break
-                end
-            end
-        end
-        any[id]=live[id] or later[id]
-    end
-    local changed=true
-    while changed do
-        changed=false
-        for i,id in ipairs(c.g.outputs) do
-            if i%128==0 then c.pulse() end
-            if c.full[id] then
-                for _,r in ipairs(c.rules[id] or {}) do
-                    local a,b=r[1],r[2]
-                    local v
-                    if r.promotion then
-                        -- The fast pass already tested actual promotion values.
-                        -- Do not lower the binding bound with arbitrary + values.
-                    elseif not b then
-                        if live[a] and not live[id] then live[id]=1;changed=true end
-                        v=later[a]
-                    else
-                        -- Two current adults must have an actual native offer.
-                        -- In a predicted join at least one parent must be new
-                        -- or below the level cap.
-                        if later[a] and any[b] then v=later[a]+any[b] end
-                        if live[a] and later[b] then v=math.min(v or math.huge,1+later[b]) end
-                    end
-                    if v and v<=c.population and (not later[id] or v<later[id]) then
-                        changed=true;later[id]=v
-                    end
-                end
-                any[id]=live[id] or later[id]
-            end
-        end
-    end
-    if excluded then return {any,later,live} end
-    c.bounds={any,later,live}
+    local costs=require("route_costs").solve(c,excluded)
+    if excluded then return costs end
+    c.bounds=costs
 end
 
 -- Resolve recipe structure before assigning individuals. In particular,
@@ -684,6 +633,17 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
         if c.visits>=clock.stop then coroutine.yield(false) end
         c.visits=c.visits+1
         if c.visits%128==0 then coroutine.yield(true) end
+    end
+    -- Preserve the exact visit allowance and pulse sequence, including a
+    -- suspension in the middle of a previously proved dead end.
+    local function skip(count)
+        while count>0 do
+            if c.visits>=clock.stop then coroutine.yield(false) end
+            local step=math.min(count,clock.stop-c.visits,128-c.visits%128)
+            count=count-step
+            c.visits=c.visits+step
+            if c.visits%128==0 then coroutine.yield(true) end
+        end
     end
     -- Domains are shared across goals. A family can select a concrete
     -- living member directly; recipe alternatives remain separate.
@@ -793,7 +753,9 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
     -- A dead end caused entirely by earlier parents cannot be repaired by
     -- trying a different individual in the current slot. Each occupied UID
     -- points to the slot that selected it; fixed exclusions have owner 0.
+    local deepest
     local function assign(i,track)
+        if i>deepest then deepest=i end
         if i>#slots then
             if c.g.gates or c.cap then
                 for _,root in ipairs(roots) do
@@ -836,22 +798,56 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
         end
         return causes
     end
+    -- If assign never reached a complete binding, even the prefix ending
+    -- at its deepest slot fails. Later domains and birth tests cannot change
+    -- that. Keys are exact ordered domain identities within this search.
+    local failed,space={},512
+    local function bind()
+        deepest=0
+        if #slots>63 then return assign(1,false)==true end
+        local node=failed
+        for i=1,#slots do
+            node=node[slots[i].domain]
+            if not node then break end
+            if node.cost then skip(node.cost);return false end
+        end
+        local start,stop=c.visits,clock.stop
+        if assign(1,true)==true then return true end
+        -- After a suspension another search can also have spent visits.
+        -- Never charge its work to a replay of this prefix.
+        if deepest<=#slots and deepest<=space and stop==clock.stop and c.visits-start>=4 then
+            node=failed
+            for i=1,deepest do
+                local domain=slots[i].domain
+                if not node[domain] then
+                    node[domain]={}
+                    space=space-1
+                end
+                node=node[domain]
+            end
+            node.cost=c.visits-start
+        end
+        return false
+    end
     local counts={}
     local function request(id,mode,parent,tail)
-        local mask=c.must and c.must[mode][id] or 0
+        if not c.must then return {id=id,mode=mode,parent=parent,tail=tail} end
+        local mask=c.must[mode][id] or 0
         local pending=tail and tail.required or 0
         return {id=id,mode=mode,parent=parent,tail=tail,required=mask | pending,
             conflict=mask & pending~=0 or tail and tail.conflict}
     end
     local function expand(q,extra,committed)
         tick()
-        if not q then return extra==0 and assign(1,#slots<=63)==true end
-        if q.conflict or q.required & committed~=0 then return false end
-        local min=bound[q.mode][q.id]
-        for _,v in ipairs(options(q.id,q.mode)) do
-            if v.cost>min+extra then break end
+        if not q then return extra==0 and bind() end
+        if c.must and (q.conflict or q.required & committed~=0) then return false end
+        local budget=bound[q.mode][q.id]+extra
+        local choices=alternatives[q.mode][q.id] or options(q.id,q.mode)
+        for k=1,#choices do
+            local v=choices[k]
+            if v.cost>budget then break end
             tick()
-            local rest=extra+min-v.cost
+            local rest=budget-v.cost
             if v.domain then
                 local n=counts[v.domain] or 0
                 if n<#v.domain and not (q.alias and v.cost==1) and v.mask & committed==0 then
@@ -861,9 +857,15 @@ local function searchAssignments(c,targets,blocked,total,available,retry,clock,b
                     -- instead of copying and sorting it for every complete recipe.
                     local i=#slots+1
                     while i>1 and #slots[i-1].domain>#v.domain do i=i-1 end
-                    table.insert(slots,i,q)
-                    if expand(q.tail,rest,committed | v.mask) then return true end
-                    table.remove(slots,i)
+                    if i>#slots then
+                        slots[i]=q
+                        if expand(q.tail,rest,committed | v.mask) then return true end
+                        slots[i]=nil
+                    else
+                        table.insert(slots,i,q)
+                        if expand(q.tail,rest,committed | v.mask) then return true end
+                        table.remove(slots,i)
+                    end
                     counts[v.domain],q.domain=n,nil
                 end
             else
@@ -1234,18 +1236,28 @@ end
 -- plain IDs only, never a UObject, an offer graph or a previous safety
 -- decision. A changed roster, filter or native result can invalidate it.
 local recent=setmetatable({},{__mode="k"})
+local revisions=setmetatable({},{__mode="k"})
 -- A cached preview can replace a more recently calculated variant. Keep
 -- the displayed recipe as the tie-breaker when the ranch next changes.
 function M.rememberHint(scan,hint)
     if not scan.onlyPairs and not scan.resume then
-        scan.routeHint,recent[scan.db]=hint,hint
+        scan.routeHint=hint
+        if not scan.idleIndex then recent[scan.db],revisions[scan.db]=hint,{} end
     end
 end
+function M.idleHint(db) return revisions[db] end
 function M.forgetRoutes(db)
-    if db then recent[db]=nil end
+    if db and recent[db] then recent[db],revisions[db]=nil,{} end
 end
-function M.forgetPlan(db,target)
-    if recent[db] then recent[db].plans[target]=nil end
+function M.forgetPlan(db,target,scan)
+    if scan and scan.idleIndex then
+        if scan.routeHint then scan.routeHint.plans[target]=nil end
+        return
+    end
+    if recent[db] then
+        recent[db].plans[target]=nil
+        revisions[db]={}
+    end
 end
 local function shape(n)
     if n.already or n.future then return end
@@ -1334,16 +1346,6 @@ local function resumePlan(c,old,root,taken)
         p.key=key(c,used)
         return p
     end
-end
-
-local function preferContinuation(saved,fresh)
-    if not saved then return false end
-    if not fresh then return true end
-    if saved.missing~=fresh.missing then return saved.missing<fresh.missing end
-    if (saved.node.missing==true)~=(fresh.node.missing==true) then return not saved.node.missing end
-    if (saved.ready>0)~=(fresh.ready>0) then return saved.ready>0 end
-    if saved.steps~=fresh.steps then return saved.steps<fresh.steps end
-    return saved.ready>=fresh.ready
 end
 
 -- Reserve the outstanding quantities of one supported recipe per missing
@@ -2004,7 +2006,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
         -- A previous route can save a birth when an intermediate has been
         -- made manually. Reprice it at today's roster and native offers.
         -- A shorter executable route beats continuity; an equal one stays.
-        local keep=preferContinuation(saved,p)
+        local keep=ranking.preferContinuation(saved,p)
         if keep then
             p=saved
             for uid in pairs(p.used) do continued[uid]=true end
@@ -2013,15 +2015,7 @@ local function selectRoutes(scan,offers,wanted,rejected,diagnostic,occupied,allo
     end
     -- Give active X routes first use of shared parents. The portfolio
     -- comparison can still choose a better assignment among X goals.
-    table.sort(goals,function(a,b)
-        if x and x[a.id]~=x[b.id] then
-            return x[a.id]==true
-        end
-        if better(a.plan,b.plan) then return true end
-        if better(b.plan,a.plan) then return false end
-        if (not not a.continued)~=(not not b.continued) then return a.continued==true end
-        return a.id<b.id
-    end)
+    ranking.sortGoals(goals,x)
     local owned=c.owned
     local function schedule(order)
         c.draws={}
@@ -2632,7 +2626,10 @@ function M.select(scan,offers,wanted,rejected)
         active.trainingWindow=proof.trainingWindow
     end
     active.activeParents,active.mayDiagnose=nil,nil
-    if not rejected then recent[scan.db]=active.hint;active.hint=nil end
+    if not rejected then
+        if not scan.idleIndex then recent[scan.db],revisions[scan.db]=active.hint,{} end
+        active.hint=nil
+    end
     return active
 end
 

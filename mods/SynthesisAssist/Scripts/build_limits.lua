@@ -28,6 +28,10 @@ end
 local function candidates(slot)
     return groups[slot] or {slot}
 end
+function M.rank(kind,map)
+    local id=ids[peak.catalogKey(kind,map)]
+    return id and ("GFEDCBASX"):find(data.species[id][3],1,true)
+end
 local function pairable(r,x,y)
     if not r[2] then return true end
     local rank=("GFEDCB"):find(r[2],1,true)
@@ -56,7 +60,7 @@ local function each(r,fn)
         local function partition(a,b,c,d)
             for _,x in ipairs(children(a,b)) do
                 for _,y in ipairs(children(c,d)) do
-                    fn(x,y,{family(a),family(b)},{family(c),family(d)})
+                    fn(x,y,{family(a),family(b)},{family(c),family(d)},false,a,b,c,d)
                 end
             end
         end
@@ -164,12 +168,144 @@ end
 function M.target(b,map)
     local id=ids[peak.catalogKey(b.species,map)]
     if not id or not b.focus then return end
+    if b.secondary then return M.dual(b,map) end
     local key=id*10+b.focus
     if not cache[key] then cache[key]=solve(id,b.focus) end
     return cache[key]
 end
 function M.score(b,map)
-    local t=M.target(b,map)
+    local t=M.target(b.secondary and {species=b.species,focus=b.focus} or b,map)
     return t and t.score
+end
+-- A secondary maximum is meaningful only on a *single attainable tree*
+-- that reaches the primary goal. Keep witnesses so preparation, display
+-- and the last cross all agree. Scores depend on families, not individuals.
+local dualCache={}
+local function mask(pair) return (1<<pair[1])|(1<<pair[2]) end
+-- When neither input family is an allowed output, keeping a parent
+-- cannot prepare this branch. Index exact recipes once, including the
+-- real ancestor pairs on each side of four-grandparent recipes.
+local unusual={}
+local function signature(id,a,b)
+    if not a then return id end
+    return (id*1024+math.min(a,b))*1024+math.max(a,b)
+end
+function M.partnerRecipes(right,flags)
+    local key=right*1024+flags
+    if unusual[key] then return unusual[key] end
+    local list={}
+    for _,r in ipairs(data.recipes) do
+        if flags&(1<<family(r[1]))~=0 then
+            local function record(x,y,_,_,_,a,b,c,d)
+                if ((1<<family(x))|(1<<family(y)))==right then
+                    list[#list+1]={left=signature(x,a,b),right=signature(y,c,d),
+                        inputs={data.species[x][1],data.species[y][1]},output=data.species[r[1]][1],
+                        ancestors=a and {data.species[a][1],data.species[b][1],data.species[c][1],data.species[d][1]}}
+                end
+            end
+            if r[5] or ((1<<family(candidates(r[3])[1]))|(1<<family(candidates(r[4])[1])))==right then
+                each(r,record)
+            end
+        end
+    end
+    unusual[key]=list
+    return list
+end
+function M.partnerKeys(m,map)
+    local id=ids[peak.catalogKey(m.kind,map)]
+    if not id or not m.parents then return id end
+    local a,b=ids[peak.catalogKey(m.parents[1],map)],ids[peak.catalogKey(m.parents[2],map)]
+    return id,a and b and signature(id,a,b)
+end
+-- Prepared partners can be direct recipe outputs. Their family need not
+-- match either grandparent. Collapse equivalent recipes only after collecting
+-- every legal unordered parent pair for that output family.
+local partnerPool
+local function partners()
+    if partnerPool then return partnerPool end
+    partnerPool={}
+    local seen={}
+    local sorted={}
+    for id in pairs(data.species) do sorted[#sorted+1]=id end
+    table.sort(sorted)
+    for _,id in ipairs(sorted) do
+        local f=family(id)
+        for _,pair in ipairs(parents(id)) do
+            if pair[1]~=pair[2] then
+                local key=f*1024+mask(pair)
+                if not seen[key] then
+                    seen[key]=true
+                    partnerPool[#partnerPool+1]={f=f,id=id,pair=pair}
+                end
+            end
+        end
+    end
+    return partnerPool
+end
+local function solveDual(id,main,second,goal)
+    local a,b={},{}
+    for f=1,8 do
+        a[f]=peak.included(main,f) and 1 or 0
+        b[f]=peak.included(second,f) and 1 or 0
+    end
+    local best
+    local function try(x,y,l,r,retain)
+        if x~=id and math.max(cap[x],cap[y])+20<cap[id] then return end
+        local f,h=family(x),family(y)
+        local p=2*(a[f]+a[h])
+        if p+6<goal then return end
+        local i,j,k,n=l[1],l[2],r[1],r[2]
+        local bonus=i~=j and i~=k and i~=n and j~=k and j~=n and k~=n and 2 or 0
+        if p+a[i]+a[j]+a[k]+a[n]+bonus~=goal then return end
+        local value=2*(b[f]+b[h])+b[i]+b[j]+b[k]+b[n]+bonus
+        if best and value<best.secondary then return end
+        if not best or value>best.secondary then
+            best={score=goal,secondary=value,left=l,right=r,a=data.species[x][1],
+                b=data.species[y][1],partner=retain and (h==k or h==n) and h or nil,routes={}}
+        end
+        if retain and bonus==2 then
+            local left,right=mask(l),mask(r)
+            if i==f or j==f then best.retainedFounder=true end
+            local routes=best.routes[left] or {}
+            best.routes[left]=routes
+            routes[right]=(routes[right] or 0)|(1<<h)
+        end
+    end
+    -- A retained species can be crossed with any family. A prepared mate
+    -- may itself have been created by a recipe instead of simple retention.
+    for _,l in ipairs(parents(id)) do
+        if l[1]~=l[2] and 2*a[family(id)]+a[l[1]]+a[l[2]]+6>=goal then
+            for _,mate in ipairs(partners()) do
+                if a[mate.f]==1 then try(id,mate.id,l,mate.pair,true) end
+            end
+        end
+    end
+    -- Direct recipes can exceed the retained-body ceiling. Preserve the
+    -- actual four-grandparent partition and the rank test from solve().
+    local opposite=({4,6,5,1,3,2})[main]==second
+    if not best or not opposite and best.secondary<18-goal then
+        for _,r in ipairs(recipes[id] or {}) do
+            if r[5] then each(r,try)
+            else
+                local x,y=candidates(r[3])[1],candidates(r[4])[1]
+                if 2*(a[family(x)]+a[family(y)])+6>=goal then
+                    for _,u in ipairs(pool(r[3])) do
+                        for _,v in ipairs(pool(r[4])) do
+                            if pairable(r,u[1],v[1]) then try(u[1],v[1],u[2],v[2]) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+function M.dual(b,map)
+    if not (b.focus and b.secondary) then return end
+    local id=ids[peak.catalogKey(b.species,map)]
+    if not id then return end
+    local key=id*100+b.focus*10+b.secondary
+    if not dualCache[key] then dualCache[key]=solveDual(id,b.focus,b.secondary,M.score(b,map)) end
+    return dualCache[key]
 end
 return M

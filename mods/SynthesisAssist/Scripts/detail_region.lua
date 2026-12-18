@@ -46,13 +46,7 @@ function M.swap(U,ui,selected,render)
     local temp=U.newGroup()
     U.tree=ui.widget.WidgetTree
     ui.group,ui.nav,ui.hintTargets=temp,nil,{}
-    ui.skillIndex,ui.detailScroll,ui.updateGoal=nil,nil,nil
-    -- The target-count control lives only on talent rows. Its value was
-    -- captured into state.draft before the swap. Keep the search edit intact.
-    if ui.state.model.goalSections then
-        ui.edits.copies=nil
-        if ui.numbers then ui.numbers.copies=nil end
-    end
+    ui.skillIndex,ui.detailScroll=nil,nil
     local ok,err=pcall(render,ui,nil,selected)
     local newNav,newHints,card=ui.nav,ui.hintTargets,ui.pendingDetail
     U.tree,ui.group,ui.nav,ui.hintTargets=tree,group,nav,targets

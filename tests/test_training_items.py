@@ -86,6 +86,25 @@ class TrainingItemTests(unittest.TestCase):
             assert(not used and why=='uncertain' and calls==2)
         """)
 
+    def test_preflight_explains_refusals_without_retrying_or_claiming_success(self):
+        self.vm.execute("""
+            local L=require('synth_locale')
+            local text=require('training_text')
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local seen={[text.message('uncertain')]=true,[text.message('unavailable')]=true}
+                for _,result in ipairs({'registry','service','catalog','signature','allocation'}) do
+                    outcome=result
+                    local previous=calls
+                    local used,why=R.useItem(raw,m,'super2')
+                    assert(not used and why==result and calls==previous+1)
+                    local msg=text.message(why)
+                    assert(msg and not seen[msg] and not msg:find('F6'),code..' '..result)
+                    seen[msg]=true
+                end
+            end
+        """)
+
     def test_field_and_invalid_input(self):
         self.vm.execute(r"""
             local field=assert(R.taskSnapshot())

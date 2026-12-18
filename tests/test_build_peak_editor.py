@@ -56,7 +56,7 @@ class PeakEditorTests(unittest.TestCase):
                     end
                 end
             end
-            assert(members==68)
+            assert(members==87)
             local scout,burst,cover=from('scout')[1],from('daily')[4],from('duo')[4]
             assert(scout.species==burst.species and scout.species==cover.species)
             assert(scout.focus==6 and scout.size=='S' and burst.focus==2 and cover.focus==1)
@@ -93,7 +93,8 @@ class PeakEditorTests(unittest.TestCase):
     def test_pause_restore_and_legacy_goal_without_auto_enhancement(self):
         self.vm.execute("""
             local b=from('scout')[1]
-            b.focus,b.size=nil,nil
+            -- Legacy slots predate both lineage selectors.
+            b.focus,b.size,b.secondary=nil,nil,nil
             local saved=assert(store:setBuilds({[2]=b,[4]=from('break')[1]},0,db))
             assert(not store:quota('@settings.peak.4',5))
             saved=assert(store:setMonsterConsent(false,saved.generation))

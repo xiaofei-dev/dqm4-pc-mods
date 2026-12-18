@@ -254,7 +254,14 @@ local function pairScore(score,p,q,left,right,counts,known,stock)
     score.spread=-ac-bc
     score.ranks[1],score.ranks[2]=math.max(left.rank,right.rank),math.min(left.rank,right.rank)
     score.owned=-(stock[a] or 0)-(stock[b] or 0)
-    for _,f in ipairs(additive) do score[f]=value(p,left,f)+value(q,right,f) end
+    -- The four-parent refinement compares several child combinations per
+    -- edge. Resolve the same child overrides as policy.value without making
+    -- two calls per field for each combination. Zero is an explicit override.
+    local l,r=left.score,right.score
+    for i=1,#additive do
+        local f=additive[i]
+        score[f]=((l and l[f]) or p[f] or 0)+((r and r[f]) or q[f] or 0)
+    end
 end
 
 -- Try both alternate pairings of four parents; count the two replaced births

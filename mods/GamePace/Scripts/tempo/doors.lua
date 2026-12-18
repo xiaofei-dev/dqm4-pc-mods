@@ -1,5 +1,4 @@
 local M = {}
-local package = "/Script/Blossom."
 local doorTypes = {
     FieldLevelChangeShortPlay_DoorOutLevel = true,
     FieldLevelChangeShortPlay_InsideMapInLevel = true,
@@ -11,7 +10,7 @@ local rulaTypes = {
 }
 local mapStates = { LevelFieldState_MapIn = true, LevelFieldState_MapJump = true }
 local field, fade = {class = "LevelField"}, {class = "UIFadeActor"}
-local enabled, watching, pending, active = false, false, nil, nil
+local enabled, pending, active = false, nil, nil
 local lastError
 
 local function valid(object)
@@ -46,24 +45,19 @@ local function resolve(slot)
     end
 end
 
-local function watch()
-    NotifyOnNewObject(package .. field.class, function(object)
-        if enabled then remember(field, object) end
-    end)
-    NotifyOnNewObject(package .. fade.class, function(object)
-        if enabled then remember(fade, object) end
-    end)
+local watch = require("pace_listeners").group({
+    {field.class, function(object) if enabled then remember(field, object) end end},
+    {fade.class, function(object) if enabled then remember(fade, object) end end},
     -- The native transition factory constructs a new object for each stage.
-    NotifyOnNewObject(package .. "FieldLevelChangeShortPlayBase", function(object)
+    {"FieldLevelChangeShortPlayBase", function(object)
         if enabled then
             local kind = className(object)
             if doorTypes[kind] or rulaTypes[kind] then
                 pending = {address = object:GetAddress(), kind = kind}
             end
         end
-    end)
-    watching = true
-end
+    end},
+})
 
 local function releaseClock(clock)
     local actor = clock.actor
@@ -169,17 +163,6 @@ local function updateActive(multiplier)
 end
 
 local function update(doorRate, rulaRate)
-    if (not doorRate or doorRate == 1) and (not rulaRate or rulaRate == 1) then
-        enabled = false
-        pending = nil
-        if active then restore() end
-        return
-    end
-    if not enabled then
-        enabled = true
-        field.path, field.checked, fade.path, fade.checked = nil, false, nil, false
-    end
-    if not watching then watch() end
     if active then updateActive(rateFor(active.kind, doorRate, rulaRate)) end
     if pending then
         local event = pending
@@ -199,6 +182,16 @@ function M.reset()
 end
 
 function M.tick(doorRate, rulaRate)
+    if (not doorRate or doorRate == 1) and (not rulaRate or rulaRate == 1) then
+        enabled = false
+        return M.reset()
+    end
+    if not enabled then
+        -- Let pace_controls throttle subscription failures. An expired actor
+        -- inside a live transition still needs immediate cleanup below.
+        watch()
+        enabled = true
+    end
     local ok, err = pcall(update, doorRate, rulaRate)
     if not ok then
         pending = nil

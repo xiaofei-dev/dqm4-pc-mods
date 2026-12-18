@@ -58,7 +58,11 @@ class GraduationAcceptance(unittest.TestCase):
             local m=editor.model({},raw,db,{},builds,report,p)
             local scores={}
             local added={['team-twincast']={7,7,7,7},['team-buon']={7,10,10},
-                ['team-estark']={10,10,10,10},['team-insight']={10,7,10}}
+                ['team-estark']={10,10,10,10},['team-insight']={10,7,10},
+                ['team-dragonstrike']={10,7},['team-dragonrevenge']={7,7,7,10},
+                ['team-machine']={7,7},['team-sagittar']={7,7},
+                ['team-goldboss']={10,10},['team-goldrush']={7,7},
+                ['team-laststand']={10,7},['team-pierce']={7,10,7}}
             for i,row in ipairs(m.rows) do
                 if i<=4 then
                     local tree=require('build_tree').guide(raw,db,{},builds[i],i,report[i],p)

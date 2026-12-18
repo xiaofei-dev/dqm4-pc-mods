@@ -152,8 +152,7 @@ class HoverCopyTests(unittest.TestCase):
                 raw.monsters[i]={id=i,kind='p',level=30,plus=0,skills={{id=tree,points=100}}}
             end
             local items=require('goal_planner').targets(idx,db)
-            local picker={items=items,copies=1,cursor=1}
-            local model=goals.build(picker,raw,db,idx)
+            local model=goals.reserves(items,raw,db,idx,policy)
             local own=H.prepare(db,idx,parents.stock(raw.monsters),policy)
             for _,row in ipairs(model.rows) do
                 local tip=assert(H.skill(db,row.id,own,row))

@@ -133,11 +133,29 @@ do
     assert(#scan()==1,"registered keyless pot")
     entries={}
     local farm=potAt(20)
+    local arrow=object("NiagaraComponent",{IsActive=function() return true end,IsVisible=function() return true end})
+    farm._access_actor_component=object("AccessActorComponent",{_cursor_icon=arrow})
     town.name="PL_wm000_Farm_After"
     ctx.sheetKey,ctx.mapId="wm000_Farm_After",78
     live={farm,shop}
     M.reset()
     assert(#scan()==1 and scan()[1].placementId==names[20].."!jar")
+    assert(scan()[1].potPrompt and not scan()[1].potGlow,"the postgame farm keeps the original ID and current prompt")
+    arrow.IsVisible=function() return false end
+    local distant=scan()[1]
+    assert(distant.reusedPot and not distant.potPrompt,"an old reward key is independent of proximity")
+    for _,prop in ipairs({"bHidden","collision","MinimapExplorerExamineState"}) do
+        local saved=farm[prop]
+        farm[prop]=not saved
+        if prop=="MinimapExplorerExamineState" then farm[prop]=10 end
+        local unavailable=scan()[1]
+        assert(not unavailable or not unavailable.reusedPot,"not a live reused pot: "..prop)
+        farm[prop]=saved
+    end
+    farm.MinimapExplorerPlacementId=names[78].."!jar"
+    entries={farm}
+    assert(not scan()[1].reusedPot,"current reward IDs must still respect their own opened flag")
+    entries={}
     town.name="PL_wm001_Field_00_After"
     ctx.sheetKey,ctx.mapId="wm001_Field_00_After",62
     live={potAt(0),farm}
@@ -462,6 +480,11 @@ do
     assert(byId(rows)["area!stall"] and has(indicated) and has(pending) and not has(noLoot))
     assert(not has(indicated).potGlow and not has(pending).potGlow)
     assert(#rows==8,"registry, prompt, overlap and class scans must not duplicate a pot")
+    assert(byId(rows)["area!stall"].potPrompt and has(indicated).potPrompt and has(pending).potPrompt)
+    assert(not byId(rows)["area!pot"].potPrompt,"a barrel in the interaction list stays a barrel")
+    entries[500]=fieldPot
+    rows=scan()
+    assert(#rows==8 and byId(rows)["area!stall"].potPrompt,"overlap after registry must reach the same pot")
     assert(#M.snapshot(world,false,false)==0)
     local q=queryCount.FieldPotObject
     overlapping[1]=pending
@@ -485,6 +508,23 @@ do
     prompt.active,prompt.visible=true,false
     assert(not has(indicated))
     prompt.visible=true
+    local function stall() return byId(scan())["area!stall"] end
+    assert(not stall().potPrompt,"overlap must not persist after leaving the pot")
+    fieldPot._access_actor_component=object("AccessActorComponent",{_cursor_icon=prompt})
+    assert(stall().potPrompt and not stall().potGlow,"registered cursor confirms interaction only")
+    fieldPot.bHidden=true
+    assert(not stall() or not stall().potPrompt)
+    fieldPot.bHidden,fieldPot.collision=false,false
+    assert(not stall() or not stall().potPrompt)
+    fieldPot.collision=true
+    for _,state in ipairs({1,10}) do
+        fieldPot.MinimapExplorerExamineState=state
+        assert(not stall(),"opening and broken pots cannot be restored")
+    end
+    fieldPot.MinimapExplorerExamineState=0
+    entries[500]=nil
+    assert(stall().potPrompt,"world scan should also recognize a known placement's prompt")
+    fieldPot._access_actor_component=nil
     indicated._access_actor_component._in_item_icon=prompt
     indicated._access_actor_component._cursor_icon=nil
     assert(has(indicated).potGlow)

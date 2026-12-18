@@ -146,7 +146,7 @@ end
 -- The preview and reserves show only a concrete scouting step for the
 -- current plan. A reference recipe alone must not turn into a shopping list.
 M.guidanceContext=guidanceContext
-function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,claims)
+function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,claims,pulse)
     local guides={}
     if not (settings and settings.wantedEnabled and not settings.onlyTwoSkills
         and raw and raw.registered and db and route and route.goals) then return guides end
@@ -191,10 +191,12 @@ function M.scouting(raw,db,settings,route,selectedRows,scanPedigree,adviceById,c
     end
     local batch
     for _,id in ipairs(targets) do
+        if pulse then pulse() end
         local plan=route.goals[id]
         if plan and not final[id] then
             if not batch then
                 context=guidanceContext(raw,db,route,selectedRows,scanPedigree,settings.moleDlc)
+                context.pulse=pulse
                 context.settings=policy
                 context.ledger=ledger
                 local function credit(kind,uid)
@@ -710,15 +712,26 @@ function M.controls(settings)
     model.fields[4]={id="buildTrain",type="toggle",value=settings.buildTrain~=false,
         label=l[9],caption=l[10],help=l[10],onToggle={id="toggleBuildTrain"}}
     model.fields[5]={id="buildSeedMode",type="choice",label=l[1],caption=l[5],help=l[5],
-        value=settings.buildSeedMode or "light",options=seed.modes,names={l[2],l[3],l[4]},onChoose={id="setSeedMode"}}
+        value=settings.buildSeedMode=="ignore" and "ignore" or "best",
+        options=seed.modes,names={l[2],l[4]},onChoose={id="setSeedMode"}}
     local hide=tr("隐藏怪物内容","Hide monster details")
     local pause=tr("关闭后暂停图鉴目标和毕业制作，保留方案。再次进入怪物页时会提示剧透。","Turning this off pauses goals and builds and keeps your plans. Opening Monsters again will show the spoiler warning.")
     require("training_text").settings(model.fields,settings)
-    local reserve=require("reserve_controls").words()
-    table.insert(model.fields,3,{id="buildsEnabled",type="toggle",value=settings.buildsEnabled~=false,
-        section=model.fields[3].section,label=reserve[4],caption=reserve[8],help=reserve[8],
+    local controls=require("reserve_controls")
+    local build=controls.switches(settings)[2]
+    table.insert(model.fields,3,{id="buildsEnabled",type="toggle",value=build.on,
+        section=model.fields[3].section,label=build.name,caption=build.help,help=build.help,
         onToggle={id="reserveBuild"}})
     model.fields[4].section=nil
+    if locked then
+        for _,field in ipairs(model.fields) do
+            local action=field.onToggle or field.onChoose
+            if action and controls.routeAction(action.id) then
+                field.disabled,action.disabled=true,true
+                field.help=caption
+            end
+        end
+    end
     model.fields[#model.fields+1]={id="monsterConsent",type="toggle",value=true,
         section=tr("怪物","Monsters"),label=tr("显示怪物内容","Show monster details"),caption=pause,
         onToggle={id="hideMonsters",label=hide,destructive=true,confirmTitle=hide,

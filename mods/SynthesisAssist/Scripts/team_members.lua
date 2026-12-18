@@ -5,6 +5,8 @@ function M.request(row,i)
     local info=row.sections[i+1]
     local badge=require("team_equipment").describe(info.teamStatus)
     local text=badge and (badge.."\n"..info.text) or info.text
+    local guide=require("build_secondary").guide(info.card,true)
+    if guide then text=text.."\n"..guide end
     if info.card then text=text.."\n"..info.card.title end
     if info.matchText then text=text.."\n"..info.matchText end
     return {team=row.id,member=i,portrait=row.team[i],title=row.label.." · "..info.label,text=text}

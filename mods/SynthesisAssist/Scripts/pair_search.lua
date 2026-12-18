@@ -10,6 +10,7 @@ local wantedRoutes = require("species_routes")
 local speciesGraph = require("species_route_graph")
 local reuse=require("scan_reuse")
 local pairCache=require("pair_cache")
+local seedStep=require("build_seed_step")
 local M = {}
 -- Rechecking a selection cannot turn a cleanup pair into a build.
 -- Keep the exact approved intermediate as well as the finished species.
@@ -20,7 +21,15 @@ local function bindBuildPins(s,rows)
         if r.buildSlot then
             local required={}
             for id in pairs(r.buildRequired) do required[id]=true end
-            s.buildPins[r.buildSlot]={a=r.a,b=r.b,species=r.species,final=r.buildFinal,required=required}
+            s.buildPins[r.buildSlot]={a=r.a,b=r.b,species=r.species,final=r.buildFinal,required=required,
+                bridgeKey=r.bridge and r.bridge.key,seedStep=r.seedStep}
+            -- Only publish inheritance from the checked row for this exact
+            -- recipe. A forecast can name a partner without proving a skill.
+            local report=s.buildReport and s.buildReport[r.buildSlot]
+            local pair=report and report.pair
+            if pair and pair.a==r.a and pair.b==r.b and pair.species==r.species and r.skills then
+                pair.skills={table.unpack(r.skills)}
+            end
         end
     end
 end
@@ -98,7 +107,7 @@ end
 -- Isolate potential parents before loading recipe tables. Keep all other
 -- monsters in the roster for the later "would this skill disappear?" check.
 function M.prepare(raw,settings,originalStock,pair)
-    local policy,why=safety.copy(settings)
+    local policy,why=safety.forScan(settings)
     if not policy then return nil,why end
     if pair then
         policy.wantedSpecies={pair.species}
@@ -406,11 +415,12 @@ local function smartPreview(scan,a,b,child,retained,goalSkill,unlock,desired)
     return native
 end
 
-function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filtered, config)
+function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filtered, config, existing)
     local err
     if not filtered then filtered,err=M.prepare(raw) end
     if not filtered then return nil,err end
     if raw~=filtered.raw then return nil,tr("牧场名单已变化，请重新搜索", "The paddock roster changed. Search again.") end
+    filtered.policy.buildFallback=nil
     local input = {roster={},ownedSpecies=raw.registered,pairs={},parentContext=filtered,
         priorities=preferences.normalize(filtered.policy.priorities)}
     for _,m in ipairs(raw.monsters) do
@@ -427,7 +437,17 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
     local eligible=filtered.eligible
     local scan={raw=raw,db=db,byId=filtered.byId,input=input,eligible=eligible,species={},inherited=inherited,rankUpKnown=skillIndex~=nil,
         children=children,childrenBatch=childrenBatch,chunkSize=8,queryCalls=0,readSkills=readSkills,index=skillIndex,projections={},
-        i=1,j=2,checked=0,total=#eligible*(#eligible-1)//2,excluded={gap=0,reserve=0},gapByParent={}}
+        i=1,j=2,checked=0,ordinaryOffers=0,total=#eligible*(#eligible-1)//2,excluded={gap=0,reserve=0},gapByParent={}}
+    if existing then
+        -- Refresh the original handle before creating closures. Queries
+        -- and preview cache keys from the old parent ordering are invalid.
+        existing.queryParents,existing.routeParents,existing.unlockCandidate=nil,nil,nil
+        existing.buildSlots,existing.buildExtras,existing.claims=nil,nil,nil
+        existing.buildPins,existing.buildFallback=nil,nil
+        existing.edgeWork,existing.savePreview=nil,nil
+        for k,v in pairs(scan) do existing[k]=v end
+        scan=existing
+    end
     -- Persisted selections can outlive their entries. The live goal set
     -- also governs subset review, cached policy keys and numeric overrides.
     scan.wanted=speciesGraph.bindGoals(filtered.policy,db,raw.registered)
@@ -500,8 +520,13 @@ function M.begin(raw, db, skillIndex, children, readSkills, childrenBatch, filte
         if filtered.policy.buildAnchors then
             scan.routeParents=scan.queryParents or eligible
             local query={table.unpack(scan.routeParents)}
+            local included={}
+            for _,m in ipairs(query) do included[m.id]=true end
             for _,m in ipairs(raw.monsters) do
-                if not (filtered.blocked and filtered.blocked[m.id]) and safety.anchorEligible(m,filtered.policy) then
+                local held=filtered.policy.bridgeHolds and filtered.policy.bridgeHolds[m.id]
+                if not included[m.id] and not (filtered.blocked and filtered.blocked[m.id])
+                    and (safety.anchorEligible(m,filtered.policy) or held and
+                    safety.eligible(m,setmetatable({bridgeSlot=held},{__index=filtered.policy}))) then
                     query[#query+1]=m
                 end
             end
@@ -576,7 +601,8 @@ local function finalizeRow(s,row)
             if goal.focus then
                 row.buildPeakScore=require("build_peak").predict(goal,s.byId[row.a],s.byId[row.b],p.buildFamilies) or "?"
                 row.buildPeakGoal=require("build_peak").goalScore(goal,p.buildFamilies)
-                if goal.rework then
+                if goal.bridgeKind then row.bridgeReturn=true end
+                if (goal.rework or goal.fresh) and not goal.bridgeKind then
                     row.buildProgress=require("build_condition").progress(p,row.buildSlot,s.byId[row.a],s.byId[row.b])
                 end
             end
@@ -674,14 +700,49 @@ local function buildOffer(s,pair,choices)
     return true
 end
 
-local function enhancementOffer(filter,a,b,candidate)
+local function enhancementOffer(s,filter,a,b,candidate)
     local p=filter.policy
     local slot=p.buildAnchors[a.id] or p.buildAnchors[b.id]
     local goal=p.builds[slot]
     if not goal or (candidate.buildSlot and candidate.buildSlot~=slot) then return end
+    -- Query both possible retained species in one native lookup. The
+    -- alternate offspring never enters the ordinary pair/cleanup graph.
+    local bridge
+    if not (s.onlyPairs or s.resume) and goal.rework and goal.focus and (goal.bridgeKind or p.buildSeedMode~="ignore") then
+        local x,y=a,b
+        if p.buildAnchors[b.id] then x,y=b,a end
+        if (goal.bridgeVia and y.id==goal.bridgeVia and y.kind==goal.bridgeViaKind
+            or goal.bridgeKind and not goal.bridgeVia and y.kind==goal.species
+            or not goal.bridgeKind and y.kind~=goal.species and require("build_roster").playable(s.db,y.kind))
+            and not p.buildAnchors[y.id] and require("build_rework").matches(goal,x)
+            and safety.pair(x,y,setmetatable({buildAnchor=x.id,buildUse=true,bridgeSlot=slot},{__index=p}),filter.quota) then
+            candidate.bridgeSlot,candidate.bridgeKind=slot,goal.bridgeVia and x.kind or y.kind
+            bridge=true
+        end
+    end
+    if goal.bridgeKind then return bridge end
     local row={a=a.id,b=b.id,buildSlot=slot,buildTarget=goal.species,species=goal.species,buildFinal=true,buildRequired={}}
     for _,id in ipairs(goal.skills) do row.buildRequired[id]=true end
-    if not safety.validBuildGain(p,row,a,b) or not safety.pair(a,b,safety.forRow(p,row),filter.quota) then return end
+    local mate=p.buildAnchors[a.id] and b or a
+    local root=require("build_seed_step").transfer(p,slot)
+    if root and require("build_peak").catalogKey(mate.kind,p.buildFamilies)==root then
+        row.buildFinal,row.seedStep,row.species=false,1,mate.kind
+        if not safety.validBuildGain(p,row,a,b) or not safety.pair(a,b,safety.forRow(p,row),filter.quota) then return bridge end
+        candidate.buildSlot,candidate.species=slot,mate.kind
+        return true
+    end
+    if not safety.validBuildGain(p,row,a,b) then
+        local route=require("build_seed_band").reference(p,slot)
+        if not route then return bridge end
+        row.buildFinal=false
+        for i=1,#route.steps-1 do
+            row.seedStep=i
+            if safety.validBuildGain(p,row,a,b) then break end
+            row.seedStep=nil
+        end
+        if not row.seedStep then return bridge end
+    end
+    if not safety.pair(a,b,safety.forRow(p,row),filter.quota) then return bridge end
     candidate.buildSlot,candidate.species=slot,goal.species
     return true
 end
@@ -720,6 +781,7 @@ local function record(s, pair, choices, detailed, routeReason, approvedX)
         if not children then return nil,err end
         offer.children=children
         s.input.pairs[#s.input.pairs+1]=offer
+        if not routeReason then s.ordinaryOffers=s.ordinaryOffers+1 end
         return true
     end
     local plans,held,previous
@@ -730,13 +792,17 @@ local function record(s, pair, choices, detailed, routeReason, approvedX)
         if not plans or #plans==0 then return nil,err or tr("无法核实配对的技能进阶路线", "Could not verify this pair's talent evolution routes.") end
         held,previous=parentSkills(s.index,first,second)
     end
-    local byInnate,children={},{}
-    local missed
+    local byInnate,children={},talentOffer and {}
+    local missed,goalScores
     local function score(innate,goal)
-        local key=innate or false
-        if not byInnate[key] then byInnate[key]={} end
-        local cache=byInnate[key]
-        local k=goal or false
+        -- Normal scans have one value per innate talent. Only explicit
+        -- talent previews need a second dimension for the target.
+        local cache,k=byInnate,innate or false
+        if goal then
+            goalScores=goalScores or {}
+            if not goalScores[goal] then goalScores[goal]={} end
+            cache=goalScores[goal]
+        end
         if cache[k]==nil then
             local context=s.input.parentContext
             local _,scored=bestInvestment(s.index,plans,held,previous,innate,nil,goal,s.claims,pair[1],pair[2],context.stock,context.singleThresholds,pair.carrySkills,context)
@@ -755,7 +821,8 @@ local function record(s, pair, choices, detailed, routeReason, approvedX)
         end
         if talentOffer then children[#children+1]=child end
         if s.goal and #s.wanted==0 then goto nextChild end
-        local candidate={graduates=0,coverage=0,combos=0,upgrades=0,route=0,cost=0,progress=0}
+        local candidate={graduates=0,coverage=0,combos=0,upgrades=0,route=0,cost=0,progress=0,
+            retainedPlus=0,usablePlus=0}
         if plans then
             local scored=score(s.db.species[key].innate,nil)
             if not scored and (not detailed or approvedX) and s.unlockCandidate and s.unlockCandidate(a,b,key) then
@@ -807,8 +874,12 @@ local function record(s, pair, choices, detailed, routeReason, approvedX)
         goals.record(s,pair,children,held,plans,allowed)
     end
     if detailed then return true,goals.finishOffer(offer) end
-    if goals.finishOffer(offer) then s.input.pairs[#s.input.pairs+1]=offer
-    elseif not s.goal and plans and next(filter.policy.thresholds) then
+    -- Count a parent pair once, before route-only alternatives and build
+    -- exceptions enter the graph. Those can also be reserve exclusions.
+    if goals.finishOffer(offer) then
+        s.input.pairs[#s.input.pairs+1]=offer
+        if not routeReason then s.ordinaryOffers=s.ordinaryOffers+1 end
+    elseif not routeReason and not s.goal and plans and next(filter.policy.thresholds) then
         rememberReserve(s,pair)
         s.excluded.reserve=s.excluded.reserve+1
     end
@@ -938,7 +1009,7 @@ local function scanChunk(s,size)
         -- of this same offer. F5 build pairs never enter ordinary matching.
         if s.buildExtras and ((filter.policy.buildAnchors and
                 (filter.policy.buildAnchors[a.id] or filter.policy.buildAnchors[b.id]) and
-                (not s.onlyPairs or (s.resume and candidate.buildSlot)) and enhancementOffer(filter,a,b,candidate)) or
+                (not s.onlyPairs or (s.resume and candidate.buildSlot)) and enhancementOffer(s,filter,a,b,candidate)) or
             (not s.onlyPairs and reason=="reserve") or
             (s.resume and candidate.buildSlot and (allowed or reason=="reserve"))) then
             if pairs[#pairs]~=candidate then pairs[#pairs+1]=candidate end
@@ -952,6 +1023,20 @@ local function scanChunk(s,size)
     if not results then return nil,err end
     for i,pair in ipairs(pairs) do
         local choices=results[i]
+        if pair.bridgeSlot then
+            for _,kind in ipairs(choices) do
+                if kind==pair.bridgeKind then
+                    local children,why=leanChildren(s,{kind})
+                    if not children then return nil,why end
+                    s.bridgeEdges=s.bridgeEdges or {}
+                    local list=s.bridgeEdges[pair.bridgeSlot] or {}
+                    s.bridgeEdges[pair.bridgeSlot]=list
+                    list[#list+1]={a=pair[1],b=pair[2],children=children,buildCandidate=true,buildSlot=pair.bridgeSlot}
+                    break
+                end
+            end
+            if not pair.buildSlot then choices={} end
+        end
         if pair.wantedTarget or pair.carrySkills or pair.buildSlot then
             local exact={}
             for _,child in ipairs(choices) do
@@ -997,13 +1082,13 @@ function M.restrict(s,requested)
             approved=s.buildSlots and s.buildSlots[p.buildSlot] and p.species and safety.isBuild(s.input.parentContext.policy,p)
         end
         local parents=(p.wantedTarget or (p.buildSlot and s.input.parentContext.policy.buildAnchors)) and routeParents or eligible
-        if approved and s.input.parentContext.policy.buildAnchors then
+        if approved and (s.input.parentContext.policy.buildAnchors or p.seedStep~=nil) then
             approved=safety.validBuildGain(s.input.parentContext.policy,p,s.byId[p.a],s.byId[p.b])
         end
         if approved and parents[p.a] and parents[p.b] and (#s.wanted>0 or not goal or (goal.before<goal.copies and
             not goal.protectedTarget[p.a] and not goal.protectedTarget[p.b])) then
             allowed[#allowed+1]={p.a,p.b,wantedTarget=p.wantedTarget,wantedFinal=p.wantedFinal,xRouteGoal=p.xRouteGoal,species=p.species,carrySkills=p.carrySkills,
-                buildSlot=p.buildSlot,buildFinal=p.buildFinal,buildRequired=p.buildRequired}
+                buildSlot=p.buildSlot,buildFinal=p.buildFinal,buildRequired=p.buildRequired,seedStep=p.seedStep}
             if p.carrySkills then
                 s.enhancePins=s.enhancePins or {}
                 s.enhancePins[p.a]=p
@@ -1100,6 +1185,12 @@ local function keepRouteOffers(s)
     for i=#offers,n+1,-1 do offers[i]=nil end
 end
 
+-- A resumed donor step bypasses the original F6 material trial. Recheck
+-- its actual inheritance after all pairs have shared the current quota.
+local function resumeLoss(s,row)
+    return s.resume and row.buildReserveLoss and seedStep.optional(row)
+end
+
 local function finish(s)
     local rows,err
     local materialPairs,cleanupOffers
@@ -1118,7 +1209,8 @@ local function finish(s)
     local builds
     if next(s.input.parentContext.policy.builds or {}) then
         builds=require("build_planner").plan(s,planningParents,M.subset)
-        s.buildExtras=nil
+        s.buildExtras,s.bridgeEdges=nil,nil
+        seedStep.bindFallback(s,builds)
     end
     local assignments=builds or s.wantedRoute
     if s.input.sparseCleanup then
@@ -1204,10 +1296,25 @@ local function finish(s)
     end
     cleanupOffers=nil
     s.withheld=s.input.withheld or 0
+    if seedStep.fallbackConflicts(s.input.parentContext.policy,rows) then
+        rows,err=M.subset(s,rows)
+        if not rows then return nil,err end
+        s.withheld=s.withheld+err
+    end
+    if s.resume then
+        for _,row in ipairs(rows) do
+            if resumeLoss(s,row) then
+                rows,err=M.subset(s,rows)
+                if not rows then return nil,err end
+                s.withheld=s.withheld+err
+                break
+            end
+        end
+    end
     if s.filterCounts and not s.goal and not s.onlyPairs then
         local counts,twoSkill=unmatched(s,rows,routed,ids,edges)
         s.filterCounts.pairStats={checked=s.checked,gap=s.excluded.gap,reserve=s.excluded.reserve,
-            offers=s.nativeOffers or #s.input.pairs,sampled=s.nativeOffers and #s.input.pairs,
+            offers=s.ordinaryOffers,sampled=s.nativeOffers and #s.input.pairs,
             planned=#rows,withheld=s.withheld,discovery=s.discovery,
             unmatched=counts,twoSkill=twoSkill}
     end
@@ -1261,12 +1368,50 @@ function M.queryBudget(s,now)
     return math.max(0.006,math.min(0.013,s.interval*fraction))
 end
 
+-- A cold custom search can identify a trained carrier only after initial
+-- filtering. Rebuild the affected pools and claims before the first pair
+-- query, retaining the same raw snapshot, stock and quota for F9.
+local function rebind(s)
+    local ctx=s.input.parentContext
+    local p=ctx.policy
+    local anchors,locks=p.buildAnchors,p.buildLocks
+    safety.bindBuilds(p,s.raw.monsters,s.raw)
+    local function same(a,b)
+        for id,slot in pairs(a or {}) do if not b or b[id]~=slot then return false end end
+        for id in pairs(b or {}) do if not a or not a[id] then return false end end
+        return true
+    end
+    if same(anchors,p.buildAnchors) and same(locks,p.buildLocks) then return true end
+    ctx.eligible,ctx.protectedTwoPlusZero={},0
+    for _,m in ipairs(s.raw.monsters) do
+        if not (ctx.blocked and ctx.blocked[m.id]) and safety.eligible(m,p,ctx.quota) then
+            ctx.eligible[#ctx.eligible+1]=m
+        elseif m.protected and safety.structural(m,p) then
+            ctx.protectedTwoPlusZero=ctx.protectedTwoPlusZero+1
+        end
+    end
+    p.materialClaims=nil
+    if s.filterCounts then s.filterCounts=safety.explain(s.raw.monsters,p,ctx.blocked) end
+    return M.begin(s.raw,s.db,s.index,s.children,s.readSkills,s.childrenBatch,ctx,nil,s)
+end
+
 -- Every pair uses two actual parent IDs; the game can consult their ancestry.
 -- Amortise the native lookup and version checks while bounding each frame.
 function M.step(s,count,budgetSeconds)
     if s.reused then
         s.preparePreview=nil
         return true,s.preparedScope.base
+    end
+    local startedFrame=os.clock()
+    local deadline=startedFrame+budgetSeconds
+    if s.checked==0 and not s.seedPrepared and s.raw and s.raw.nativeRoster then
+        local ready,why=require("build_seed_band").prepare(s,deadline)
+        if not ready then return ready,why end
+        if s.seedRebind and s.buildSlots and not (s.onlyPairs or s.resume or s.goal) then
+            local bound,err=rebind(s)
+            if not bound then return nil,err end
+        end
+        s.seedPrepared=true
     end
     if s.checked==0 and #(s.queryParents or s.eligible)>240 and s.input.smart and not (s.goal or s.onlyPairs or s.resume) then
         s.input.sparseCleanup=true
@@ -1280,7 +1425,10 @@ function M.step(s,count,budgetSeconds)
             return edge~=nil
         end
     end
-    local deadline=os.clock()+budgetSeconds
+    -- Native calls cannot yield. Allow several short calls per slice but
+    -- stop a dense batch from using an entire frame on one dispatch.
+    local batchBudget=math.min(budgetSeconds*0.5,0.002)
+    if s.idleIndex then batchBudget=math.min(batchBudget,0.00065) end
     while count>0 and s.checked<s.total do
         local replayed,why=pairCache.replayRun(s,math.min(64,count),leanChildren)
         if not replayed then return nil,why end
@@ -1305,13 +1453,19 @@ function M.step(s,count,budgetSeconds)
             s.queryWork=(s.queryWork or 0)+elapsed
             if s.childrenBatch then
                 s.secondsPerPair=elapsed/size
-                local target=elapsed>0 and math.floor(size*budgetSeconds/elapsed) or 64
+                local target=elapsed>0 and math.floor(size*batchBudget/elapsed) or 64
                 s.chunkSize=math.max(1,math.min(64,size*2,target))
             end
         end
         if os.clock()>=deadline then break end
     end
     if s.checked<s.total then return false end
+    -- Start graph construction on a fresh slice after exhausting the query
+    -- budget. A zero-budget caller still needs to make forward progress.
+    if s.total>0 and budgetSeconds>0 and not s.finisher and not s.queryComplete then
+        s.queryComplete=true
+        if os.clock()>=deadline then return false end
+    end
     s.finishDeadline=deadline
     if not s.finisher then
         s.input.pulse=function(phase,completed,total)
@@ -1342,11 +1496,13 @@ local function authorizedPin(s,row)
         if not safety.validBuildGain(filter.policy,row,filter.originalById[row.a],filter.originalById[row.b]) then return false end
         if not s.buildPins then return true end -- During the planner's own native trials.
         local pin=s.buildPins[row.buildSlot]
-        if not pin or pin.a~=row.a or pin.b~=row.b or pin.species~=row.species or pin.final~=row.buildFinal then return false end
+        if not pin or pin.a~=row.a or pin.b~=row.b or pin.species~=row.species or pin.final~=row.buildFinal
+            or pin.seedStep~=row.seedStep or pin.bridgeKey~=(row.bridge and row.bridge.key) then return false end
         for id in pairs(pin.required) do if row.buildRequired[id]~=true then return false end end
         for id in pairs(row.buildRequired) do if not pin.required[id] then return false end end
         return true
     end
+    if row.seedStep~=nil then return false end
     if not filter or not row.wantedTarget then return not fixed and not row.xRouteGoal end
     local registered=s.raw.registered
     if not s.wantedRoute or not s.wantedRoute.goals[row.wantedTarget] or registered[row.wantedTarget]
@@ -1376,6 +1532,16 @@ function M.subset(s,requested)
             if not done then return nil,why end
         end
         local invalid=extras and require("route_materials").invalid(s,rows)
+        local ctx=s.input.parentContext
+        invalid=seedStep.fallbackConflicts(ctx and ctx.policy,rows,invalid)
+        if s.resume then
+            for _,row in ipairs(rows) do
+                if resumeLoss(s,row) then
+                    invalid=invalid or {}
+                    invalid[row.a]=true
+                end
+            end
+        end
         if not invalid then return rows,held+#requested-#verified end
         verified={}
         for _,row in ipairs(rows) do
@@ -1389,7 +1555,11 @@ function M.firstOnly(s,first)
     local row,err=planner.firstOnly(s.input,first)
     if not row then return nil,err end
     local done,why=finalizeRow(s,row)
-    if done and row.materialParent and require("route_materials").invalid(s,{row}) then
+    local ctx=s.input.parentContext
+    if done and seedStep.fallbackConflicts(ctx and ctx.policy,{row}) then
+        return nil,tr("制作方案已变化，请重新搜索。","The build changed. Search again.")
+    end
+    if done and (resumeLoss(s,row) or row.materialParent and require("route_materials").invalid(s,{row})) then
         return nil,tr("此图鉴路线已改变，请重新扫描。","This Monsterpedia route has changed. Search again.")
     end
     return done,why

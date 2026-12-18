@@ -160,16 +160,12 @@ class BuildEntryTests(unittest.TestCase):
             local function verify(p)
                 assert(p.blockedParents.a and p.blockedParents.c and not p.blockedParents.b)
             end
-            local planner,view,dex=require("build_planner"),require("goal_view"),require("wanted_view")
-            local report,build,reserves=planner.report,view.build,dex.reserves
+            local planner,dex=require("build_planner"),require("wanted_view")
+            local report,reserves=planner.report,dex.reserves
             function planner.report(...)
                 local entries,p=report(...)
                 verify(p)
                 return entries,p
-            end
-            function view.build(...)
-                verify(select(9,...))
-                return build(...)
             end
             function dex.reserves(...)
                 verify(select(3,...))
@@ -181,15 +177,15 @@ class BuildEntryTests(unittest.TestCase):
                 return open(path,mode)
             end
             ui.dispatch("goals")
-            assert(ui.model.screen=="goals" and reads==1 and history==1)
+            assert(ui.model.screen=="goals" and reads==0 and history==0)
             ui.dispatch("select","hp3")
-            assert(reads==1 and history==1)
+            assert(reads==0 and history==0)
             ui.dispatch("builds")
             ui.dispatch("buildEdit",1)
             ui.dispatch("buildBack")
-            assert(ui.model.screen=="builds" and reads==2 and history==2)
+            assert(ui.model.screen=="builds" and reads==1 and history==1)
             ui.dispatch("routeReserves")
-            assert(ui.model.screen=="routeReserves" and reads==3 and history==3)
+            assert(ui.model.screen=="routeReserves" and reads==2 and history==2)
             local saved=store:read()
             assert(saved.generation==before and not saved.blockedParents)
             assert(started==0 and backupGates==0 and discarded==0)

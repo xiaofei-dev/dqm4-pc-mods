@@ -22,8 +22,8 @@ model_source = (hub_overlay or hub_scripts) / "mh/model.lua"
 has_aliases = "self.schema.tabAliases" in model_source.read_text(encoding="utf-8")
 sys.path.insert(0, str(root / "tools"))
 from package import archive_name
-package = root / "packages" / archive_name("Party-Swap", "1.1.12")
-picker_package = root / "packages" / archive_name("DQM4Launcher-Optional", "1.1.12")
+package = root / "packages" / archive_name("Party-Swap", "1.1.13")
+picker_package = root / "packages" / archive_name("DQM4Launcher-Optional", "1.1.13")
 candidate = os.getenv("PARTY_SWAP_TEST_SCRIPTS")
 prefix = "DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/PartySwap/"
 for layout, with_hub, dll, launcher in [
@@ -47,7 +47,15 @@ for layout, with_hub, dll, launcher in [
             if launcher=="legacy":
                 (base/"DQM4Launcher").mkdir()
                 (base/"DQM4Launcher/DQM4Launcher.exe").write_bytes(picker_zip.read("DQM4Launcher.exe"))
-            for name in ["party_swap_117.dll", "main.lua", "game_language.lua", "language_follow.lua", "party_logic.lua", "party_shop.lua", "party_settings.lua", "ui_locale.lua", "ui_strings.lua"]:
+            # A candidate can split modules that the last release still bundles.
+            if candidate:
+                scripts = sorted(path.name for path in Path(candidate).glob("*.lua"))
+            else:
+                scripts = sorted(name.removeprefix(prefix + "Scripts/") for name in release.namelist()
+                                 if name.startswith(prefix + "Scripts/") and name.endswith(".lua"))
+            if "main.lua" not in scripts or any(Path(name).name != name for name in scripts):
+                raise ValueError("Expected Party Swap Lua files directly under Scripts")
+            for name in ["party_swap_117.dll", *scripts]:
                 if name == "party_swap_117.dll" and dll == "missing":
                     continue
                 if candidate and name.endswith(".lua"):
@@ -163,7 +171,7 @@ for layout, with_hub, dll, launcher in [
                         assert(key==0x79 and pad==0x1000)
                     end
                     assert(requested==0 and multiplier==3 and ring==0 and vip==0)
-                    assert(table.concat(logs):find("1.1.12 build 122 ready",1,true))
+                    assert(table.concat(logs):find("1.1.13 build 123 ready",1,true))
                 end
                 if withHub then
                     local sv=require("mh.sv")
@@ -171,7 +179,7 @@ for layout, with_hub, dll, launcher in [
                     assert(shared["MH.registry"]=="GamePace;ModB;PartySwap")
                     assert(shared["MH.PartySwap.beat"]==30)
                     local schema=assert(model.check(sv.readTable("PartySwap","schema")))
-                    assert(schema.name=="Party Swap" and schema.version=="1.1.12")
+                    assert(schema.name=="Party Swap" and schema.version=="1.1.13")
                     assert(schema.description:find("A / ×",1,true))
                     local locale=require("ui_locale")
                     local strings=require("ui_strings")

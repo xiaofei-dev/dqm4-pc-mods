@@ -1,6 +1,7 @@
 -- Each slot buys one actual monster with an exact set of native talent IDs.
 -- A recipe graph is only a source of suggestions. Every step must exist in
 -- the current game offers and survive the same inheritance checks as F9.
+local stages=require("build_seed_mode").stages
 local tr=require("synth_locale").t
 local roster=require("build_roster")
 local peak=require("build_peak")
@@ -12,16 +13,15 @@ local rework=require("build_rework")
 local M={}
 
 local paused={
-    ["zh-Hans"]={"重做暂停","无法核对原个体。不会改用同种怪物。请重扫牧场，或取消重做。","用这个个体作亲本无法保留目标血统。请取消重做，原个体仍受保护。"},
-    ["zh-Hant"]={"暫停重做","無法核對原個體，不會改用同種怪物。請重新掃描牧場或取消重做。","以此個體作為親本無法保留目標血統。請取消重做，原個體仍受保護。"},
-    en={"Rebuild paused","Could not verify the original monster. No substitute will be used. Rescan the paddock or cancel the rebuild.","Using this parent cannot preserve the required lineage. Cancel the rebuild. The monster stays protected."},
-    fr={"Reprise suspendue","Monstre d’origine non vérifié. Aucun autre ne sera utilisé. Relancez la recherche ou annulez.","Ce parent ne peut pas transmettre la lignée requise. Annulez la reprise. Le monstre reste protégé."},
-    it={"Piano sospeso","Impossibile verificare il mostro originale. Non verrà sostituito. Ricontrolla il recinto o annulla.","Questo genitore non può trasmettere il lignaggio richiesto. Annulla il piano. Il mostro resta protetto."},
-    de={"Neuzucht pausiert","Das ursprüngliche Monster ist nicht bestätigt. Es wird nicht ersetzt. Prüfe das Gehege erneut oder brich die Neuzucht ab.","Mit diesem Elternteil ist die Zielabstammung unerreichbar. Brich die Neuzucht ab. Das Monster bleibt geschützt."},
-    es={"Plan en pausa","No se pudo verificar el monstruo original. No se usará otro. Revisa el prado o cancela el plan.","Con este progenitor no se conserva el linaje requerido. Cancela el plan. El monstruo seguirá protegido."},
-    ja={"再育成を一時停止","元の個体を確認できません。別の個体は使いません。牧場を再検索するか、再育成を取り消してください。","この個体を親にすると目標の血統を維持できません。再育成を取り消してください。元の個体は保護されます。"},
-    ko={"재육성 일시 중지","기존 개체를 확인할 수 없습니다. 다른 개체를 대신 사용하지 않습니다. 목장을 다시 검색하거나 재육성을 취소하세요.","이 개체를 부모로 쓰면 목표 혈통을 유지할 수 없습니다. 재육성을 취소하세요. 기존 개체는 계속 보호됩니다."},
-}
+    ["zh-Hans"]={"待核对","请重新扫描牧场，核对当前个体。","这只亲本无法保留目标血统，请重新规划。"},
+    ["zh-Hant"]={"待核對","請重新掃描牧場，核對目前個體。","這隻親本無法保留目標血統，請重新規劃。"},
+    en={"Check needed","Rescan the paddock to check this monster.","This parent cannot keep the target lineage. Plan again."},
+    fr={"À vérifier","Vérifiez le monstre dans le parc.","Ce parent ne peut pas préserver la lignée. Recalculez le plan."},
+    it={"Da verificare","Controlla il mostro nel recinto.","Questo genitore non conserva il lignaggio. Ricalcola il piano."},
+    de={"Überprüfen","Prüfe das Monster im Gehege.","Die Zielabstammung ist mit diesem Elternteil unerreichbar. Plane neu."},
+    es={"Por revisar","Comprueba el monstruo en el prado.","Este progenitor no conserva el linaje. Recalcula el plan."},
+    ja={"要確認","牧場を再確認してください。","この親では目標の血統を維持できません。再検索してください。"},
+    ko={"확인 필요","목장을 다시 확인하세요.","이 부모로는 목표 혈통을 유지할 수 없습니다. 다시 계획하세요."}}
 local function pausedRework(body,details)
     local text=paused[require("synth_locale").current()] or paused.en
     local note=text[body and 3 or 2]
@@ -34,7 +34,16 @@ local function name(list,id)
     return n and n~="" and n or id
 end
 
+local function pendingBudget(uid)
+    local label=(paused[require("synth_locale").current()] or paused.en)[1]
+    local note=require("build_seed_mode").words()[8]
+    return {body=uid,budgetPending=true,status=label,short=label,note=note,detail="ID "..uid.." · "..note}
+end
+
 local function enhancementStatus(p,m,slot,blocked)
+    if p.builds[slot].bridgeKind then
+        return require("bridge_view").pending(p,slot,m)
+    end
     local need
     local summary,detail,check
     if p.builds[slot].focus then
@@ -78,7 +87,7 @@ end
 -- duplicate targets. Use the HUD's small joint assignment both before
 -- scanning and after direct offers consume parents. These are tentative
 -- claims only, never a completed build or a saved individual ID.
-local function partialBodies(items,raw,p,busy,blocked)
+local function partialBodies(items,raw,p,busy,blocked,progress)
     local jobs,free,chosen={},{},{}
     for slot=1,4 do
         local item=items[slot]
@@ -94,7 +103,7 @@ local function partialBodies(items,raw,p,busy,blocked)
             free[#free+1]=m
         end
     end
-    local result=require("scout_builds").assignBodies(jobs,free)
+    local result=require("build_assignment").assignBodies(jobs,free,nil,progress)
     for i,job in ipairs(jobs) do chosen[job.slot]=result[i] end
     return chosen
 end
@@ -119,19 +128,24 @@ function M.report(builds,raw,db,scan,settings,moleDlc)
         if slot and builds[slot] then
             local extra=""
             local status,short=tr("已完成并锁定","Completed and protected"),tr("已完成","Completed")
-            local adjust
+            local adjust,pending
             if p.builds[slot].focus then
                 local step,detail,check=peak.describe(p,slot,m)
-                if not check.strict then
+                if not check.met and m.completed and p.builds[slot].secondary then
+                    pending=true
+                    status,short=tr("已锁定","Locked"),tr("已锁定","Locked")
+                elseif not check.strict then
                     status=tr("已锁定","Locked").." · "..step
                     short=step
                     adjust=true
                 end
                 extra="\n"..detail
             end
-            report[slot]={status=status,short=short,strict=not adjust,adjust=adjust,
+            report[slot]={status=status,short=short,strict=not (pending or adjust),adjust=adjust,secondaryPending=pending,
                 body=m.id,finished=true,detail=name(db.species,m.kind).." · ID "..m.id..
                     (m.favorite and " · "..tr("已收藏","Favorite") or "")..extra}
+        elseif anchor and p.buildPending and p.buildPending[anchor]==m.id then
+            report[anchor]=pendingBudget(m.id)
         elseif anchor and not report[anchor] then report[anchor]=enhancementStatus(p,m,anchor) end
     end
     -- Rework names one archived UID. If the original is absent or ambiguous
@@ -169,6 +183,25 @@ function M.report(builds,raw,db,scan,settings,moleDlc)
         report[slot]={body=m.id,needsScan=true}
         busy[m.id]=slot
     end
+    -- Checked material tasks are priced without a bag in the solver.
+    -- Resolve only the displayed action on a new UI snapshot. Keep the
+    -- original route, holds and any unrelated pair status untouched.
+    for slot,r in pairs(report) do
+        local t=r.seedTask
+        if t and t.mode=="training" and t.seedSize and t.seedNature and t.brief and r.status==t.brief then
+            local rows={t}
+            require("material_guidance").decorate(raw,rows,{},settings or p)
+            local view=rows[1]
+            if view~=t and view.brief then
+                local copy={}
+                for k,v in pairs(r) do copy[k]=v end
+                copy.status=view.brief
+                copy.detail=view.text..((t.text or ""):match("\n.*") or "")
+                if r.note==t.text then copy.note=copy.detail end
+                report[slot]=copy
+            end
+        end
+    end
     if moleDlc==nil and scan then moleDlc=scan.moleDlc end
     if moleDlc==nil and settings then moleDlc=settings.moleDlc end
     return report,setmetatable({buildUnavailable=busy,moleDlc=moleDlc,buildBodies=bodies},{__index=p})
@@ -186,15 +219,17 @@ end
 
 -- Track exact upgrades separately from the floor of an evolution family.
 -- A lower tier counts for reserves, but is never a finished build talent.
-local function request(scan,slot,item,busy,bag,cache)
-    local job={slot=slot,item=item,offers={},steps={},needs={},sources={},talents={},best=-1,combined=0}
+local function request(scan,slot,item,busy,bag,cache,finishing,progress)
+    local job={slot=slot,item=item,offers={},steps={},needs={},sources={},talents={},best=-1,combined=0,
+        finishing=finishing}
     local queue,available,free={},{},{}
     local ctx=scan.input.parentContext
     job.policy=ctx.policy
     local innate=scan.db.species[item.species].innate
     if innate then available[innate]=true end
     for _,m in ipairs(scan.raw.monsters) do
-        if not busy[m.id] and not (ctx.blocked and ctx.blocked[m.id]) and safety.flags(m,ctx.policy) then
+        if not busy[m.id] and (not progress[m.id] or progress[m.id]==slot)
+            and not (ctx.blocked and ctx.blocked[m.id]) and safety.flags(m,ctx.policy) then
             free[m.id]=true
             for id in pairs(bag[m.id]) do available[id]=true end
         end
@@ -284,9 +319,9 @@ local function offer(job,edge,child,required,score,final,quality,focus,tie)
             quality=quality,focus=focus,tie=tie}
     end
     if #list>=40 and not outranks(list[#list],score,quality,focus,tie) then
-        -- A fixed body has only one edge per partner. Its caller can still
-        -- test a discarded donor for training without expanding directPlan.
-        if job.body and quality<=-10000 and quality>-math.huge then
+        -- A fixed body has at most one offer per donor. Keep alternatives
+        -- outside the ordinary shortlist for stat-gated partner changes.
+        if job.body and quality<=0 and quality>-math.huge then
             return {edge=edge,child=child,required=required,score=score,final=final,
                 quality=quality,focus=focus,tie=tie}
         end
@@ -339,6 +374,11 @@ local function onlineCost(job,a,b,required,room)
     return 8*math.max(0,last-room)+duplicates+math.max(0,other-room)
 end
 
+local function canFinish(p,slot,a,b,rank)
+    if p.builds[slot].focus then return require("build_rework").freshFits(p,slot,a,b) end
+    return not p.buildMaxPlus or select(3,priorities.enhancement(a,b,rank))==priorities.cap(rank)
+end
+
 local function consider(job,edge,child,db,bag,plan,byId)
     local a,b=edge.a,edge.b
     local item=job.item
@@ -355,12 +395,24 @@ local function consider(job,edge,child,db,bag,plan,byId)
         if id==innate or left[id] or right[id] or made and made[id] then count=count+1 end
     end
     local final=target and count==#item.skills
-    local progress=target and count>job.best and (final or count>0 or not (job.reserved or job.incoming))
+    -- Only another complete build may compete with a ready final pair.
+    -- Inheriting the right talents on a low-plus intermediate is not enough.
+    if job.finishing[a] or job.finishing[b] then
+        if not final or not canFinish(job.policy,job.slot,byId[a],byId[b],child.rank) then return end
+        job.direct=true
+    end
+    -- The best free donor can already carry every requested talent.
+    -- Its presence is not a completion proof. Finished slots were removed
+    -- before collection, so still evaluate native full matches.
+    local progress=final or target and count>job.best and (count>0 or not (job.reserved or job.incoming))
     local merge=not job.missingSkills and count>math.max(job.combined,1)
     local fresh,depth
     if not (progress or merge) then
-        -- Never sacrifice a partial build just to transfer one of its talents.
-        if byId[a].kind==item.species or byId[b].kind==item.species then return end
+        -- A partial body can be the only carrier of a fusion ingredient.
+        -- Keep its species and every finished tree when upgrading that
+        -- ingredient in place. Never spend it solely to move a talent.
+        local retained=byId[a].kind==item.species or byId[b].kind==item.species
+        if retained and not target then return end
         local function check(id)
             if job.preparable and not job.preparable[id] then return end
             local d=job.needs[id]
@@ -368,7 +420,7 @@ local function consider(job,edge,child,db,bag,plan,byId)
         end
         check(innate)
         if made then for id in pairs(made) do check(id) end end
-        if not fresh then return end
+        if not fresh or retained and not (made and made[fresh]) then return end
     elseif not target and (byId[a].kind==item.species or byId[b].kind==item.species) then return end
     local required={}
     for _,id in ipairs(item.skills) do
@@ -402,10 +454,12 @@ local function consider(job,edge,child,db,bag,plan,byId)
         if job.lastEdge~=edge or job.lastFinal~=final then
             job.lastEdge,job.lastFinal=edge,final
             job.ancestry=peak.predict(item,byId[a],byId[b],job.families) or -1
+            job.side=item.secondary and require("build_dual").predict(item,byId[a],byId[b],job.families) or 0
             local interim=not final or job.ancestry<peak.goalScore(item,job.families) or after~=priorities.cap(child.rank)
-            job.quality,job.focus=peak.quality(item,byId[a],byId[b],job.policy,job.slot,interim)
+                or item.secondary and not require("build_dual").canPair(item,byId[a],byId[b],job.families)
+            job.quality,job.focus=peak.offerQuality(item,byId[a],byId[b],job.policy,job.slot,interim)
         end
-        if final then value=value+job.ancestry*120000 end
+        if final then value=value+job.ancestry*120000+job.side*1000 end
         offer(job,edge,child,required,value,final,job.quality,job.focus,tie)
     else
         offer(job,edge,child,required,value+tie,final)
@@ -456,7 +510,7 @@ local function collect(scan,jobs,busy,bag,parents,protected)
                 if evolve and not plans then plans=scan.index:options(parents(scan,e.a,e.b)) end
                 for _,child in ipairs(e.children) do
                     local target=child.species==job.item.species
-                    if target then job.direct=true end
+                    if target and not job.finishing[e.a] and not job.finishing[e.b] then job.direct=true end
                     local innate=db.species[child.species].innate
                     if target or evolve or a and b or job.needs[innate] then
                         if evolve and plans then
@@ -534,7 +588,7 @@ local function result(scan,row)
     local db=scan.db
     local p=scan.input.parentContext.policy
     local a,b=scan.byId[row.a],scan.byId[row.b]
-    local report={pair={a=a.id,b=b.id,species=row.species,required=row.buildRequired,final=row.buildFinal},
+    local report={pair={a=a.id,b=b.id,species=row.species,required=row.buildRequired,final=row.buildFinal,seedStep=row.seedStep},
         status=row.buildFinal and tr("本批可完成","Ready this batch") or tr("本批准备材料","Preparing materials"),
         detail=name(db.species,a.kind).." × "..name(db.species,b.kind).." → "..name(db.species,row.species)}
     if row.buildFinal and p.buildCaps and p.buildCaps[row.buildSlot] then
@@ -550,15 +604,21 @@ local function result(scan,row)
         if goal.focus then
             local score=peak.predict(goal,a,b,p.buildFamilies)
             local target=peak.goalScore(goal,p.buildFamilies)
-            local staging=score and score<target and report.enhancing
+            local side=goal.secondary and require("build_dual")
+            local staging=score and (score<target or side and not side.canPair(goal,a,b,p.buildFamilies)) and report.enhancing
             report.status=staging and require("build_peak_text")()[10] or peak.preview()
             report.short=require("build_peak_text")()[staging and 10 or 11]
             report.detail=report.detail.."\n"..require("build_peak_text")()[6].." "..(score or "?").."/"..target
-            if goal.rework then
+            if side then
+                report.detail=report.detail.." · "..side.label(goal.secondary).." "..
+                    (side.predict(goal,a,b,p.buildFamilies) or "?").."/"..(side.target(goal,p.buildFamilies) or "?")
+            end
+            if goal.rework or stages(p,goal) then
                 local step=require("build_condition").progress(p,row.buildSlot,a,b)
                 if step then
                     local strategy=require("build_strategy")
                     report.progress=step
+                    report.body=a.kind==goal.species and a.id or b.kind==goal.species and b.id or nil
                     report.status,report.short=strategy.words()[1],strategy.words()[1]
                     report.detail=report.detail.."\n"..strategy.step(step)
                 end
@@ -683,10 +743,10 @@ local function canResume(scan,job,pair)
     return false
 end
 
--- Compare a fresh birth only with an unfinished, verified rebuild. This
--- is a suggestion, never a pin. The live policy still requires the named
--- original until a separate user action changes the slot and rescans.
-local function freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify)
+-- Compare a fresh birth only with a verified rebuild. An equally ready
+-- original wins ties. Roster previews without live identities can only
+-- suggest another pair, never authorize it for execution.
+local function freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify,holds)
     local input=scan.input
     local context=input.parentContext
     local p=context.policy
@@ -694,21 +754,26 @@ local function freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify)
     local report=scan.buildReport[slot]
     if not (report and cap and spec.focus and p.buildMaxPlus
         and rework.matches(spec,p.buildBodies and p.buildBodies[slot])) then return end
-    local budget=require("build_seed_mode")
-    local mode=budget.mode(p)
-    local goal=peak.goalScore(spec,p.buildFamilies)
+    local original=p.buildBodies[slot]
+    -- The previous birth may be waiting for an explicit relink. Even if
+    -- neither proposed parent is locked, do not repeat that slot's birth.
+    if (p.blockedParents and p.blockedParents[original.id])
+        or (context.blocked and context.blocked[original.id]) then return end
+    local live=scan.raw.nativeRoster and scan.raw.pairSession and original.pairIdentity
     local function fits(a,b)
-        if select(3,priorities.enhancement(a,b,cap.rank))~=cap.cap
-            or (peak.predict(spec,a,b,p.buildFamilies) or -1)<goal then return false end
-        if mode=="ignore" then return true end
-        local total,count,largest=require("build_inheritance").cost(spec,a,b,p,slot)
-        return total and budget.accepts(mode,count,largest)
+        return rework.freshFits(p,slot,a,b)
     end
     local pair=report.pair
     if pair and pair.final and not report.progress and fits(scan.byId[pair.a],scan.byId[pair.b]) then return end
+    local usable=require("reserve_materials").usableForBuild
     local function free(id)
-        return not (busy[id] or info.held[id] or assigned[id] or p.buildAnchors[id] or p.buildLocks[id]
-            or context.blocked and context.blocked[id] or scan.claims and scan.claims[id])
+        local own=live and (report.held and report.held[id] or pair and (id==pair.a or id==pair.b))
+        if own then
+            for n,ids in pairs(holds) do if n~=slot and ids[id] then return false end end
+        end
+        return not ((not own and (busy[id] or info.held[id])) or assigned[id] or p.buildAnchors[id] or p.buildLocks[id]
+            or context.blocked and context.blocked[id])
+            and usable(scan.byId[id],scan.claims and scan.claims[id])
     end
     local innate=scan.db.species[spec.species].innate
     local required={}
@@ -731,20 +796,33 @@ local function freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify)
         if row.buildSlot~=slot then trial[#trial+1]=row end
     end
     if input.maxPairs and #trial>=input.maxPairs then return end
-    local function check(e,child)
+    local function check(e,child,step)
         if not preview then
-            -- Re-bind an isolated policy exactly as a new build, retaining
-            -- the excluded copy and all other slots' reservations.
+            -- Probe against an isolated policy. A live proposal retains
+            -- its verified archive anchor until the replacement is born.
             local fresh=safety.copy(p)
             if not fresh then return end
-            fresh.builds[slot].fresh,fresh.builds[slot].rework=spec.rework,nil
-            safety.bindBuilds(fresh,scan.raw.monsters,scan.raw)
+            if not live then
+                fresh.builds[slot].fresh,fresh.builds[slot].rework,fresh.builds[slot].reworkBest,fresh.builds[slot].reworkMiss=spec.rework,nil,nil,nil
+                safety.bindBuilds(fresh,scan.raw.monsters,scan.raw)
+            end
             local filter=setmetatable({policy=fresh},{__index=context})
             local snapshot=setmetatable({parentContext=filter},{__index=input})
             preview=setmetatable({input=snapshot,policy=fresh},{__index=scan})
         end
-        trial[#trial+1]={a=e.a,b=e.b,species=child.species,name=child.name,rank=child.rank,
+        local proposal
+        if live then
+            if not (context.originalById[e.a].pairIdentity and context.originalById[e.b].pairIdentity) then return end
+            proposal={a=e.a,b=e.b,original=original.id,token=spec.rework,session=scan.raw.pairSession,
+                first=context.originalById[e.a].pairIdentity,second=context.originalById[e.b].pairIdentity,
+                anchor=original.pairIdentity}
+            if step then proposal.improving,proposal.before,proposal.after=true,step.before,step.after end
+            preview.policy.autoFresh=preview.policy.autoFresh or {}
+            preview.policy.autoFresh[slot]=proposal
+        end
+        local planned={a=e.a,b=e.b,species=child.species,name=child.name,rank=child.rank,
             buildSlot=slot,buildTarget=spec.species,buildRequired=required,buildFinal=true}
+        trial[#trial+1]=planned
         local restore=input.savePreviews()
         local checked=verify(preview,trial)
         restore()
@@ -752,24 +830,59 @@ local function freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify)
         trial[#trial]=nil
         if ok then
             for _,row in ipairs(checked) do
-                if row.buildSlot==slot and not row.buildReserveLoss then return {a=e.a,b=e.b} end
+                if row.buildSlot==slot and not row.buildReserveLoss then
+                    if proposal then planned.scoredEdge=e end
+                    return {a=e.a,b=e.b},proposal,planned
+                end
             end
         end
     end
+    local ready,improving={},{}
+    local c=report.condition
+    local limit=report.progress and report.progress.after or c and c.improving and c.trainedCost
+    if not limit and not (c and not c.blocked or report.training and next(report.training) or pair and pair.final) then limit=math.huge end
     for i,e in ipairs(input.pairs) do
         if i%128==0 then input.pulse() end
         if not (e.routeOnly or e.buildCandidate or e.buildSlot) and free(e.a) and free(e.b) then
             for _,child in ipairs(e.children) do
                 if child.species==spec.species then
                     local a,b=scan.byId[e.a],scan.byId[e.b]
-                    if fits(a,b) and safety.pair(a,b,p,context.quota) and talents(e) then
-                        local alternative=check(e,child)
-                        if alternative then return alternative end
+                    local final,seeds,fit=fits(a,b)
+                    if (final or live and limit) and safety.pair(a,b,p,context.quota) and talents(e) then
+                        if final then
+                            ready[#ready+1]={e=e,child=child,seeds=seeds or 0,fit=fit or 0,index=i}
+                        else
+                            local step=require("build_condition").freshProgress(p,slot,original,a,b)
+                            if step and step.after<limit then
+                                improving[#improving+1]={e=e,child=child,step=step,fit=fit or 0,index=i}
+                            end
+                        end
                     end
                     break
                 end
             end
         end
+    end
+    -- Rank before native verification. A rejected winner must not
+    -- prevent the next eligible pair from being checked.
+    table.sort(ready,function(x,y)
+        if x.seeds~=y.seeds then return x.seeds<y.seeds end
+        if x.fit~=y.fit then return x.fit<y.fit end
+        return x.index<y.index
+    end)
+    for i,candidate in ipairs(ready) do
+        if i%128==0 then input.pulse() end
+        local alt,pin,row=check(candidate.e,candidate.child)
+        if alt then return alt,pin,row end
+    end
+    table.sort(improving,function(x,y)
+        if x.step.after~=y.step.after then return x.step.after<y.step.after end
+        if x.fit~=y.fit then return x.fit<y.fit end
+        return x.index<y.index
+    end)
+    for _,offer in ipairs(improving) do
+        local alt,pin,row=check(offer.e,offer.child,offer.step)
+        if alt then return alt,pin,row end
     end
 end
 
@@ -800,7 +913,49 @@ function M.plan(scan,parents,verify)
         job.missingSkills,job.missingSources,job.preparable,job.keep=
             skillGate.check(job.item,scan.db,scan.index,scan.raw,offered,skillCache)
     end
+    -- Resolve guidance after all slot swaps and route assignments. Do not
+    -- let an obsolete blocked trial reserve stock in a different build.
+    local function guided()
+        for slot=1,4 do
+            local report=scan.buildReport[slot]
+            if report and not scan.resume and not scan.onlyPairs and (report.condition and report.condition.blocked
+                or builds[slot] and builds[slot].rework and report.body and not report.pair and not report.cross
+                and not report.reworkPaused and not report.finished and not report.pendingDex) then
+                require("build_materials").apply(scan,slot,info,busy,verify,add,result)
+            end
+        end
+        return info
+    end
+    -- A selected entry already pinned for its first birth can itself
+    -- satisfy a build. Only the next live roster proves its talents. Defer
+    -- this species, not independent slots or unrelated intermediate births.
+    local registering={}
+    for _,row in ipairs(info.rows) do
+        if row.wantedFinal and not scan.raw.registered[row.species] then registering[row.species]=true end
+    end
+    -- Share one assignment across direct crosses, recipe branches and
+    -- restricted recovery. A reserved body stays available to its owner.
+    info.progress=require("build_seed_steps").progress(context.policy,scan.raw,busy,context.blocked,done,registering,scan.db,input.pulse)
+    -- A candidate final cross may fall back to a training branch. Reserve
+    -- its ingredients before the next slot chooses from the roster, while
+    -- keeping them available to the original slot's own final check.
+    local function reserveFallback(slot)
+        local held=scan.buildFallback and scan.buildFallback[slot]
+        for uid in pairs(held or {}) do info.progress[uid]=slot end
+    end
     if scan.resume then
+        local p=context.policy
+        if scan.raw.nativeRoster and scan.raw.pairSession and p.buildMaxPlus
+            and (p.buildSeedMode=="best" or p.buildSeedMode=="strict") then
+            for slot=1,4 do
+                local goal=builds[slot]
+                if goal and not done[slot] and not registering[goal.species]
+                    and not (p.buildPending and p.buildPending[slot]) and not require("build_seed_mode").bound(p,slot) then
+                    require("build_seed_steps").fallback(scan,slot,info,busy)
+                    reserveFallback(slot)
+                end
+            end
+        end
         scan.buildReport={}
         for _,pair in ipairs(scan.onlyPairs or {}) do
             if pair.buildSlot and builds[pair.buildSlot] then
@@ -809,13 +964,18 @@ function M.plan(scan,parents,verify)
                 for _,e in ipairs(scan.buildExtras or {}) do
                     if e.buildSlot==pair.buildSlot and e.a==pair[1] and e.b==pair[2] then
                         local child=e.children[1]
-                        if child and child.species==pair.species and not busy[e.a] and not busy[e.b] and canResume(scan,job,pair) then
+                        local owners=info.progress
+                        if child and child.species==pair.species and not busy[e.a] and not busy[e.b]
+                            and not (owners[e.a] and owners[e.a]~=pair.buildSlot
+                                or owners[e.b] and owners[e.b]~=pair.buildSlot) and canResume(scan,job,pair) then
                             local row={a=e.a,b=e.b,species=child.species,name=child.name,rank=child.rank,buildSlot=pair.buildSlot,
                                 buildTarget=builds[pair.buildSlot].species,buildFinal=pair.buildFinal,
-                                buildRequired=pair.buildRequired,scoredEdge=e}
+                                buildRequired=pair.buildRequired,scoredEdge=e,seedStep=pair.seedStep}
                             local train=row.buildFinal and require("build_condition").assess(context.policy,
                                 pair.buildSlot,scan.byId[e.a],scan.byId[e.b],scan.db)
                             if train then
+                                local body=context.policy.buildBodies and context.policy.buildBodies[pair.buildSlot]
+                                if body and (body.id==e.a or body.id==e.b) then train.body=body.id end
                                 train.held={[e.a]=true,[e.b]=true}
                                 busy[e.a],busy[e.b]=true,true
                                 scan.buildReport[pair.buildSlot]=train
@@ -832,26 +992,43 @@ function M.plan(scan,parents,verify)
                 info.held[pair[1]],info.held[pair[2]]=true,true
             end
         end
-        return info
-    end
-    -- A selected entry already pinned for its first birth can itself
-    -- satisfy a build. Only the next live roster proves its talents. Defer
-    -- this species, not independent slots or unrelated intermediate births.
-    local registering={}
-    for _,row in ipairs(info.rows) do
-        if row.wantedFinal and not scan.raw.registered[row.species] then registering[row.species]=true end
+        return guided()
     end
     local jobs,bag,deferred={},profile(scan),false
     scan.buildReport={}
+    -- A necessary-condition failure covers every parent on this exact
+    -- goal. A rejected pair alone must never suppress the remaining search.
+    local seeds=require("build_seed_mode")
+    for slot=1,4 do
+        local uid=context.policy.buildPending and context.policy.buildPending[slot]
+        if uid then
+            busy[uid],done[slot]=true,true
+            scan.buildReport[slot]=pendingBudget(uid)
+        elseif not done[slot] and seeds.bound(context.policy,slot) then
+            done[slot]=true
+            scan.buildReport[slot]=seeds.terminal()
+        end
+    end
+    if context.policy.buildSeedMode=="best" or context.policy.buildSeedMode=="strict" then
+        info.finalists=require("build_seed_steps").finalists(scan,done,busy,registering,info.rows,verify,info.progress)
+        for slot=1,4 do
+            local goal=builds[slot]
+            if goal and not done[slot] and not registering[goal.species] and require("build_seed_band").reference(context.policy,slot) then
+                if require("build_seed_steps").apply(scan,slot,info,busy,verify,add,result) then
+                    deferred,done[slot]=true,true
+                else reserveFallback(slot) end
+            end
+        end
+    end
     local upgrades,bySlot,replacements={},{},{}
     for uid,slot in pairs(context.policy.buildAnchors or {}) do
         local m,b=scan.byId[uid],builds[slot]
-        local blocked=context.blocked and context.blocked[uid]
-        if m and b then
+        local blocked=context.blocked and context.blocked[uid] or context.policy.blockedParents and context.policy.blockedParents[uid]
+        if m and b and not done[slot] then
             scan.buildReport[slot]=enhancementStatus(context.policy,m,slot,blocked)
             local c=peak.check(context.policy,slot,m)
             if c and c.breed and not c.reworking and not c.direct and context.policy.buildMaxPlus then replacements[slot]=m end
-            if not busy[uid] and not blocked and safety.anchorEligible(m,context.policy) then
+            if not b.bridgeKind and not busy[uid] and not blocked and safety.anchorEligible(m,context.policy) then
                 local job={slot=slot,item=b,body=m,offers={},required={}}
                 for _,id in ipairs(b.skills) do job.required[id]=true end
                 upgrades[#upgrades+1],bySlot[slot]=job,job
@@ -864,18 +1041,51 @@ function M.plan(scan,parents,verify)
     -- set (which also contains Monsterpedia locks and scheduled parents).
     local holds={}
     local assigned={}
+    -- A failed seed estimate is evidence only. Retain a possible talent
+    -- donor until the body can supply every requested tree at birth. Live
+    -- recipes and return branches can still reclaim a comparison mate.
+    local function comparisonOnly(slot,report)
+        local c=report and report.condition
+        local body=report and report.body
+        if not (c and c.blocked and c.cost and body and bag[body]) then return end
+        local spec=builds[slot]
+        local innate=scan.db.species[spec.species].innate
+        for _,id in ipairs(spec.skills) do
+            if id~=innate and not bag[body][id] then return end
+        end
+        if c.a==body then return c.b end
+        if c.b==body then return c.a end
+    end
     local function hold(job,uid)
-        if assigned[uid] and assigned[uid]~=job.slot then return end
-        info.held[uid]=true
+        local owner=info.progress[uid] or assigned[uid]
+        if owner and owner~=job.slot then return end
         local slot=job.slot
         holds[slot]=holds[slot] or {}
+        if uid==comparisonOnly(slot,scan.buildReport[slot]) then return end
+        info.held[uid]=true
         holds[slot][uid]=true
     end
     local function rememberLevels(slot,body,mate,levels)
-        levels=require("build_condition").levels(context.policy,slot,body,mate,scan.db,levels)
+        local assess=require("build_condition")
+        local condition
+        levels,condition=assess.levels(context.policy,slot,body,mate,scan.db,levels)
+        local report=scan.buildReport[slot]
+        if condition and condition.blocked and body.id and report and report.body==body.id and not report.pair then
+            local blocked=assess.assess(context.policy,slot,body,mate,scan.db)
+            for k,v in pairs(blocked) do report[k]=v end
+            report.estimatedLevels=nil
+            return
+        end
         if levels and (levels[1]>(context.policy.minLevel or 10) or levels[2]>(context.policy.minLevel or 10)) then
             local r=scan.buildReport[slot]
             r.training={[body.id or ""]=levels[1],[mate.id]=levels[2]}
+            local minimum=context.policy.minLevel or 10
+            if body.id and body.level and body.level<minimum and levels[1]>minimum and r.note
+                and r.note==tr("需练到 %d 级","Train to level %d"):format(minimum)
+                and r.detail:sub(-#r.note-1)=="\n"..r.note then
+                -- Replace the generic gate with the actual checkpoint.
+                r.detail,r.note=r.detail:sub(1,-#r.note-2),nil
+            end
             if levels.estimated then
                 r.estimatedLevels={[body.id or ""]=levels.estimated[1],[mate.id]=levels.estimated[2]}
             end
@@ -889,7 +1099,7 @@ function M.plan(scan,parents,verify)
             local spec,report=builds[slot],scan.buildReport[slot]
             local body=p.buildBodies and p.buildBodies[slot]
             local row=report and (report.pair or report.condition)
-            if p.buildMaxPlus and spec and spec.focus and report and not report.missingSkills
+            if p.buildMaxPlus and spec and spec.focus and not spec.bridgeKind and report and not report.missingSkills and not report.seedLimit and not report.seedRoute
                 and (not holds[slot] or report.condition) then
                 local projected=row and (row.final or report.condition)
                 if projected then
@@ -897,11 +1107,13 @@ function M.plan(scan,parents,verify)
                     local score=peak.predict(spec,a,d,p.buildFamilies)
                     local cap=p.buildCaps and p.buildCaps[slot]
                     local _,_,plus=priorities.enhancement(a,d,cap and cap.rank)
-                    body=score and (score<peak.goalScore(spec,p.buildFamilies) or plus and plus<cap.cap) and
+                    body=score and (score<peak.goalScore(spec,p.buildFamilies) or plus and plus<cap.cap
+                        or spec.secondary and not require("build_dual").canPair(spec,a,d,p.buildFamilies)) and
                         {kind=spec.species,parents={a.kind,d.kind},plus=plus,level=1} or nil
                 elseif body then
                     local check=peak.check(p,slot,body)
-                    if row or not check.breed or not check.direct then body=nil end
+                    if row or not check.breed or not check.direct or (context.blocked and context.blocked[body.id])
+                        or (p.blockedParents and p.blockedParents[body.id]) then body=nil end
                 end
                 if body and (not projected or peak.branch(spec,body,p.buildFamilies)) then
                     local available={}
@@ -954,12 +1166,85 @@ function M.plan(scan,parents,verify)
         end
         for slot=1,4 do
             local spec,report=builds[slot],scan.buildReport[slot]
-            if spec and spec.rework and report and not registering[spec.species] then
-                report.freshAlternative=freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify)
+            if spec and spec.rework and not spec.bridgeKind and report and not registering[spec.species] then
+                local alt,pin,planned=freshAlternative(scan,slot,info,busy,assigned,bag,parents,verify,holds)
+                if pin then
+                    -- Swap only this slot's proposal. Do not change the saved
+                    -- settings, consume its anchor, or remove any other lock.
+                    for i,row in ipairs(info.rows) do
+                        if row.buildSlot==slot then
+                            busy[row.a],busy[row.b]=nil,nil
+                            table.remove(info.rows,i)
+                            break
+                        end
+                    end
+                    for id in pairs(report.held or {}) do
+                        local shared=false
+                        for n,ids in pairs(holds) do if n~=slot and ids[id] then shared=true end end
+                        if not shared then busy[id],info.held[id]=nil,nil end
+                    end
+                    holds[slot]=nil
+                    busy[pin.original]=true
+                    p.autoFresh=p.autoFresh or {}
+                    p.autoFresh[slot]=pin
+                    add(planned)
+                    local nextReport=result(scan,planned)
+                    nextReport.autoFresh,nextReport.body=true,pin.original
+                    local words=require("build_strategy").words()
+                    nextReport.short,nextReport.status=words[4],words[6]
+                    if pin.improving then
+                        local actions=require("build_strategy").actions()
+                        nextReport.progress={before=pin.before,after=pin.after}
+                        nextReport.short,nextReport.status=actions[5],actions[5]
+                        nextReport.detail=actions[6].."\n"..words[2]:format(pin.before,pin.after).."\n"..nextReport.detail
+                    else
+                        nextReport.detail=words[5].."\n"..nextReport.detail
+                    end
+                    scan.buildReport[slot]=nextReport
+                else
+                    report.freshAlternative=alt
+                end
             end
         end
-        return info
+        for slot=1,4 do
+            local spec=builds[slot]
+            if spec and spec.rework and not registering[spec.species] then
+                require("bridge_plan").select(scan,slot,info,busy,assigned,holds,add,verify)
+            end
+        end
+        -- A free body may take a shorter route through another species.
+        -- Its next scan starts from the actual offspring, like any other
+        -- new build. A locked copy is never a candidate or a fallback.
+        for _,job in ipairs(jobs) do
+            if job.item.fresh and job.base and not registering[job.item.species] then
+                require("bridge_plan").select(scan,job.slot,info,busy,assigned,holds,add,verify,job.base)
+            end
+        end
+        return guided()
     end
+    -- A trained finisher is already committed to an eligible upgrade.
+    -- Keep it out of other slots' talent requests, partial bodies and
+    -- waiting lists. Only borrow free IDs for this pass, never clear a
+    -- Monsterpedia hold, scheduled parent or body when returning them.
+    local finishing={}
+    for uid,slot in pairs(info.finalists or {}) do
+        if bySlot[slot] and not busy[uid] and not info.held[uid] then
+            finishing[uid]=slot
+        end
+    end
+    info.finalists=nil
+    local function preparing(on)
+        for uid in pairs(finishing) do
+            if on and not busy[uid] then busy[uid]=finishing
+            elseif not on and busy[uid]==finishing then busy[uid]=nil end
+        end
+    end
+    -- Independent replacements also score talent combinations. Use the
+    -- same scan-local reservations for every job, including late searches.
+    local function slotRequest(slot)
+        return request(scan,slot,builds[slot],busy,bag,skillCache,finishing,info.progress)
+    end
+    preparing(true)
     for slot=1,4 do
         local b=builds[slot]
         if b and not b.rework and not done[slot] then
@@ -967,9 +1252,9 @@ function M.plan(scan,parents,verify)
             for _,id in ipairs(b.skills) do valid=valid and roster.talent(scan.db,id) end
             if valid and registering[b.species] then
                 deferred=true
-                waiting(scan,request(scan,slot,b,busy,bag,skillCache),hold,busy)
+                waiting(scan,slotRequest(slot),hold,busy)
                 scan.buildReport[slot]=dexFirst()
-            elseif valid then jobs[#jobs+1]=request(scan,slot,b,busy,bag,skillCache)
+            elseif valid then jobs[#jobs+1]=slotRequest(slot)
             else scan.buildReport[slot]={needsScan=true,status=tr("待扫描","Scan needed"),
                 detail=tr("制作方案已变化，请重新搜索。","The build changed. Search again.")} end
         end
@@ -980,7 +1265,7 @@ function M.plan(scan,parents,verify)
         for _,job in ipairs(jobs) do
             if not job.row then items[job.slot]=job.item end
         end
-        local chosen=partialBodies(items,scan.raw,context.policy,busy,context.blocked)
+        local chosen=partialBodies(items,scan.raw,context.policy,busy,context.blocked,info.progress)
         assigned={}
         for _,job in ipairs(jobs) do
             if not job.row then
@@ -997,6 +1282,7 @@ function M.plan(scan,parents,verify)
     end
     distribute()
     local protected={}
+    for uid,slot in pairs(info.progress) do protected[uid]=slot end
     for _,job in ipairs(jobs) do
         checkSkills(job)
         if job.missingSkills then
@@ -1014,6 +1300,7 @@ function M.plan(scan,parents,verify)
             end
         end
     end
+    preparing(false)
     local online=collect(scan,jobs,busy,bag,parents,protected)
     local availability=require("build_availability")
     local inventory=availability.snapshot(scan.raw)
@@ -1031,7 +1318,7 @@ function M.plan(scan,parents,verify)
     -- Young partners are absent from that offer list. If one has a viable
     -- branch, reserve it for training only. It must pass a fresh scan before
     -- becoming an executable pair.
-    local function waitForYoung(job,alreadyImproving)
+    local function waitForYoung(job,alreadyImproving,remaining)
         local p,body=context.policy,job.body
         if not body or not peak.complement(job.item,body,p.buildFamilies) then return end
         local available={}
@@ -1046,10 +1333,11 @@ function M.plan(scan,parents,verify)
         local selected,_,direct,_,levels=peak.sources(job.item,body,p.buildFamilies,available,p,job.slot,scan.db)
         if not direct then return end
         local mate=selected[1]
-        -- An improving generation is useful when the checked mate is
-        -- blocked. Only displace another improvement for a final solution.
-        local stage=require("build_condition").trainingStage(p,job.slot,body,mate,scan.db)
-        if stage>=(alreadyImproving and 1 or 2) then return end
+        -- Keep an equally good verified pair. Switch to a younger branch
+        -- only for a final solution or a strictly better measured forecast.
+        local stage,projected=require("build_condition").trainingStage(p,job.slot,body,mate,scan.db)
+        if stage==2 or stage==1 and alreadyImproving and
+            (not projected or not remaining or projected>=remaining) then return end
         hold(job,mate.id)
         rememberLevels(job.slot,body,mate,levels)
         busy[body.id]=true
@@ -1058,9 +1346,11 @@ function M.plan(scan,parents,verify)
     local function attempt(job,suggestion)
         local edge,child=suggestion.edge,suggestion.child
         if busy[edge.a] or busy[edge.b] or edge.routeOnly or input.maxPairs and #info.rows>=input.maxPairs then return end
+        if suggestion.final and not suggestion.seedStep and require("build_cycle").repeats(
+            scan.raw,context.policy,job.slot,scan.byId[edge.a],scan.byId[edge.b]) then return end
         local row={a=edge.a,b=edge.b,species=child.species,name=child.name,rank=child.rank,
             buildSlot=job.slot,buildTarget=job.item.species,buildRequired=suggestion.required,
-            buildFinal=suggestion.final or false}
+            buildFinal=suggestion.final or false,seedStep=suggestion.seedStep}
         local trial={table.unpack(info.rows)}
         trial[#trial+1]=row
         local restore=input.savePreviews()
@@ -1072,15 +1362,30 @@ function M.plan(scan,parents,verify)
         if row.buildFinal and job.item.focus then
             local train=require("build_condition").assess(context.policy,job.slot,
                 scan.byId[row.a],scan.byId[row.b],scan.db)
-            local interim=job.item.rework and (train and train.condition.improving
+            local interim=(job.item.rework or stages(context.policy,job.item)) and (train and train.condition.improving
                 or not train and suggestion.stage==1)
-            if (interim or train and train.condition.blocked) and waitForYoung(job,interim) then
+            if (interim or train and train.condition.blocked) and waitForYoung(job,interim,train and suggestion.remaining) then
                 job.row=row
                 return true
+            end
+            -- A guaranteed talent consolidation is a material step. This
+            -- is only allowed when neither parent is already a carrier.
+            -- Never use a rejected final price to repeat a finished skill set.
+            if train and train.condition.blocked and scan.raw.nativeRoster and scan.raw.pairSession
+                and not job.body and not job.item.rework
+                and require("build_seed_band").reference(context.policy,job.slot)
+                and require("build_seed_steps").consolidates(job.item,scan.byId[row.a],scan.byId[row.b]) then
+                row.buildFinal=false
+                local undo=input.savePreviews()
+                local prepared=verify(scan,trial)
+                undo()
+                if prepared and #prepared==#trial then train=nil else row.buildFinal=true end
             end
             if train then
                 if job.body then train.body=job.body.id end
                 holds[job.slot]={[row.a]=true,[row.b]=true}
+                local mate=comparisonOnly(job.slot,train)
+                if mate then holds[job.slot][mate]=nil end
                 for uid in pairs(holds[job.slot]) do info.held[uid],busy[uid]=true,true end
                 scan.buildReport[job.slot],job.row=train,row
                 return true
@@ -1091,6 +1396,36 @@ function M.plan(scan,parents,verify)
         job.row=row
         scan.buildReport[job.slot]=result(scan,row)
         return true
+    end
+    -- Rank a checked final cross as reachable, improving, or blocked.
+    -- The native trial and live assessment still gate any executable row.
+    local function stage(job,candidate)
+        if candidate.stage then return candidate.stage end
+        if candidate.quality>-10000 then return 0 end
+        local e=candidate.edge
+        local a,b=scan.byId[e.a],scan.byId[e.b]
+        if not stages(context.policy,job.item) and candidate.quality>-math.huge and a.level==100 and b.level==100 then
+            -- No levels remain. Reuse the six-stat score for legacy locks.
+            candidate.stage=2
+            if job.item.rework and job.body then
+                if not job.baseline then
+                    local prior,estimate,best,miss=require("build_growth").reworkTarget(job.body,context.policy,job.slot)
+                    job.baseline=prior and not estimate and math.min(best,miss or math.huge) or 0
+                end
+                candidate.remaining=-candidate.quality-10000
+                if candidate.remaining<job.baseline then candidate.stage=1 end
+            end
+        else
+            local t=require("build_condition").assess(context.policy,job.slot,a,b,scan.db)
+            candidate.stage=t and t.condition.blocked and 2 or
+                (t and t.condition.improving or not t and (job.item.rework or stages(context.policy,job.item))) and 1 or 0
+            if candidate.stage==1 then
+                candidate.preparing=t and true or nil
+                local progress=not t and stages(context.policy,job.item) and require("build_condition").progress(context.policy,job.slot,a,b)
+                candidate.remaining=t and t.condition.trainedCost or progress and progress.after or -candidate.quality-10000
+            end
+        end
+        return candidate.stage
     end
     -- Give the least flexible slot first choice, and always attempt all
     -- immediately completable slots before consuming a parent for preparation.
@@ -1103,7 +1438,14 @@ function M.plan(scan,parents,verify)
         for _,job in ipairs(list) do
             job.rejected={}
             local extra=job.offers.within
-            if extra and context.policy.buildSeedMode and context.policy.buildSeedMode~="ignore" then
+            if job.trainingFallbacks then
+                -- A fixed body has a linear number of donors. Retain the
+                -- tail even after a higher-rated native offer is rejected.
+                table.sort(job.trainingFallbacks,function(a,b)
+                    return outranks(b,a.score,a.quality,a.focus,a.tie)
+                end)
+                for _,o in ipairs(job.trainingFallbacks) do job.offers[#job.offers+1]=o end
+            elseif extra and context.policy.buildSeedMode and context.policy.buildSeedMode~="ignore" then
                 for _,candidate in ipairs(job.offers) do
                     if candidate.edge==extra.edge then extra=nil; break end
                 end
@@ -1119,35 +1461,14 @@ function M.plan(scan,parents,verify)
             local reserved={}
             for _,choice in ipairs(plan) do
                 local e=choice.offer.edge
-                reserved[e.a],reserved[e.b]=choice.job,choice.job
+                if #plan==1 or not choice.job.body or not context.policy.buildSeedMode
+                    or choice.offer.quality==-math.huge or stage(choice.job,choice.offer)~=2 then
+                    reserved[e.a],reserved[e.b]=choice.job,choice.job
+                end
             end
             for _,choice in ipairs(plan) do
                 local job,o=choice.job,choice.offer
                 if o.quality<=-10000 and context.policy.buildSeedMode then
-                    -- 0 = final after training, 1 = improving intermediate,
-                    -- 2 = no progress. The native trial and live assess()
-                    -- still decide whether the chosen cross can proceed.
-                    local function stage(candidate)
-                        if candidate.stage then return candidate.stage end
-                        local e=candidate.edge
-                        local a,b=scan.byId[e.a],scan.byId[e.b]
-                        if candidate.quality>-math.huge and a.level==100 and b.level==100 then
-                            -- No levels remain. Compare the existing seed
-                            -- scores once per body without a training search.
-                            if job.item.rework and job.body then
-                                if not job.baseline then
-                                    local prior,estimate=require("build_growth").reworkTarget(job.body,context.policy,job.slot)
-                                    job.baseline=prior and not estimate and prior.seedTotal or 0
-                                end
-                                if -candidate.quality-10000<job.baseline then candidate.stage=1; return 1 end
-                            end
-                            return 2
-                        end
-                        local t=require("build_condition").assess(context.policy,job.slot,a,b,scan.db)
-                        candidate.stage=t and t.condition.blocked and 2 or
-                            (t and t.condition.improving or not t and job.item.rework) and 1 or 0
-                        return candidate.stage
-                    end
                     local function available(alt)
                         local e=alt.edge
                         return alt~=o and alt.final and alt.quality<=0 and not job.rejected[e]
@@ -1155,37 +1476,41 @@ function M.plan(scan,parents,verify)
                             and (not reserved[e.a] or reserved[e.a]==job)
                             and (not reserved[e.b] or reserved[e.b]==job)
                     end
-                    local current=stage(o)
-                    for _,alt in ipairs(job.offers) do
+                    local current=stage(job,o)
+                    for i,alt in ipairs(job.offers) do
+                        if i%32==0 then input.pulse() end
                         if available(alt) then
                             if alt.quality>-10000 then o,current=alt,0; break end
-                            if current>0 and stage(alt)<current then o,current=alt,stage(alt) end
-                        end
-                    end
-                    -- Only inspect overflow if every available shortlisted
-                    -- final pair would still exceed the budget after training.
-                    if current>0 and job.trainingFallbacks then
-                        local best
-                        for i,alt in ipairs(job.trainingFallbacks) do
-                            if i%32==0 then input.pulse() end
-                            if available(alt) then
-                                local better=not best or outranks(best,alt.score,alt.quality,alt.focus,alt.tie)
-                                if (better or best.stage>0) and stage(alt)<current and
-                                    (not best or alt.stage<best.stage or alt.stage==best.stage and better) then
-                                    best=alt
+                            if current>0 then
+                                local nextStage=stage(job,alt)
+                                if nextStage<current or nextStage==1 and current==1 and alt.score>=o.score
+                                    and (o.preparing and not alt.preparing or o.preparing==alt.preparing
+                                        and alt.remaining and o.remaining and alt.remaining<o.remaining) then
+                                    o,current=alt,nextStage
                                 end
                             end
                         end
-                        if best then o=best end
                     end
                 end
                 -- A failed native check must not turn the same parents into a
                 -- lesser substitute just because it would use fewer slots.
                 if not attempt(job,o) then job.rejected[o.edge]=true;break end
+                if o~=choice.offer then require("plan_diagnostics").compared(scan,job.slot,choice.offer,o) end
+            end
+        end
+        -- A projected finish can fail the game's inheritance check. Give
+        -- its retained branch one pass after all direct alternatives, with
+        -- every accepted sibling still present in the native trial.
+        if info.deferredSteps then
+            local i=1
+            local recover=require("build_seed_steps").recover
+            while i<=#list do
+                if recover(scan,list[i],info,busy,verify,add,result) then table.remove(list,i) else i=i+1 end
             end
         end
     end
     takeReady(jobs)
+    preparing(true)
     distribute()
     for _,job in ipairs(jobs) do
         if not job.missingSkills and not job.row and not job.base and not job.direct and not job.reserved and not job.incoming then
@@ -1244,6 +1569,7 @@ function M.plan(scan,parents,verify)
     -- Complete the other requested talent sets first. An enhancement may
     -- only use its own retained body and a donor still free after all holds.
     if #upgrades>0 then
+        preparing(false)
         for _,job in ipairs(upgrades) do
             job.online=online
             busy[job.body.id]=nil
@@ -1270,7 +1596,10 @@ function M.plan(scan,parents,verify)
                 local m=job.body
                 local mate=scan.byId[e.a==m.id and e.b or e.a]
                 local child=e.children[1]
-                if not busy[mate.id] and not info.held[mate.id] and child and child.species==m.kind then
+                if not busy[mate.id] and not info.held[mate.id] and child and child.species==m.kind
+                    and (not info.progress[mate.id] or info.progress[mate.id]==job.slot)
+                    and (not finishing[mate.id] or finishing[mate.id]==job.slot
+                        or canFinish(context.policy,job.slot,m,mate,child.rank)) then
                     local _,_,after=priorities.enhancement(m,mate,child.rank)
                     if peak.gain(context.policy,job.slot,m,mate,after) then
                         local loss=onlineCost(job,m.id,mate.id,job.required,3-#job.item.skills)
@@ -1280,28 +1609,30 @@ function M.plan(scan,parents,verify)
                             local map=context.policy.buildFamilies
                             local predicted=peak.predict(job.item,m,mate,map)
                             score=score+predicted*120000
+                            local dual=job.item.secondary and require("build_dual")
                             local branchNeeded=predicted<peak.goalScore(job.item,map)
+                                or dual and not dual.canPair(job.item,m,mate,map)
+                            if dual then score=score+(dual.predict(job.item,m,mate,map) or 0)*1000 end
                             if job.sibling and branchNeeded then
                                 local branch={kind=m.kind,parents={m.kind,mate.kind},plus=after}
                                 local need=peak.complement(job.item,branch,map)
                                 if job.sibling==mate or not peak.fits(need,peak.branch(job.item,job.sibling,map))
+                                    or dual and not dual.canPair(job.item,branch,job.sibling,map)
                                     or not peak.partnerLevels(context.policy,job.slot,branch,job.sibling) then
                                     score=nil
                                 end
                             end
                             if score then
                                 local interim=branchNeeded or after~=priorities.cap(child.rank)
-                                quality,focus=peak.quality(job.item,m,mate,context.policy,job.slot,interim)
+                                quality,focus=peak.offerQuality(job.item,m,mate,context.policy,job.slot,interim)
                             end
                         end
                         if score then
                             local dropped=offer(job,e,child,job.required,score,true,quality,focus,mate.plus)
-                            if dropped and dropped.quality<=-10000 and dropped.quality>-math.huge then
-                                local edge=dropped.edge
-                                if scan.byId[edge.a].level<100 or scan.byId[edge.b].level<100 then
-                                    job.trainingFallbacks=job.trainingFallbacks or {}
-                                    table.insert(job.trainingFallbacks,dropped)
-                                end
+                            if dropped and dropped.quality<=0 and dropped.quality>-math.huge and job.item.focus
+                                and context.policy.buildSeedMode and context.policy.buildSeedMode~="ignore" then
+                                job.trainingFallbacks=job.trainingFallbacks or {}
+                                table.insert(job.trainingFallbacks,dropped)
                             end
                         end
                     end
@@ -1319,6 +1650,7 @@ function M.plan(scan,parents,verify)
             if not job.row and spec.focus and peak.complement(spec,body,policy.buildFamilies) then
                 local function free(uid)
                     return not (busy[uid] or info.held[uid] or policy.buildAnchors[uid] or policy.buildLocks[uid]
+                        or info.progress[uid] and info.progress[uid]~=job.slot
                         or context.blocked and context.blocked[uid])
                 end
                 local available={}
@@ -1359,7 +1691,7 @@ function M.plan(scan,parents,verify)
         for slot=1,4 do
             local body=replacements[slot]
             if body then
-                local job=request(scan,slot,builds[slot],busy,bag)
+                local job=slotRequest(slot)
                 job.online,job.families=online,p.buildFamilies
                 local train,effort,foundation,primary
                 local ordinary,extras=#input.pairs,scan.buildExtras or {}

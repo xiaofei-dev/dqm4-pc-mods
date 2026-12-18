@@ -140,7 +140,7 @@ local function routes(db,id,g,t)
     return table.concat(lines,"\n")
 end
 
--- Pass the existing goal/reserve row or review change as the last argument.
+-- Pass the existing reserve row or review change as the last argument.
 -- A missing stock snapshot is different from a known inventory of zero.
 function H.skill(db,id,context,row)
     local title=name(db,id)

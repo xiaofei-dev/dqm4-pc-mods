@@ -17,10 +17,24 @@ local function bindParents(raw,p,route,locks)
 end
 
 function M.forecast(raw,db,settings,locks)
-    local p=assert(policy.copy(settings))
+    local p=assert(policy.forScan(settings))
+    -- A field refresh can price a recent purchase, but only a checked
+    -- arrival or F6 may use it. Keep this hint outside the solver flags.
+    if settings.monsterConsent then
+        p.fieldItemHint={size=settings.buildAutoSize~=false,nature=settings.buildAutoNature~=false}
+    end
     if settings.wantedEnabled==false then p.wantedSpecies={} end
     local targets=grammar.bindGoals(p,db,raw.registered)
     require("build_roster").setCaps(p,db)
+    -- A build priced in the field must not assume a book or size item
+    -- that the checked workshop search would no longer be able to use.
+    for _,b in pairs(p.builds or {}) do
+        if b.focus or b.rework or b.fresh then
+            p.reworkItems={}
+            require("rework_inventory").scan(p,settings,raw)
+            break
+        end
+    end
     local route={goals={},rows={},held={},scoutPolicy=p,field=true,generation=settings.generation}
     bindParents(raw,p,route,locks)
     -- Use a ready adult before a young copy of the same species. Keep
@@ -35,12 +49,13 @@ function M.forecast(raw,db,settings,locks)
     return {raw=raw,db=db,policy=p,wanted=targets,wantedRoute=route}
 end
 
-function M.sections(raw,db,targets,route,moleDlc,claims)
+function M.sections(raw,db,targets,route,moleDlc,claims,pulse)
     local settings={wantedEnabled=true,wantedSpecies=targets,moleDlc=moleDlc}
     claims=claims or {}
     local unlimited=claims.unlimited
     claims.unlimited=true
-    local guides=require("wanted_view").scouting(raw,db,settings,route,nil,nil,nil,claims)
+    local guides=require("wanted_view").scouting(raw,db,settings,route,nil,nil,nil,claims,pulse)
+    if pulse then pulse() end
     claims.unlimited=unlimited
     local groups,sections={},{}
     -- Use the same X-first target order as the workshop. Append goals
@@ -72,29 +87,39 @@ function M.sections(raw,db,targets,route,moleDlc,claims)
     -- build claims back into those Monsterpedia-only planner operations.
     if route.field or route.trackBuilds then
         require("scout_builds").append(raw,db,route.buildPolicy or route.scoutPolicy,
-            route,route.rows,claims,sections,moleDlc,route.checkedBuilds)
+            route,route.rows,claims,sections,moleDlc,route.checkedBuilds,nil,pulse)
+        if pulse then pulse() end
     end
     require("scout_talents").append(raw,db,route.buildPolicy or route.scoutPolicy,
         route.talentGoal,claims,sections,moleDlc)
     return sections
 end
 
-function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal,inventory)
+function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal,inventory,pulse,loadSpecies,carry)
     local settings=assert(prefs:read())
     local builds=next(policy.activeBuilds(settings))
     if not talentGoal and not builds and (not settings.wantedEnabled or settings.onlyTwoSkills or not settings.wantedSpecies[1]) then
+        if settings.onlyTwoSkills then return nil,require("reserve_controls").twoTreeCaption() end
         return nil,tr("请先在「怪物」页选择图鉴目标或保存毕业方案。","Choose a Monsterpedia goal or save a build on the Monsters tab first.")
     end
-    local raw=assert(inventory or require("roster").taskSnapshot())
+    local raw,token=inventory
+    if pulse then pulse() end
+    if not raw then raw,token=require("roster").taskSnapshot(pulse~=nil,pulse) end
+    assert(raw,token)
     if talentGoal and talentGoal.session~=raw.pairSession then talentGoal=nil end
-    db=db or require("catalog").speciesOnly()
+    if pulse then pulse() end
+    db=db or (loadSpecies or require("catalog").speciesOnly)()
+    if pulse then pulse() end
     local locks={}
     local search=M.forecast(raw,db,settings,locks)
+    if pulse then pulse() end
     if not talentGoal and not builds and not search.wanted[1] then return nil,tr("已选目标均已登记图鉴。","All selected goals are in the Monsterpedia.") end
     search.talentGoal,search.wantedRoute.talentGoal=talentGoal,talentGoal
     raw.pedigree=raw.pedigree or require("species_pedigree").known(raw)
     for uid in pairs(assert(reserve:inspect(raw)).held) do locks[uid]=true end
+    if pulse then pulse() end
     local history=assert(journal:inspect(raw,search.policy))
+    if pulse then pulse() end
     for uid in pairs(history.held or {}) do locks[uid]=true end
     if next(locks) then bindParents(raw,search.policy,search.wantedRoute,locks) end
     -- Check the live inventory first, before expanding a *different* recipe
@@ -103,10 +128,14 @@ function M.read(prefs,reserve,journal,db,moleDlc,checkWorkshop,talentGoal,invent
         local count=checkWorkshop(search,locks,moleDlc)
         if count then return {search=search,rows={}}, {workshopCount=count} end
     end
+    if carry then carry(search,locks) end
     local claims={}
-    local sections=M.sections(raw,db,search.wanted,search.wantedRoute,moleDlc,claims)
+    local sections=M.sections(raw,db,search.wanted,search.wantedRoute,moleDlc,claims,pulse)
     sections=require("scout_limit").sections(sections,claims)
-    return {search=search,rows={}}, {scoutClaims=claims,routeNotice={scouting=true,sections=sections}}
+    local p={search=search,rows={}}
+    local model={scoutClaims=claims,routeNotice={scouting=true,sections=sections}}
+    if pulse then return p,model,token,settings.generation end
+    return p,model
 end
 
 -- Keep every tree lock exclusive, even against a same-species upgrade.

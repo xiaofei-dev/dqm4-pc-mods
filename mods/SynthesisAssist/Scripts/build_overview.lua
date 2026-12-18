@@ -34,18 +34,6 @@ local reorder={
     de={"Verschieben","Tauschen"},fr={"Déplacer","Échanger"},
     it={"Sposta","Scambia"},es={"Mover a","Cambiar"},
 }
-local optimize={
-    ["zh-Hans"]={"优化属性","取消重做","用当前个体继续合成。确认批次后将消耗它，子代接替原位置。","重做中。当前个体只用于本槽。确认合成前可取消。"},
-    ["zh-Hant"]={"優化屬性","取消重做","用目前個體繼續合成。確認批次後會消耗它，子代接替原位置。","重做中。目前個體只用於本欄。確認合成前可取消。"},
-    en={"Optimize stats","Cancel rebuild","Use this monster as a parent. Confirming the batch consumes it and the offspring takes its place.","Rebuilding with this monster in this slot only. Cancel before confirming the batch."},
-    ja={"能力を最適化","作り直しを中止","この個体を親にします。一括配合を確定すると親は消え、子が引き継ぎます。","再育成中。この枠でのみ使います。配合の確定前なら中止できます。"},
-    ko={"능력치 최적화","재육성 취소","이 개체를 부모로 씁니다. 일괄 배합을 확정하면 부모가 사라지고 자식이 이어받습니다.","재육성 중입니다. 이 칸에서만 사용하며 확정 전까지 취소할 수 있습니다."},
-    de={"Werte optimieren","Neuzucht stoppen","Dieses Monster wird bei Bestätigung als Elternteil verbraucht. Sein Nachwuchs übernimmt den Platz.","Neuzucht nur für diesen Platz. Bis zur Bestätigung kannst du abbrechen."},
-    fr={"Optimiser","Annuler","Ce monstre servira de parent. À la confirmation, il disparaîtra et son petit prendra sa place.","Nouvelle synthèse pour cet emplacement. Annulation possible avant confirmation."},
-    it={"Ottimizza valori","Annulla","Questo mostro sarà un genitore. Alla conferma verrà consumato e il figlio prenderà il suo posto.","Nuova sintesi solo per questo slot. Puoi annullare prima di confermare."},
-    es={"Optimizar atributos","Cancelar","Este monstruo se usará como progenitor. Al confirmar desaparecerá y la cría ocupará su lugar.","Nueva síntesis solo para este puesto. Puedes cancelar antes de confirmar."},
-}
-
 function M.summary(row,item,db,result,p,plan,byId)
     local c,step=row.card,row.sections[2]
     local l=require("build_peak_text")()
@@ -53,6 +41,14 @@ function M.summary(row,item,db,result,p,plan,byId)
     local target=peak.limit(key,c.focus,c.size,c.cap,c.goalScore,peak.targetNature(c.focus))
     local view={label=step.label,text=step.text,hints=plan.hints,footnote=step.estimateNote,seedHint=plan.seedHint,batch=plan.batch,
         target=l[1][c.focus].." "..(target or "–"),nature=l[2][c.focus]}
+    if result and (result.seedLimit or result.retryNotice) then
+        view.label,view.text,view.hints=result.short,result.detail,nil
+        return view
+    end
+    if result and result.cross then
+        view.label,view.text,view.hints=result.status,result.detail,nil
+        return view
+    end
     if plan.waiting then
         -- The acquisition instructions are already in the first action.
         -- Keep the complete SP recipe on the tree's talent page.
@@ -61,8 +57,13 @@ function M.summary(row,item,db,result,p,plan,byId)
     end
     if not result then return view end
     if result.finished then
-        view.label=progress.copy()[c.trained and 2 or 1]
-        view.text=c.nextStep
+        if result.secondaryPending then
+            local w=require("build_secondary").words()
+            view.label,view.text,view.secondaryPending=w[5],w[6],true
+        else
+            view.label=progress.copy()[c.trained and 2 or 1]
+            view.text=c.nextStep
+        end
         view.locked=true
     elseif not result.condition and not result.pair and not result.needsScan and result.body and p and p.buildAnchors
         and p.buildAnchors[result.body]==row.id and p.builds and p.builds[row.id] and byId[result.body] then
@@ -100,7 +101,7 @@ function M.mount(ui,right,row,d,kit)
         return U.sized(fit(t.w,align or 2),nil,height or 19)
     end
     local browser=require("build_browser")
-    local ink=row.remaining==nil and "hint" or row.remaining==0 and "ok" or "value"
+    local ink=v.secondaryPending and "warn" or row.remaining==nil and "hint" or row.remaining==0 and "ok" or "value"
     local frame=browser.frame(ui,right,row,d,kit,row.estimate,ink)
     local labels=browser.words()
     local section=ui.state.buildSection or 1
@@ -171,6 +172,11 @@ function M.mount(ui,right,row,d,kit)
     if row.teamStatus then
         paragraph(list,require("team_equipment").describe(row.teamStatus),"value",12,4,true)
     end
+    local lineage=require("build_secondary")
+    local guide=row.teamId and lineage.guide(c)
+    if guide and (section==3 or section==1 and not (c.uid or growth)) then
+        paragraph(list,guide,"gold",12,4,true)
+    end
     local score=c.score or growth and growth.rows[c.focus].score
     local ancestry=score and score.."/"..c.goalScore or l[11]
     local enhancement=c.plus and c.cap and "+"..c.plus.."/"..c.cap or l[11]
@@ -179,8 +185,12 @@ function M.mount(ui,right,row,d,kit)
             local current=stage[1]..(c.uid and "  ·  ID "..c.uid or "")
             if section==2 then current=current.."  ·  "..l[6].." "..ancestry.."  ·  "..l[12].." "..enhancement end
             paragraph(list,current,"gold",12,section==2 and 5 or 2,true)
+            if section==2 then
+                paragraph(list,c.secondaryLine,c.secondaryMet and "ok" or "warn",12,4,true)
+            end
         else
             paragraph(list,stage[3],"hint",12,5)
+            if section==1 and not guide then paragraph(list,c.secondaryLine,"value",12,4,true) end
         end
     end
     if section==1 and (c.uid or growth) then
@@ -193,7 +203,11 @@ function M.mount(ui,right,row,d,kit)
             add(col,cell(label,11,"hint",false,16))
             add(col,cell(value,14,met and "ok" or "value",true,21))
         end
-        metric(l[6],ancestry,score and score>=c.goalScore,true)
+        metric(c.secondary and lineage.primary().." · "..l[1][c.focus] or l[6],ancestry,score and score>=c.goalScore,true)
+        if c.secondary then
+            local title=lineage.words()[1].." · "..l[1][c.secondary]
+            metric(title,(c.secondaryScore or "–").."/"..(c.secondaryGoal or "–"),c.secondaryMet)
+        end
         metric(l[12],enhancement,c.plus and c.plus==c.cap)
         metric(growth and growth.level==1 and w[3] or w[2],
             growth and not growth.partial and growth.capped and growth.capped.."/6" or l[11],growth and growth.full)
@@ -205,10 +219,11 @@ function M.mount(ui,right,row,d,kit)
         add(list,band,7)
         local state=line()
         add(nextStep,state,2)
-        local mark=d.glyph(v.locked and "lock" or "target",14,v.locked and "ok" or "gold")
+        local tint=v.secondaryPending and "warn" or v.locked and "ok" or "gold"
+        local mark=d.glyph(v.locked and "lock" or "target",14,tint)
         if mark then U.vcenter(beside(state,mark,5)) end
         local heading=v.locked and v.label or (v.batch and stage[2] or stage[4]).." · "..v.label
-        U.fill(beside(state,wrap(d.strong(d.label(heading,12,v.locked and "ok" or "gold")))))
+        U.fill(beside(state,wrap(d.strong(d.label(heading,12,tint)))))
         if section==1 and row.previewTree then
             pf.row(ui,"previewPlan",scroll)
             local title=tr("方案树","Plan tree")
@@ -216,39 +231,32 @@ function M.mount(ui,right,row,d,kit)
                 "quiet",false,24,"buildPlan",12,"sky")
             U.vcenter(beside(state,U.sized(link,math.min(106,panel.buttonWidth(title,70)),24)))
         end
-        -- This slot-only action shares the inline plan link's navigation
-        -- position. Recommended portraits never own a saved build.
-        if not row.teamId and (row.canOptimize or row.optimizing) then
-            local copy=optimize[locale.current()] or optimize.en
-            local id=row.optimizing and "cancelOptimizeBuild" or "optimizeBuild"
-            local title=copy[row.optimizing and 2 or 1]
-            pf.row(ui,"previewPlan",scroll)
-            local link=kit.nav(ui,title,kit.action(ui,{id=id},row.id),"quiet",false,26,id,12,"sky")
-            local width=math.min(math.floor(browser.contentWidth(ui)*.48),panel.buttonWidth(title,92))
-            U.vcenter(beside(state,U.sized(link,width,26)))
-            local strategy=require("build_strategy").words()
-            paragraph(nextStep,row.freshMode and strategy[5] or copy[row.optimizing and 4 or 3],row.optimizing and "hint" or "warn",12,3)
-            if row.canStartFresh then
-                if row.freshAlternative then
-                    paragraph(nextStep,strategy[6].." · "..row.freshAlternative,"ok",12,3)
-                end
+        if not row.teamId then
+            if row.recoverId then
+                pf.row(ui,"previewRecover",scroll)
+                add(nextStep,kit.nav(ui,row.recoverLabel,kit.action(ui,{id="recoverBuild"},row.id),"primary",false,26,"recoverBuild",12,"ink"),4)
+            elseif row.canStartFresh then
                 pf.row(ui,"previewFresh",scroll)
-                local alt=kit.nav(ui,strategy[4],kit.action(ui,{id="freshBuild"},row.id),
-                    row.freshAlternative and "primary" or "quiet",false,26,"freshBuild",12,row.freshAlternative and "ink" or "sky")
-                add(nextStep,alt,4)
+                local action={id="freshBuild",bodyId=row.bodyId,reworkToken=row.reworkToken}
+                local title=require("build_strategy").another().label
+                local link=kit.nav(ui,title,kit.action(ui,action,row.id),"quiet",false,26,"freshBuild",12,"sky")
+                add(nextStep,link,4)
             end
         end
         paragraph(nextStep,section==2 and not v.locked and row.sections[2].text or v.text,"text",13,3)
         paragraph(nextStep,c.trainingNotice,"warn",12,4)
         paragraph(nextStep,v.seedHint,"value",12,2)
+        paragraph(nextStep,v.seedBand,"value",12,2)
         if section==2 then
-            paragraph(list,peak.hint().." · "..l[1][c.focus],"gold",12,3,true)
+            paragraph(list,peak.hint().." · "..(guide and lineage.primary().." " or "")..l[1][c.focus],"gold",12,3,true)
             goalFields()
             paragraph(list,c.lineageGoal or c.goal,"text",12,6)
+            paragraph(list,c.secondaryExample,"value",12,4)
             paragraph(list,c.warning,"warn")
             if c.growth then
                 rule(list)
                 paragraph(list,stage[1].." · "..c.growth.label,c.growth.role,12,4,true)
+                if c.secondary then paragraph(list,require("build_secondary").tableHint(),"hint",11,4) end
                 require("build_card").table(d,list,c.growth,add,beside,fit,wrap,browser.contentWidth(ui))
             end
             return

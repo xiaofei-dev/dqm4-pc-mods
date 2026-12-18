@@ -3,14 +3,13 @@
 local roster=require("roster")
 local builds=require("build_roster")
 local safety=require("parent_policy")
+local assessment=require("build_assessment")
 local M={}
 
 local function finished(m,p,db)
     local slot=p.buildLocks and p.buildLocks[m.id]
     local b=slot and p.builds[slot]
     if not b or b.species~=m.kind then return end
-    local check=require("build_peak").check(p,slot,m)
-    if check and not check.met then return end
     if p.buildMaxPlus then
         local target=p.buildCaps and p.buildCaps[slot]
         if not target or not m.plus or m.plus<target.cap then return end
@@ -19,7 +18,10 @@ local function finished(m,p,db)
     -- someone calls this with the locks from a previous snapshot.
     local single=builds.copy({[slot]=b},db)
     if not single or builds.match(single,{m})[slot]~=m.id then return end
-    return single[slot],check
+    -- A prior assignment is not proof that today's six stats still fit.
+    local facts=assessment.facts(p,slot,m)
+    if facts and assessment.admission(p,slot,m,facts)~="admit" then return end
+    return single[slot],facts
 end
 
 local function favorite(raw,m,log,store)
@@ -36,12 +38,12 @@ end
 
 local function mark(raw,m,p,db,log,store)
     if not (store and m.completed) then
-        local build,check=finished(m,p,db)
+        local build,facts=finished(m,p,db)
         if not build then return true end
         if store then
-            -- met is the birth check. Book, size and training can follow.
+            -- Book, size and training can follow an admitted birth.
             -- Never archive a legacy match with unverified lineage.
-            if not check then return true end
+            if not facts then return true end
             local ok,err=store:add(m,build)
             if not ok then return nil,err end
         end

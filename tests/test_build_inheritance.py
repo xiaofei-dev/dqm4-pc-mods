@@ -1,4 +1,4 @@
-"""Conservative four-to-one baseline, kept separate from build eligibility."""
+"""Conservative inheritance estimates, kept separate from build eligibility."""
 import unittest
 
 import test_build_peak
@@ -24,7 +24,8 @@ class InheritanceTests(unittest.TestCase):
             assert(result.nature=='冷静' and result.size=='S' and result.focus==6)
             assert(result.score==10 and result.plus==70 and result.rows[2].score==2)
             local r=result.rows[6]
-            assert(r.now==300 and r.cap==1362 and r.predicted==1226 and r.gap==136 and r.seeds==46)
+            assert(r.bonus==(70*(1077+850))//(2*1362) and r.bonus==49)
+            assert(r.now==349 and r.cap==1362 and r.predicted==1275 and r.gap==87 and r.seeds==29)
             local m=known(mon('09','D','a','b','c'),{'D','Q'},{'D','P','Q','Z'})
             m.level,m.plus=1,result.plus
             for i,row in ipairs(result.rows) do m.baseStats[i]=row.now end
@@ -90,7 +91,8 @@ class InheritanceTests(unittest.TestCase):
             body.baseStats[6]=30
             assert(stat()==30)
             body.baseStats[6]=9999
-            assert(birth().rows[6].now==(stat()+501)//4)
+            local r=birth().rows[6]
+            assert(r.bonus==3 and r.now==(stat()+501)//4+3)
         """)
 
     def test_missing_data_is_never_an_offer_of_zero_seeds(self):

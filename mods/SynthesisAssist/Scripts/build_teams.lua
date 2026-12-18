@@ -41,6 +41,30 @@ function M.infer(b,db)
     end
 end
 
+-- Old slots did not record their template. Only copy a recommendation
+-- when size, primary and the complete talent set identify one secondary.
+-- Do not infer a target on new custom slots that explicitly chose None.
+function M.legacySecondary(b)
+    local catalog=require("catalog")
+    local key=require("build_peak").catalogKey(catalog.legacyKey(b.species,true))
+    local own={}
+    for _,id in ipairs(b.skills) do own[catalog.legacyKey(id)]=true end
+    local pick
+    for _,team in ipairs(teams) do
+        for _,m in ipairs(team.members) do
+            if m.species==key and b.focus==m.focus and b.size==m.size and #m.skills==#b.skills then
+                local same=true
+                for _,skill in ipairs(m.skills) do if not own[skill] then same=false; break end end
+                if same then
+                    if pick and pick~=m.secondary then return end
+                    pick=m.secondary
+                end
+            end
+        end
+    end
+    return pick
+end
+
 -- Match playable, unambiguous live rows only. A form may have a completely
 -- different native key, e.g. グルゴーマ２ for 凶座長グルゴーマ.
 local function lookup(db,group,valid)
@@ -64,7 +88,7 @@ local function resolve(team,species,talents)
             if not talents[key] then return end
             skills[j]=talents[key]
         end
-        result[i]={species=kind,skills=skills,focus=member.focus,size=member.size}
+        result[i]={species=kind,skills=skills,focus=member.focus,secondary=member.secondary,size=member.size}
     end
     return result
 end
@@ -119,6 +143,7 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
     local matches={}
     local byId={}
     for _,m in ipairs(monsters or {}) do if m.id then byId[m.id]=m end end
+    local rework=require("build_rework")
     local scanned=next(byId)~=nil or (inventory and inventory.registered)~=nil
     local species=lookup(db,"species",roster.playable)
     local talents=lookup(db,"skills",roster.talent)
@@ -159,17 +184,24 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
                 if missing then name=name.." · "..missing.status end
                 local badge=badges[slot]
                 local uid=badge.uid
+                local rebuilding=rework.slot(builds,byId[uid])
+                if rebuilding and badge.kind=="full" then badge.kind="training" end
                 local nextStep
                 if badge.kind=="training" or badge.kind=="full" then
                     owned[slot]=uid
                     local short,_,c=peak.describe(policy,slot,byId[uid])
-                    if c.met then ready[slot]=uid end
+                    if not rebuilding and c.met and not badge.secondaryPending and not byId[uid].completionUnverified then ready[slot]=uid end
                     local progress=require("build_progress").copy()
-                    name=name.." · "..(badge.kind=="full" and progress[2] or c.met and progress[1] or short)
+                    name=name.." · "..(rebuilding and rework.label() or badge.secondaryPending and require("build_secondary").words()[5]
+                        or badge.kind=="full" and progress[2] or ready[slot] and progress[1] or short)
                     local labels=require("build_peak_text")()
-                    local status={labels[6].." "..(c.score or "?").."/"..c.goal,"+"..(byId[uid].plus or "?").."/"..(c.cap or "?")}
-                    if c.met and not c.nature then status[#status+1]=peak.book(item.focus) end
-                    if c.met and not c.size then status[#status+1]=labels[9].." → "..item.size end
+                    local status={"+"..(byId[uid].plus or "?").."/"..(c.cap or "?")}
+                    -- The portrait and overview already show both scores beside
+                    -- the stat names. Keep their follow-up text about training.
+                    if not item.secondary then table.insert(status,1,labels[6].." "..(c.score or "?").."/"..c.goal) end
+                    if rebuilding then status[#status+1]=rework.label() end
+                    if ready[slot] and not c.nature then status[#status+1]=peak.book(item.focus) end
+                    if ready[slot] and not c.size then status[#status+1]=labels[9].." → "..item.size end
                     nextStep=table.concat(status," · ")
                 elseif badge.kind=="owned" then
                     local needed={}
@@ -178,7 +210,7 @@ function M.append(model,db,replace,state,builds,inventory,monsters)
                 end
                 preview[slot]={label=name,portraitKind=item.species,spec=item,text=table.concat(skills,"  /  "),
                     accessory=gear[slot],teamStatus=badge,
-                    card=require("build_card").make(item,db,byId[uid]),matchText=nextStep,
+                    card=require("build_card").make(item,db,byId[uid],nil,rebuilding),matchText=nextStep,
                     buildSources={{label=peak.hint(),text=peak.detail(item,db)}},
                     teamTalents=links,size=size,reason=require("team_roles").reason(id,slot)}
                 portraits[slot],sizes[slot],names[slot]=item.species,size,name

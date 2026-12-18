@@ -1,4 +1,4 @@
-"""Replay exact-body rework through the real planner, review and birth checks."""
+"""Replay historical exact-body receipts through planner, review and birth checks."""
 import unittest
 import test_build_peak
 
@@ -11,9 +11,9 @@ class ReworkTests(unittest.TestCase):
             matter.parents={'P','Z'}
             body.favorite,body.completed,body.protected=true,true,true
             body.completionToken='0123456789abcdef'
-            local result,builds=require('build_view').optimize({},'optimizeBuild',1,{goalD},
-                {monsters={body,matter}},{{body=body.id,finished=true}})
-            assert(result=='save' and builds[1].rework==body.completionToken)
+            -- Pre-migration wire shape, unavailable from the current editor.
+            local builds=assert(require('build_roster').copy({goalD}))
+            builds[1].rework,builds[1].redo=body.completionToken,{[body.completionToken]=true}
             p=goldPolicy()
             p.builds=builds
             p.protectFavorite=true
@@ -56,11 +56,15 @@ class ReworkTests(unittest.TestCase):
             self.vm.execute("""
                 local prefs=require('synthesis_settings').open(root)
                 p.builds[1].rework=nil
-                assert(prefs:setBuilds(p.builds,prefs:read().generation,db))
-                local restored=prefs:read()
+                prefs.read=prefs.readLegacy  -- write the historical exclusion-only shape
+                assert(prefs:setBuilds(p.builds,prefs:readLegacy().generation,db))
+                local restored=prefs:readLegacy()
                 local b=restored.builds[1]
                 assert(b and not b.rework and not b.redo)
-                local _,s=scan({body,matter},restored.builds,p)
+                local current=assert(require('synthesis_settings').open(root):read())
+                local goal=current.builds[1]
+                assert(goal.fresh==body.completionToken and goal.redo[goal.fresh] and not goal.rework)
+                local _,s=scan({body,matter},current.builds,p)
                 assert(not S.anchorEligible(body,s.policy))
             """)
 
@@ -164,7 +168,9 @@ class ReworkTests(unittest.TestCase):
                 local job=plan()
                 job.pairSession,raw.pairSession='live','live'
                 local prefs=require('synthesis_settings').open(root..'prefs')
-                local settings=assert(prefs:setBuilds(p.builds,prefs:read().generation,db))
+                -- Reconstruct the old receipt in this fixture only.
+                prefs.read=prefs.readLegacy
+                local settings=assert(prefs:setBuilds(p.builds,prefs:readLegacy().generation,db))
                 local child=known(mon("ab","D","a","b","c"),{"D","Q"},
                     final and {"D","Q","P","Z"} or {"D","D"})
                 child.plus=70
@@ -184,7 +190,7 @@ class ReworkTests(unittest.TestCase):
                 local r=require("build_rework")
                 local ok,saved=r.transfer(result,job,store,prefs,settings,db)
                 assert(ok,saved)
-                local bound=prefs:read()
+                local bound=prefs:readLegacy()
                 assert(child.completed and child.completionToken~=body.completionToken)
                 assert(store.records[child.id].choice=="custom")
                 assert(not S.flags(child,job.policy))

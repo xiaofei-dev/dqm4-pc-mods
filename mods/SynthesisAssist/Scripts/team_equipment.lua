@@ -58,7 +58,7 @@ function M.describe(status)
     if not status then return end
     if status.scanned==false then return locale.t("待扫描","Scan needed") end
     local words=lines[locale.current()]
-    local text=words[kind[status.kind]]
+    local text=status.secondaryPending and require("build_secondary").words()[5] or words[kind[status.kind]]
     if status.kind=="missing" then return text end
     return text.." · "..words[equipment[status.gear] or 8]
 end

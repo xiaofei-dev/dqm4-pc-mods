@@ -106,7 +106,7 @@ local function audit(code,w,h)
     V.close()
     open("peak",draft("peak"))
     V.close()
-    filter("goals",require("goal_view").build(require("target_picker").new(trees),raw,db,index))
+    filter("goals",require("goal_view").reserves(trees,raw,db,index,{configuredThresholds={qa2=2}}))
     for _,paused in ipairs({true,false}) do
         local model=reserve.list(trees,raw,{thresholds={qa2=2},quotasPaused=paused},index)
         filter("quotas",model)
@@ -142,7 +142,7 @@ local function audit(code,w,h)
                 {label=tr("计划投入","Planned SP"),value=selected and 99999 or 0},
                 {label=tr("技能进化","Evolutions"),value=selected and 123 or 0}},
             rows={{id=1,label="Test",selected=selected,actions={{id="toggle",label="Toggle"}}}},
-            actions={{id="goals",label=tr("选择技能目标","Choose talent goal")}}}
+            actions={{id="goals",label=tr("技能预留","Talent reserves")}}}
         if selected then
             model.actions[2]={id="all",label=tr("核对所选配对","Review selected pairs")}
         end

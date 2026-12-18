@@ -1,6 +1,6 @@
 # Minimap Explorer
 
-**Beta · 1.0.11 build 024.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
+**Beta · 1.0.14 build 027.** Choose which markers to show on each map. Try the [quick filter](#quick-filter-on-the-area-map) to focus on one category as you explore.
 
 Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **General** for language and settings shared by both maps. The circular **Minimap** and **Area map** have independent filters. Each tab offers the same five categories, all on by default. Hover over an option or select it with the D-pad to read its help.
 
@@ -17,15 +17,19 @@ Press **F4** outside battle and open **Minimap Explorer** in Mod Hub. Use **Gene
 | Gathering spots | Plants, ore and other available resources. |
 | Searchable objects | Bags, pots, barrels, bottles, dressers and bookshelves. |
 
-**General → Only show pots with items** is on by default for both maps. It keeps items, accessories, gold and mini medals. An interaction cursor alone cannot confirm loot. The filter checks the fixed reward or the current random roll. If placement data is missing, it looks for the game's active item glow. Turn the filter off to include empty and unconfirmed searchable pots. Searched pots stay hidden. Barrels, bags and other categories keep their existing settings.
+**General → Only show pots with items** is on by default for both maps. It keeps items, accessories, gold and mini medals. An interaction cursor alone cannot confirm loot. The filter checks the fixed reward or the current random roll. If placement data is missing, it looks for the game's active item glow.
 
-The mod checks the current room when several interiors share the town world. In postgame areas it also recognizes the original room's placement IDs. When you approach a searchable pot, the minimap checks the interaction prompt even while the area item list is still loading. Nearby pot and barrel icons move just outside the player arrow so they remain visible. The area map keeps their exact coordinates.
+Turn the filter off to include empty pots and pots with unknown contents. In postgame areas, a searchable pot can share a location ID with a reward you already collected. Its ordinary pot icon stays on both maps even outside interaction range while the pot is visible and usable. It does not count as a new item or mini medal. The icon disappears when you open the pot. Barrels, bags and other categories keep their existing settings.
+
+The mod checks the current room when several interiors share the town world. In postgame areas it also recognizes the original room's placement IDs. When you approach a searchable pot, the minimap checks the interaction prompt even while the area item list is still loading. Pot and barrel icons stay at their map positions as you move or turn. The player arrow may briefly overlap an icon when you pass directly over it.
 
 If the same chest is loaded on two floors during a transition, each map checks its own floor before merging duplicate markers. When the game reports an opened chest while an older copy still appears on the field, both maps hide its marker for that scan. The next scan checks again so a refilled wooden chest or an unopened chest in another save can appear.
 
 A gold star marks a confirmed medal, even inside a wooden chest. Regular treasure chests have a red arched lid and a gold lock. Refillable wooden chests use a square crate with crossed planks. The Mod Hub status shows how many markers are visible and how many of those are medals. Each medal counts once in the total. Check the floor shown on the area map when comparing the two views. The mod waits for the new floor's coordinates when the map reuses a previous floor's image.
 
 **Minimap · Range** defaults to 2× and adjusts from 1× to 2× in 0.1× steps. At 2× you can see twice as far in each direction. The mod uses the same scale for the scrolling map image and its markers. The ring and player arrow keep their original size. If the image cannot fill the circle, the mod restores the native range.
+
+The minimap follows your position and facing. The area map uses the floor you are browsing. During a floor change, markers can briefly disappear while the map image catches up.
 
 In dungeons, overlapping walkways can share a single map. The mod checks nearby walkable surfaces and uses height to filter steep drops close to you when other floor data is missing. Marker alignment on stacked paths still needs in-game verification.
 
@@ -69,7 +73,7 @@ In Mod Hub 1.3.2, open F4 and hover over a control, then press **Ctrl+F9** to se
 ## Installation
 
 1. Close the game. Install [Mod Hub by LittleNick0](https://www.nexusmods.com/dragonquestmonstersthewitheredworld/mods/3) once. Use 1.3.2 for the controls below. Its full download includes UE4SS. If you already have a compatible UE4SS installation, choose the ModOnly download.
-2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.11.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
+2. In Steam, choose **Manage → Browse local files** for the game. Extract `Minimap-Explorer-1.0.14.zip` here, alongside the existing `DragonQuestMonsters4` folder. Check for `DragonQuestMonsters4/Binaries/Win64/ue4ss/Mods/MinimapExplorer/Scripts/main.lua`.
 3. Start the game and open **Minimap Explorer** in Mod Hub. Check the **Minimap** and **Area map** controls on the same page.
 
 Minimap Explorer uses the game's text language for its menu and status messages by default. Open **General → Language** and use the arrows or press left or right on the D-pad to change just this mod. Choose **Auto (game)** to follow the game's text language once it has loaded. A manual choice stays in effect across restarts and changes to the game language until you select Auto again.

@@ -154,6 +154,14 @@ local function run(seed,path)
     local policy=prefs.policy(settings,db,index,{})
     local raw=read(false)
     assert(favorite.refresh(raw,policy,db,nil,store))
+    assert(settings.buildSeedMode=="best" and not counts.favorites)
+    -- Recreate two weak graduates from a save that ignored seed estimates.
+    -- Turning the estimate back on must preserve both identities.
+    settings=assert(saved:setSeedMode("ignore",settings.generation))
+    assert(favorite.refresh(raw,prefs.policy(settings,db,index,{}),db,nil,store))
+    assert(counts.favorites==2)
+    settings=assert(saved:setSeedMode("best",settings.generation))
+    assert(favorite.refresh(raw,prefs.policy(settings,db,index,{}),db,nil,store))
     assert(favorite.manual(raw,unit(raw,"33"),nil,store))
     assert(not unit(raw,"44").completed and counts.favorites==3)
     local token=unit(raw,a.id).completionToken
@@ -266,16 +274,17 @@ local function run(seed,path)
     b.party=seed%2==0
     b.reserve=not b.party
     bank.postgame=false
+    bank.stock[62]=0
     assert(auto(read(false),settings,nil))
     assert(bank.calls==3 and counts.point_writes==2 and b.sp==0)
-    bank.postgame=true
-    bank.stock[62]=0
+    assert(unit(store.raw,b.id).trainingNotice)
     assert(auto(read(false),settings,nil))
     assert(bank.calls==3 and unit(store.raw,b.id).trainingNotice)
     b.party,b.reserve=false,false
     bank.stock[62]=2
     assert(auto(read(false),settings,nil))
     assert(bank.calls==5 and b.nature==6 and b.size==b.goal.size)
+    bank.postgame=true
     assert(bank.stock[sizeCode(b)]==2 and bank.stock[62]==1)
     assert(auto(read(false),settings,nil) and bank.calls==5 and counts.point_writes==2)
     assert(bank["33"].sp>0 and bank["33"].nature~=6)

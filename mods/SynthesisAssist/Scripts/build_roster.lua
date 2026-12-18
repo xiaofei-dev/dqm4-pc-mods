@@ -2,6 +2,7 @@
 -- count, or an earlier tier of a requested talent cannot satisfy a slot.
 local M={key="@settings.build."}
 local peak=require("build_peak")
+local intent=require("build_intent")
 
 -- Keep rank data on the working policy only. F6, F9 and a resumed pair must
 -- use the same native species rank and the enhancement preview's real cap.
@@ -51,7 +52,7 @@ end
 -- must not silently discard a user's goals while the catalogue is loading.
 function M.copy(builds,db)
     if type(builds)~="table" then return end
-    local result,reworking={},{}
+    local result,reworking,returning={},{},{}
     for slot,b in pairs(builds) do
         if math.type(slot)~="integer" or slot<1 or slot>4 or type(b)~="table"
             or not validId(b.species) or (db and not M.playable(db,b.species))
@@ -66,6 +67,8 @@ function M.copy(builds,db)
         for i=1,count do if not skills[i] then return end end
         if (b.focus~=nil or b.size~=nil) and (math.type(b.focus)~="integer" or b.focus<1 or b.focus>6
             or (b.size~="S" and b.size~="L")) then return end
+        if b.secondary~=nil and (not b.focus or math.type(b.secondary)~="integer"
+            or b.secondary<1 or b.secondary>6 or b.secondary==b.focus) then return end
         local redo
         if b.redo then
             if type(b.redo)~="table" or not next(b.redo) then return end
@@ -76,22 +79,75 @@ function M.copy(builds,db)
             end
         end
         if b.rework~=nil then
+            if b.reworkChild~=nil and b.reworkChild~=true then return end
+            if b.reworkBest~=nil and (math.type(b.reworkBest)~="integer" or b.reworkBest<0 or b.reworkBest>99999) then return end
+            if b.reworkMiss~=nil and (not b.reworkChild or math.type(b.reworkMiss)~="integer"
+                or b.reworkMiss<1 or b.reworkMiss>99999) then return end
             if not (redo and redo[b.rework]) or reworking[b.rework] then return end
+            if b.bridgeKind or b.bridgeReturn or b.bridgeKey then
+                if not (b.reworkChild and b.focus and b.reworkBest and validId(b.bridgeKind)
+                    and b.bridgeKind~=b.species and (not db or M.playable(db,b.bridgeKind))
+                    and validId(b.bridgeReturn) and not returning[b.bridgeReturn]
+                    and validId(b.bridgeKey) and b.bridgeKey~=b.bridgeTried
+                    and #b.bridgeKind<=440 and #b.bridgeReturn<=440 and #b.bridgeKey<=440) then return end
+                returning[b.bridgeReturn]=true
+            end
+            if b.bridgeVia~=nil or b.bridgeViaKind~=nil then
+                if not (b.bridgeKind and validId(b.bridgeVia) and validId(b.bridgeViaKind)
+                    and not returning[b.bridgeVia] and (not db or M.playable(db,b.bridgeViaKind))
+                    and #b.bridgeVia<=440 and #b.bridgeViaKind<=440) then return end
+                returning[b.bridgeVia]=true
+            end
+            if b.bridgeTried and not (b.reworkChild and validId(b.bridgeTried) and #b.bridgeTried<=440) then return end
             reworking[b.rework]=true
         end
-        if b.fresh and (b.rework or not redo or not redo[b.fresh]) then return end
-        result[slot]={species=b.species,skills=skills,focus=b.focus,size=b.size,redo=redo,rework=b.rework,fresh=b.fresh}
+        if not intent.valid(b,redo) then return end
+        result[slot]={species=b.species,skills=skills,focus=b.focus,secondary=b.secondary,legacySecondary=b.legacySecondary,size=b.size,redo=redo,rework=b.rework,reworkChild=b.rework and b.reworkChild or nil,reworkBest=b.rework and b.reworkBest or nil,reworkMiss=b.rework and b.reworkMiss or nil,fresh=b.fresh}
+        result[slot].exclusionsOnly=b.exclusionsOnly
+        if b.copySource or b.copyCost then
+            if not (b.fresh and type(b.copySource)=="string" and #b.copySource==16
+                and b.copySource:match("^[0-9a-f]+$") and math.type(b.copyCost)=="integer"
+                and b.copyCost>=1 and b.copyCost<=99999) then return end
+            result[slot].copySource,result[slot].copyCost=b.copySource,b.copyCost
+        end
+        if b.rework then
+            local item=result[slot]
+            item.bridgeKind,item.bridgeReturn,item.bridgeKey,item.bridgeTried=b.bridgeKind,b.bridgeReturn,b.bridgeKey,b.bridgeTried
+            item.bridgeVia,item.bridgeViaKind=b.bridgeVia,b.bridgeViaKind
+        end
     end
     return result
 end
 
 local rework=require("build_rework")
+
+-- Only call on a newly decoded or copied slot. Old versions kept either
+-- an exclusion set alone or a retry token with an optional route. Those
+-- tokens exclude old matches, never authorize spending a completed UID.
+function M.migrateRequest(b)
+    if b.rework then
+        rework.restart(b)
+    elseif b.fresh then
+        -- A rollback can retain the intent but lose its exclusion row.
+        b.redo=b.redo or {}
+        b.redo[b.fresh]=true
+    elseif b.redo then
+        intent.assign(b,b.redo)
+    end
+end
+
 local function matches(b,m,builds,slot)
-    if m.kind~=b.species or not m.id then return false end
+    if m.kind~=(b.rework and b.bridgeKind or b.species) or not m.id then return false end
     if b.rework then
         if not rework.matches(b,m) then return false end
     elseif rework.slot(builds,m) then return false
-    elseif b.redo and m.completed and (not m.completionToken or b.redo[m.completionToken]) then return false end
+    -- A manual removal releases the body for regular pairing. It must
+    -- not finish the same target and silently acquire a new automatic lock.
+    elseif m.completionRemoved and not m.completed then return false
+    elseif b.redo then
+        local key=m.completionToken or require("completed_store").identityToken({saveKey=m.buildSaveKey},m)
+        if m.completed and not m.completionToken or key and b.redo[key] then return false end
+    end
     for _,id in ipairs(b.skills) do
         local found=false
         for _,s in ipairs(m.skills or {}) do
@@ -223,15 +279,19 @@ function M.match(builds,monsters,lockCost,previous)
     -- slot if both individuals still meet the exchanged requirements.
     if previous then
         local preferred={}
-        for uid,slot in pairs(previous) do preferred[slot]=uid end
+        for uid,slot in pairs(previous) do
+            if locked[uid] then preferred[slot]=uid end
+        end
         local function accepts(slot,uid)
             for _,id in ipairs(candidates[slot]) do if id==uid then return true end end
         end
         for slot=1,4 do
             local uid,other=preferred[slot],finished[slot]
             local current=uid and locked[uid]
-            if current and other and current~=slot and accepts(slot,uid) and accepts(current,other) then
-                locked[uid],locked[other]=slot,current
+            if current and current~=slot and builds[slot] and accepts(slot,uid)
+                and (other and accepts(current,other) or not other and #builds[current].skills==#builds[slot].skills) then
+                if other then locked[other]=current end
+                locked[uid]=slot
                 finished[slot],finished[current]=uid,other
             end
         end

@@ -4,10 +4,21 @@ local tr=locale.t
 local function move(code)
     return require("talent_unlocks").labels[locale.current()][code][1]
 end
+local dailyNote={
+    ["zh-Hans"]="MP 过高时，若 AI 跳过「%s」，请手动下令。",
+    ["zh-Hant"]="MP 過高時，若 AI 跳過「%s」，請手動下令。",
+    en="If high MP makes the AI skip %s, give the order manually.",
+    ja="MPが高すぎてAIが「%s」を使わない場合は、手動で指示しましょう。",
+    ko="MP가 너무 높아 AI가 %s 기술을 쓰지 않으면 직접 명령하세요.",
+    de="Wenn die KI bei hohen MP auf %s verzichtet, gib den Befehl manuell.",
+    fr="Si les PM élevés poussent l’IA à ignorer %s, donnez l’ordre vous-même.",
+    es="Si la IA omite %s por tener demasiados PM, da la orden manualmente.",
+    it="Se i PM elevati inducono l’IA a saltare %s, impartisci il comando a mano."
+}
 local tips={
     daily=function(m,talent)
         return tr("日常刷蛋，争取首轮打完。%s和%s先强化全队，%s用「%s」，%s最后放「%s」（%s 100 SP）。自动战斗时，主攻手只开这一招。","For daily egg runs, aim to finish in one round. Buff everyone with %s and %s. Have %s use %s, then %s cast %s (100 SP in %s). On auto, enable only that spell for the caster.")
-            :format(m[3],m[4],m[2],move("a47"),m[1],move("a216"),talent)
+            :format(m[3],m[4],m[2],move("a47"),m[1],move("a216"),talent).." "..dailyNote[locale.current()]:format(move("a47"))
     end,
     sustain=function(m)
         return tr("首轮打不完时选。两只史莱姆先强化，%s用「%s」，%s放「%s」。第二轮手动补强化，靠饰品自动回复 MP，第三轮 MP 足够时再放一次。","For longer fights, buff with both slimes. Have %s use %s, then %s cast %s. In round 2, refresh buffs manually while accessories restore MP. Cast again in round 3 if you have enough MP.")

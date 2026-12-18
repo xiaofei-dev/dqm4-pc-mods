@@ -304,13 +304,20 @@ function M.reserveRow(ui,b,r,label)
     if arrow then U.pad(U.vcenter(row:AddChildToHorizontalBox(arrow)),6,0,5,0) end
 end
 
+-- The header and all rows share one grid, regardless of locale and count.
+function M.talentGrid(width)
+    local step=width>=900 and 30 or 26
+    local count=width>=900 and 60 or 50
+    return {sp=width>=900 and 46 or 0,owned=width>=900 and 62 or 52,
+        step=step,count=count,group=step*2+count+6}
+end
+
 function M.row(ui,b,r,twoLines,label)
     local pair=r.name and r.parents and r.grade
     local size=twoLines and 38 or 26
     local image
     if ui.state.model.screen=="goals" then
-        image=r.id=="@cleanup" and ui.art.glyph("pair",23,"gold")
-            or ui.art.glyph(require("offspring_card").iconName(r.id),23)
+        image=ui.art.glyph(require("offspring_card").iconName(r.id),23)
         size=23
     elseif r.portraitKind or pair then
         image=ui.art.medallion(r.portraitKind,size,ui.state.model.screen=="completed" and r.teamStatus or nil)
@@ -360,13 +367,18 @@ function M.row(ui,b,r,twoLines,label)
             column("Lv."..(r.member.level or "–"),54,"sky")
             if r.reworkLabel then column(r.reworkLabel,ui.width<840 and 62 or 76,"gold") end
             if not r.reworkLabel or ui.width>=960 then column("#"..r.id,ui.width<840 and 62 or 76,"hint") end
-        elseif ui.state.model.screen=="goals" and r.cap and r.held and ui.width>=910 then
-            local value=label(r.cap.." SP",12,"hint")
-            U.pad(U.vcenter(strip:AddChildToHorizontalBox(value.w)),3,0,10,0)
-            -- Keep the SP column in place as the copy count changes.
-            local owned=tr("持有","Owned")
-            local width=math.min(96,math.ceil(require("mouse_panel").buttonWidth(owned.." 999",0)*.73))
-            ui.art.tag(strip,owned.." "..r.held,"accent","tagTeal","box",false,width)
+        elseif ui.state.model.inlineQuotas then
+            local grid=ui.talentGrid
+            local function number(n,width,role)
+                local value=label(tostring(n),13,role,true)
+                local fit=U.construct("ScaleBox")
+                fit:SetStretch(2)
+                pcall(function() fit:SetStretchDirection(1) end)
+                fit:SetContent(value.w)
+                U.vcenter(strip:AddChildToHorizontalBox(U.sized(fit,width,22)))
+            end
+            if grid.sp>0 then number(r.cap or "",grid.sp,"hint") end
+            number(r.held,grid.owned,r.held>0 and "accent" or "hint")
         end
     end
     if twoLines then

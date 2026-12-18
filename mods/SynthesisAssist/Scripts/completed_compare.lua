@@ -3,6 +3,7 @@
 local locale=require("synth_locale")
 local tr=locale.t
 local peak=require("build_peak")
+local secondary=require("build_secondary")
 local labels=require("build_peak_text")
 local growth=require("build_growth")
 local progress=require("build_progress")
@@ -35,7 +36,9 @@ end
 function M.archiveTitle(b)
     local w=words[locale.current()] or words.en
     local l=labels()
-    return table.concat({w[1],l[1][b.focus],l[2][b.focus],b.size}," · ")
+    local parts={w[1],l[1][b.focus],l[2][b.focus],b.size}
+    if b.secondary then parts[#parts+1]=secondary.words()[1].." "..l[1][b.secondary] end
+    return table.concat(parts," · ")
 end
 local function title(team)
     local original=tactics[team.id]
@@ -81,7 +84,7 @@ function M.options(m,db,builds,saved)
     local function add(spec,team,slot,archive)
         if not (spec and spec.skills and #spec.skills>0 and peak.catalogKey(spec.species,map)==species) then return end
         local focus,size=peak.default(spec,db)
-        local b={species=m.kind,focus=focus,size=size,skills={}}
+        local b={species=m.kind,focus=focus,size=size,secondary=spec.secondary,skills={}}
         local matched,keys=0,{}
         for i,id in ipairs(spec.skills) do
             local k=key(db,id)
@@ -92,7 +95,9 @@ function M.options(m,db,builds,saved)
         table.sort(keys)
         -- Identical slots (e.g. four scouts) are one choice. Keep the team
         -- label and accessory when a saved plan duplicates a recommendation.
-        local signature=focus..size.."/"..table.concat(keys,"/")
+        -- Preserve all previously saved no-secondary comparison IDs. A
+        -- distinct secondary must remain selectable even on the same UID.
+        local signature=focus..size..(b.secondary and "+"..b.secondary or "").."/"..table.concat(keys,"/")
         if team then
             -- Two teams can share the same talents but use different gear
             -- or tactics. Only collapse interchangeable copies on one team.
@@ -117,6 +122,13 @@ function M.options(m,db,builds,saved)
             +(m.personality==peak.targetNature(focus) and 8 or 0)
             +(size==m.size and 4 or 0)
             +(r.now and r.cap and r.cap>0 and r.now/r.cap*3 or 0)
+        -- Reward an achievable second target without letting it outrank
+        -- matching talents or a maxed primary. A pre-update archive with
+        -- no secondary remains a separate, manually selectable reference.
+        local side=secondary.describe(b,map,m)
+        if side and side.target then
+            score=score+1+(side.met and 8 or 0)+math.min(1,(side.score or 0)/side.target)*2
+        end
         local option={id=id,label=label,build=b,team=team and team.id,slot=slot,
             score=score,matched=matched,saved=archive,order=#out+1}
         seen[signature]=seen[signature] or option
@@ -155,7 +167,7 @@ function M.status(m,option,db)
     return require("team_status").individual(m,option.build,db,accessory)
 end
 
-function M.detail(m,option,db,status)
+function M.detail(m,option,db,status,rebuilding)
     if not (m and m.kind and db) then return {} end
     local b=option and option.build
     if b and b.species~=m.kind then b=nil end
@@ -179,16 +191,26 @@ function M.detail(m,option,db,status)
             desired[j]=name(db,id)
             if not have[key(db,id)] then missing[#missing+1]=desired[j] end
         end
-        local ready=#missing==0 and c.met
+        local ready=not rebuilding and #missing==0 and c.met and not m.completionUnverified
         -- A mismatched reference cannot send a protected monster back to
         -- the planner. Keep the raw report and omit donor training prompts.
-        section=growth.section(m,db,ready and b or nil)
+        section=growth.section(m,db,ready and b or nil,nil,rebuilding)
         local g=section.growth
         local summary={
             l[1][i].." · "..l[6].."  "..(c.score or "–").." / "..c.goal.."  ·  "..l[12].."  +"..(m.plus or "–").." / +"..(c.cap or "–"),
             l[20].."  "..nature(m.personality,l,w).." → "..l[2][i].."  ·  "..l[21].."  "..(m.size or "–").." → "..b.size,
             l[1][i].." · "..l[5].."  "..(g.rows[i].cap or "–").." → "..(cap or "–"),
         }
+        if b.secondary then
+            local side=secondary.describe(b,policy.buildFamilies,m)
+            if side then
+                table.insert(summary,2,side.line)
+                if not side.met then
+                    section.role="warn"
+                    if m.completed then summary[#summary+1]=secondary.words()[6] end
+                end
+            end
+        end
         if ready then
             local note,full=progress.training(g)
             summary[#summary+1]=full and progress.copy()[2] or progress.copy()[1]
@@ -201,8 +223,9 @@ function M.detail(m,option,db,status)
         if #missing>0 then talents[#talents+1]=w[3].." · "..table.concat(missing," / ") end
         add(tr("技能","Talents").."  "..(#desired-#missing).."/"..#desired,table.concat(talents,"\n"))
         if not ready then add(l[4],peak.lineageGoal(b,db)) end
+        if b.secondary then section.caption=secondary.tableHint().."\n"..(section.caption or "") end
     else
-        section=growth.section(m,db)
+        section=growth.section(m,db,nil,nil,rebuilding)
         add(l[20].." · "..l[21].." · "..l[12],nature(m.personality,l,w).." · "..(m.size or "–").." · +"..(m.plus or "–"))
         add(tr("技能","Talents"),#actual>0 and table.concat(actual," / ") or "–")
     end

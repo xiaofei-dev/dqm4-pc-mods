@@ -72,11 +72,14 @@ class PortraitModels(TestCase):
         self.vm.execute("""
             local locks={targets={'a','b','c'},byTarget={a={['2']=true,['1']=true},b={['3']=true,['1']=true}}}
             local rows=ui.materials(raw,db,locks).rows
-            assert(not rows[1].portraitKind and rows[2].portraitKind==k1 and not rows[3].portraitKind)
-            local members=rows[1].members
-            assert(members[1].portraitKind==k1 and members[2].portraitKind==k2)
-            assert(rows[1].detail==members[1].text..'\\n\\n'..members[2].text)
-            assert(rows[1].detailActions[1].id=='unlock')
+            assert(#rows==4)
+            local byId={}
+            for _,row in ipairs(rows) do byId[row.id]=row end
+            assert(byId['1'].portraitKind==k1 and byId['2'].portraitKind==k2 and byId['3'].portraitKind==k1)
+            assert(not byId.c.portraitKind and byId.c.detailActions[1].targetId=='c')
+            local both=byId['1'].detailActions
+            assert(#both==2 and both[1].id=='unlock' and both[1].targetId=='a' and both[2].targetId=='b')
+            assert(byId['1'].sections[2].text:find('Slime',1,true))
         """)
 
     def test_recovery_never_guesses_missing_offspring_from_parent_or_goal(self):

@@ -34,10 +34,23 @@ class CompletedViewTests(unittest.TestCase):
                 local row=assert(P.selected(ui))
                 P.action(ui,row.detailActions[1],row.id)
             end
+            function archiveWeakBody(prefs)
+                -- A matching pedigree alone cannot pass the default seed check.
+                assert(prefs:read().buildSeedMode=='best')
+                ui.dispatch('builds')
+                assert(not first.completed and not first.completionToken and marks==0)
+                -- A previous graduate must survive a later change of seed policy.
+                assert(prefs:setSeedMode('ignore',prefs:read().generation))
+                ui.dispatch('builds')
+                local token=assert(first.completionToken)
+                assert(prefs:setSeedMode('best',prefs:read().generation))
+                ui.dispatch('builds')
+                assert(first.completionToken==token and first.completed and first.favorite and marks==1)
+            end
         """)
         return vm
 
-    def test_optimize_stays_on_the_archived_individual_until_confirmed(self):
+    def test_fresh_build_preserves_the_archived_individual(self):
         self.room().execute("""
             local db=require('catalog').load()
             db.species.p.catalogId='ゴールデンスライム'
@@ -51,33 +64,47 @@ class CompletedViewTests(unittest.TestCase):
             local prefs=require('synthesis_settings').open()
             local build={species='p',skills={'hp2'},focus=6,size='S'}
             local s=assert(prefs:setBuilds({build},prefs:read().generation,db))
+            archiveWeakBody(prefs)
+            assert(ui.model.rows[1].canStartFresh and ui.model.rows[1].cells[1].short=='合成达标')
+            ui.dispatch('freshBuild',1)
+            retrieve()
+            assert(started==0)
             ui.dispatch('builds')
-            assert(first.completed and first.favorite and first.completionToken)
-            assert(ui.model.rows[1].canOptimize and ui.model.rows[1].cells[1].short=='合成达标')
-            ui.dispatch('optimizeBuild',1)
-            assert(ui.model.rows[1].optimizing and not ui.model.rows[1].canOptimize)
+            assert(ui.model.rows[1].canStartFresh and not ui.model.rows[1].optimizing)
             assert(ui.model.rows[1].remaining~=0)
             local live=prefs:read()
             assert(live.builds[1].redo[first.completionToken] and live.builds[1].skills[1]=='hp2')
             assert(first.completed and first.favorite and marks==1 and started==0)
             ui.dispatch('builds')
-            assert(ui.model.rows[1].optimizing)
+            assert(ui.model.rows[1].canStartFresh)
             ui.dispatch('cancelOptimizeBuild',1)
-            assert(not prefs:read().builds[1].redo)
-            assert(ui.model.rows[1].canOptimize and ui.model.rows[1].remaining==0)
-            ui.dispatch('optimizeBuild',1)
+            assert(prefs:read().builds[1].redo[first.completionToken])
+            assert(ui.model.rows[1].canStartFresh and ui.model.rows[1].remaining~=0)
+            ui.dispatch('freshBuild',1)
+            retrieve()
+            assert(started==0)
+            ui.dispatch('builds')
             local raw=require('roster').snapshot()
             local other={}
             for k,v in pairs(first) do other[k]=v end
             other.id,other.pairIdentity='fresh','individual-fresh'
             other.completed,other.completionToken=nil,nil
+            -- Native snapshots are distinct objects. Do not mutate the
+            -- search snapshot that the dispatcher uses for comparison.
+            raw=setmetatable({monsters={table.unpack(raw.monsters)}},{__index=raw})
             raw.monsters[#raw.monsters+1]=other
+            require('roster').snapshot=function() return raw end
             ui.dispatch('builds')
+            -- Matching the talents alone cannot complete an over-budget request.
             assert(not other.completed and first.completed and not other.completionToken)
-            assert(not ui.model.rows[1].canOptimize and ui.model.rows[1].optimizing and started==0)
+            other.baseStats={9999,9999,9999,9999,9999,9999}
+            ui.dispatch('builds')
+            assert(other.completed and first.completed and other.completionToken~=first.completionToken)
+            assert(ui.model.rows[1].card.uid==other.id)
+            assert(ui.model.rows[1].canStartFresh and not ui.model.rows[1].optimizing and started==0)
             local policy=require('synthesis_settings').policy(prefs:read(),db,{},raw.registered)
-            assert(not require('parent_policy').bindBuilds(policy,raw.monsters,raw)[1])
-            assert(policy.buildAnchors[first.id]==1 and policy.buildBodies[1]==first)
+            require('parent_policy').bindBuilds(policy,raw.monsters,raw)
+            assert(not policy.buildLocks[first.id] and policy.buildLocks[other.id]==1)
             assert(not require('parent_policy').flags(first,policy))
         """)
 

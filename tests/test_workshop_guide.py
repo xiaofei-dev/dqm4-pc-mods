@@ -17,6 +17,33 @@ class WorkshopGuideTests(unittest.TestCase):
             P=require('mouse_panel')
         """)
 
+    def test_build_adjustments_share_the_nine_locales(self):
+        self.lua.execute("""
+            local unique={}
+            local T=require('training_text')
+            local C=require('build_condition')
+            local V=require('bridge_view')
+            for _,code in ipairs(L.option('').values) do
+                L.set(code)
+                local l=T.words()
+                for _,hint in ipairs({l.autoItems,l.restock,l.sizeHelp,l.natureHelp,C.adjustmentNote(),V.words()[5]}) do
+                    assert(L.readableName(hint) and not unique[hint],code)
+                    unique[hint]=true
+                end
+                assert(l.restock and l.autoItems and l.restock~=l.sold,code)
+                assert(l.autoItems:find(L.t('毕业制作','Monster builds')..' · ',1,true)==1,code)
+                if code=='zh-Hans' then
+                    assert(l.restock=='去买' and C.adjustmentNote():find('库存'))
+                    assert(l.autoItems=='毕业制作 · 自动使用道具')
+                    assert(l.sizeHelp:find('新抓的培养材料') and l.natureHelp:find('新抓的培养材料'))
+                    assert(V.words()[5]:find('中间代也按设置'))
+                elseif code=='en' then
+                    assert(l.autoItems=='Monster builds · Auto-use items')
+                    assert(l.sizeHelp:find('newly recruited parents') and l.natureHelp:find('newly recruited parents'))
+                end
+            end
+        """)
+
     def test_complete_localized_sections_and_current_shortcuts(self):
         self.lua.execute("""
             local codes=L.option('').values
@@ -58,12 +85,23 @@ class WorkshopGuideTests(unittest.TestCase):
                 end
                 local reserves=m.rows[4].sections
                 local prefix=words[1]..' → '
-                assert(reserves[1].label:find(prefix..words[5],1,true),code)
+                local talents=m.rows[3]
+                local title=L.t('技能预留','Talent reserves')
+                local buildPath=L.t('怪物','Monsters')..' → '..L.t('毕业制作','Monster builds')
+                assert(talents.label==title,code..' '..title)
+                assert(talents.sections[1].text:find('Home',1,true),code)
+                assert(talents.sections[1].text:find('0',1,true),code)
+                assert(talents.sections[2].text:find('SP',1,true),code)
+                assert(talents.sections[3].label==buildPath,code)
+                assert(require('hover_actions').action('skills'):find(buildPath,1,true),code)
+                assert(reserves[1].label:find(title..' → '..L.t('预留','Minimum'),1,true),code)
+                assert(reserves[1].text:find(require('priority_view').xReserveHelp(),1,true),code)
+                assert(reserves[2].label=='F2 · '..L.t('已锁亲本','Locked parents'),code)
+                assert(reserves[3].label==L.t('解除材料预留','Release materials'),code)
                 assert(reserves[3].text:find(prefix..L.t('已锁亲本','Locked parents'),1,true),code)
                 assert(m.rows[5].sections[2].text:find(prefix..L.t('毕业和图鉴预留','Build & dex reserves'),1,true),code)
                 assert(start[1].label:find('F6',1,true),code)
                 assert(start[3].label=='F9 · '..L.t('核对所选配对','Review selected pairs'),code)
-                assert(m.rows[3].sections[3].label:find('F2',1,true),code)
                 assert(m.rows[6].sections[3].text:find('latest.zip',1,true),code)
                 assert(m.rows[7].sections[1].label:find('F8',1,true),code)
                 assert(m.rows[7].sections[2].label:find('F5',1,true),code)
@@ -168,6 +206,14 @@ class WorkshopGuideTests(unittest.TestCase):
                 assert(s[4].label==labels.buildTrain and #s[4].text>0,code)
                 local l=require('training_text').words()
                 assert(s[5].label==l.open and s[5].text:find(l.pointHelp,1,true) and s[5].text:find('Num 3',1,true),code)
+                for _,hint in ipairs({l.autoItems,l.sizeHelp,l.natureHelp,l.buy}) do
+                    assert(L.readableName(hint) and s[5].text:find(hint,1,true),code)
+                end
+                if code=='zh-Hans' then
+                    assert(s[3].text:find('每次毕业合成（含中间代）') and s[3].text:find('体型种子'))
+                    assert(l.buy:find('枯木之国道具店') and l.natureHelp:find('不自动购买或使用属性种子'))
+                    assert(l.points:find('毕业后'))
+                end
                 local fromSettings=G.model('monsterSettings')
                 assert(fromSettings.selectedId=='monsters',code)
                 for _,row in ipairs(fromSettings.rows) do
@@ -190,7 +236,7 @@ class WorkshopGuideTests(unittest.TestCase):
     def test_context_navigation_on_smallest_panel_is_read_only(self):
         self.lua.execute("""
             local sources={preview='start',status='start',unknown='start',settings='rules',
-                goals='goals',route='goals',quotas='reserves',['quota-12']='reserves',
+                goals='goals',skills='goals',quotas='goals',['quota-12']='goals',
                 reserves='reserves',locks='reserves',wanted='monsters',wantedDone='monsters',
                 routeReserves='reserves',monsterSettings='monsters',
                 confirm='review',review='review',recovery='recovery',gamepad='gamepad',builds='builds'}

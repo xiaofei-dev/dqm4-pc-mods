@@ -1,5 +1,13 @@
 # Building and testing
 
+For Synthesis Assist, start with the [module ownership and extension guide](synthesis-architecture.md). It covers build decisions, effects allowed by each search mode and the passive return after a batch.
+
+## Before the full review
+
+Replay the latest report using the candidate and private offline inputs first. Keep the snapshot and detailed logs outside the repository. Run python -B tools/check_incident.py to validate the replay and its portable regressions. The full suite also runs this check first. On a development machine the replay writes work/synthesis-qa/latest.json beside the checkout. For an isolated checkout set DQM4_INCIDENT_REPORT to the same absolute file. The receipt records the candidate digest, input digest and checked log digests. Any changed script or changed evidence requires a new replay. A public checkout without private data runs the portable cases and explicitly reports the difference.
+
+For material ownership, include repeated scans across the minimum parent level with and without competing talent recipes. Record the three runs as `claims/liveWarm`, `claims/contestedWarm` and `claims/currentWarm`. Replay all 24 orders of the four captured build slots under `permutations/`, using the slot order as each log name. Check active trainees and selected parents against ordinary rows before and after changing the selection. Drop a proposed finisher, switch filters and confirm that F9 rejects stale offers. Include a recovery run with one invalid offer and one independent valid offer.
+
 ## Full offline review on Windows
 
 Start an x64 MSVC developer shell with the Windows SDK and .NET Framework installed. Use Python 3.10 or newer. Run from the repository root. The checks compile local fixtures and the optional launcher, read your game binaries for compatibility checks and leave the installation and settings alone.
@@ -18,7 +26,7 @@ Run `python tools/review_source.py --report build/source-audit.json` to record f
 
 Run the [eleven scenario groups](synthesis-random-tests.md) after the fixed regressions. Use a known seed first, then a fresh range and a new report file. The runner works on source files or on scripts from an extracted archive. It does not need a running game.
 
-Run the [large roster and menu tests](synthesis-validation-3.2.14.md#repeat-the-public-tests) separately to check repeated F6 searches, cache invalidation and widget cleanup. Compare both sides of the 240-parent boundary.
+Run the [build 119 old and new plan comparison](synthesis-validation-3.2.15.md#reproduce) to check search and reuse changes. Run the [large roster and menu tests](synthesis-validation-3.2.14.md#repeat-the-public-tests) separately to check repeated F6 searches, cache invalidation and widget cleanup. Compare both sides of the 240-parent boundary.
 
 ## Packages
 

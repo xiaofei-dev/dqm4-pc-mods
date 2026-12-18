@@ -75,6 +75,7 @@ local theme={
 glass.palette(theme,srgb)
 
 local function textColor(label,c)
+    if not label or not U.valid(label.w) then return end
     label.w:SetColorAndOpacity({SpecifiedColor=c,ColorUseRule=0})
 end
 
@@ -192,9 +193,9 @@ local function claimCursor(lease,focus)
     if ok then lease.mixed=true end
 end
 
-local function claimWindow(lease,focus)
+local function claimWindow(lease,focus,recovering)
     if lease.plan and pcall(function()
-        U.obj("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_UIOnlyEx(lease.pc,focus,0,true)
+        U.obj("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_UIOnlyEx(lease.pc,focus,0,not recovering)
     end) then
         lease.mixed=true
     else claimCursor(lease,focus) end
@@ -223,7 +224,13 @@ local function takeInput(pc,w,focus,explicitRoot)
     if modal and modal.guard.path=="verified-parent-pause" and not explicitRoot then releaseInput(true) end
     if modal and sameController(modal.pc,pc) and modal.widget==w then
         local ok,inside=pcall(function() return w:HasUserFocus(pc) or w:HasUserFocusedDescendants(pc) end)
-        if ok and not inside then pcall(function() focus:SetUserFocus(pc) end) end
+        if ok and not inside then
+            -- A released click can redraw the page before the deferred
+            -- recovery runs. Restore the input route as well as focus.
+            claimWindow(modal,focus,true)
+            modal.focusDelayed=nil
+            pcall(function() focus:SetUserFocus(pc) end)
+        end
         return
     end
     if modal and not sameController(modal.pc,pc) then releaseInput() end
@@ -244,7 +251,9 @@ local function takeInput(pc,w,focus,explicitRoot)
         else modal=lease; releaseInput() end
         error(err)
     end
-    if not modal and (lease.plan or not lease.cursor) then claimWindow(lease,focus) end
+    -- The native menu can show the cursor while still capturing the first
+    -- press for the viewport. Claim the route once on entry in either case.
+    if not modal then claimWindow(lease,focus) end
     lease.widget,lease.focus=w,focus
     modal=lease
     pcall(function() pc.bShowMouseCursor=true end)
@@ -465,8 +474,8 @@ local function clickLayer(ui,b,box)
     return box
 end
 
-local safeNavigation={reserves=true,guide=true,monsterSheet=true,eligibility=true,routeReserves=true,completed=true,builds=true,rankFilter=true,costFilter=true,
-    searchQuery=true,clearQuery=true,unlimited=true,openItems=true,itemBack=true}
+local safeNavigation={reserves=true,locks=true,guide=true,monsterSheet=true,eligibility=true,routeReserves=true,completed=true,builds=true,rankFilter=true,costFilter=true,
+    searchQuery=true,clearQuery=true,unlimited=true,openItems=true,itemBack=true,route=true,goals=true}
 local function button(ui, name, fn, color, disabled, width, height, hint, style)
     local role=color or "button"
     local row=role=="even" or role=="odd" or role=="rowSelected" or role=="pairRow"
@@ -704,7 +713,6 @@ local function numericControl(ui,line,f)
                 textColor(b.label,enabled and theme.title or blend(theme.button,theme.hint,.52))
             end
         end
-        if f.id=="copies" and ui.updateGoal then ui.updateGoal() end
     end
     local function setValue(raw,now,fromSlider)
         edit:SetText(FText(raw))
@@ -862,7 +870,7 @@ local function buildPriorities(ui,parent)
         local glyph=ui.art.glyph("lock",15,"gold")
         if glyph then U.vcenter(horizontal(heading,glyph,5)) end
         U.vcenter(horizontal(heading,wrap(ui.art.strong(label(t[2],13,"gold"))),12))
-        U.fill(U.vcenter(horizontal(heading,wrap(label(t[7],11,"hint")))))
+        U.fill(U.vcenter(horizontal(heading,wrap(label(fixed[1].disabled and controls.twoTreeCaption() or t[7],11,"hint")))))
         local row=U.construct("HorizontalBox")
         attach(box,row)
         pf.row(ui,"reserveOrder",ui.listScroll)
@@ -1007,6 +1015,7 @@ local function buildFields(ui,parent)
     else buildPriorities(ui,parent) end
     local section,fields=nil,parent
     local deck,protected
+    local compactRules=ui.splitRules and (ui.width<980 or ui.height<610)
     -- Keep the filters and their safeguards in the same scroll surface. Only
     -- the presentation changes; focus order and edit widgets stay intact.
     if ui.splitRules then
@@ -1014,13 +1023,13 @@ local function buildFields(ui,parent)
         attach(parent,deck,6)
     end
     for i,f in ipairs(ui.state.model.fields or {}) do
-        pf.row(ui,"field:"..f.id,ui.state.model.goalSections and ui.detailScroll or ui.listScroll,
+        pf.row(ui,"field:"..f.id,ui.listScroll,
             f.help and {text=f.help} or (f.onToggle and f.onToggle.id) or f.id)
         if f.section and f.section~=section then
             local protect=f.sectionRole=="green"
             local light=deck and protect and not glass.dark
             protected=ui.art.details(light)
-            local group=deck and ui.art.card(light and "cream" or "night",14,15,12) or roundedPanel("surface",0,0,6)
+            local group=deck and ui.art.card(light and "cream" or "night",compactRules and 8 or 14,compactRules and 7 or 15,12) or roundedPanel("surface",0,0,6)
             if deck then
                 local slot=U.fill(horizontal(deck,group,protect and 0 or 14))
                 if not protect then slot:SetSize({SizeRule=1,Value=ui.ruleColumnWeight}) end
@@ -1029,7 +1038,7 @@ local function buildFields(ui,parent)
             group:SetContent(fields)
             local heading=U.construct("HorizontalBox")
             if deck then
-                attach(fields,heading,11)
+                attach(fields,heading,compactRules and 5 or 11)
                 local icon=protected.glyph(protect and "shield" or "pair",20,"gold")
                 if icon then U.vcenter(horizontal(heading,icon,8)) end
                 local text=protected.strong(protected.label(f.section,16,light and "title" or "gold"))
@@ -1044,24 +1053,25 @@ local function buildFields(ui,parent)
             end
             section=f.section
         end
-        local d=protected or ui.art.details(f.id=="copies" and not glass.dark and ui.state.model.screen=="goals")
-        local band=d.surface(i%2==1 and "even" or "odd",10,deck and 10 or 3,deck and 8 or 0)
-        attach(fields,band,deck and 7 or 1)
+        local d=protected or ui.art.details(false)
+        local band=d.surface(i%2==1 and "even" or "odd",10,compactRules and 5 or deck and 10 or 3,deck and 8 or 0)
+        attach(fields,band,compactRules and 4 or deck and 7 or 1)
+        if f.disabled then pcall(function() band:SetRenderOpacity(.66) end) end
         hints.bind(ui,band,f.help and {text=f.help} or (f.onToggle and f.onToggle.id) or f.id)
         local line=U.construct("HorizontalBox")
-        local caption=f.caption
-        local compactCopies=f.id=="copies" and ui.state.model.screen=="goals" and ui.height<510
-        local text=d.label(f.label or f.id,deck and 14 or compactCopies and 12 or 15,deck and "title" or "text")
+        local caption=f.caption or (ui.state.model.lockedParents and f.sectionRole=="green" and f.help)
+        local text=d.label(f.label or f.id,deck and 14 or 15,deck and "title" or "text")
         if deck then
             d.strong(text)
             local block=U.construct("VerticalBox")
             band:SetContent(block)
             if f.type=="number" then
                 local top=U.construct("HorizontalBox")
-                attach(block,top,8)
+                attach(block,top,compactRules and 4 or 8)
                 U.fill(U.vcenter(horizontal(top,wrap(text),12)))
                 if caption then U.fill(U.vcenter(horizontal(top,wrap(d.label(caption,12,"hint"))))) end
-                attach(block,line)
+                attach(block,line,f.checkboxAtMax and 4 or 0)
+                if f.checkboxAtMax then attach(block,wrap(d.label(f.checkboxAtMax.help,12,"hint"))) end
             else
                 attach(block,line,6)
                 local glyph=({protectFavorite="heart",protectTeam="paw",onlyTwoSkills="book"})[f.id]
@@ -1072,6 +1082,10 @@ local function buildFields(ui,parent)
             end
         else
             band:SetContent(line)
+            if f.disabled and ui.state.model.screen=="monsterSettings" then
+                local icon=d.glyph("lock",15,"hint")
+                if icon then U.vcenter(horizontal(line,icon,7)) end
+            end
             if caption then
                 local copy=U.construct("VerticalBox")
                 U.fill(U.vcenter(horizontal(line,copy,8)))
@@ -1084,10 +1098,10 @@ local function buildFields(ui,parent)
             local onText,offText=tr("已开启","On"),tr("已关闭","Off")
             -- Section colors identify groups. All switches use the same two
             -- untextured brushes so Slate cannot retain a selection texture.
-            local enabledRole,disabledRole="green","protectOff"
+            local enabledRole,disabledRole=f.disabled and "protectOff" or "green","protectOff"
             local entry
             local toggle=button(ui,on and onText or offText,function()
-                if active~=ui then return end
+                if active~=ui or f.disabled then return end
                 if f.onToggle then
                     change(ui,function() panel.action(ui.state,f.onToggle) end)
                     return
@@ -1104,23 +1118,20 @@ local function buildFields(ui,parent)
             local slot=entry.w:SetContent(fitText(entry.label.w))
             pcall(function() slot:SetHorizontalAlignment(0) end)
             U.vcenter(horizontal(line,toggle))
-            if deck and f.id=="protectTeam" then
-                local help=ui.state.model.fields[2].checkboxAtMax
-                attach(fields,U.sized(d.surface("rule",0,0,0),nil,1),12)
-                local note=U.construct("HorizontalBox")
-                attach(fields,note,6)
-                local glyph=d.glyph("evo",16,"gold")
-                if glyph then U.vcenter(horizontal(note,glyph,7)) end
-                U.fill(U.vcenter(horizontal(note,wrap(d.strong(d.label("+100",14,"gold"))))))
-                attach(fields,wrap(d.label(help.help,12,"hint")))
+            local locks=ui.state.model.lockedParents
+            if f.id=="protectTeam" and locks then
+                pf.row(ui,"locks",ui.listScroll,locks.id)
+                attach(fields,button(ui,locks.label,function()
+                    change(ui,function() panel.action(ui.state,locks) end)
+                end,"quiet",false,nil,32,locks.id,{glyph="lock",after="right",size=13,strong=true,tint="title"}),4)
             end
         elseif f.type=="choice" then
             for j,key in ipairs(f.options) do
                 local label=f.names[j]
                 local control=button(ui,label,function()
-                    if active~=ui or key==f.value then return end
+                    if active~=ui or f.disabled or key==f.value then return end
                     change(ui,function() panel.action(ui.state,f.onChoose,key) end)
-                end,key==f.value and "green" or "protectOff",false,
+                end,key==f.value and not f.disabled and "green" or "protectOff",f.disabled==true,
                     math.min(148,panel.buttonWidth(label,74)),29)
                 local entry=ui.group.buttons[#ui.group.buttons]
                 entry.settingToggle=true
@@ -1273,14 +1284,14 @@ local function segments(ui,parent,choices,role)
     local tabs=role=="tabs"
     local navArt=tabs and ui.width>=840
     local symbols={reserves="shield",tabPreview="pair",settings="rule",skills="book",monsters="paw",
-        parents="pair",priorities="rule",goals="target",route="path",quotas="shield",locks="lock",
+        parents="pair",priorities="rule",goals="book",quotas="shield",locks="lock",
         wanted="book",routeReserves="lock",completed="shield",builds="target",monsterSettings="rule"}
     local rules=role=="rules"
     local subArt=(role=="subtabs" or rules) and ui.width>=920
     local navigation=tabs or role=="subtabs" or rules
     local facets=role=="facets"
     local monsterStrip=role=="subtabs" and choices[1].id=="wanted"
-    local even=navigation or (facets and ui.state.model.screen=="completed")
+    local even=navigation or (facets and (ui.state.model.screen=="completed" or ui.state.model.screen=="quotas" or ui.state.model.inlineQuotas))
     local band=ui.art.card("strip",4,3,9)
     attach(parent,band,tabs and (ui.height>=600 and 10 or 7) or 5)
     local rows=U.construct("VerticalBox")
@@ -1517,6 +1528,7 @@ local function memberTargets(ui,parent)
             end)
         end,11)
         buttonFace(ui.pc,b,"quiet")
+        b.label=nil
         U.pad(b.w:SetContent(plate),0,0,0,0)
         pcall(function() plate.Slot:SetHorizontalAlignment(0) end)
         local frame=clickLayer(ui,b,box)
@@ -1569,7 +1581,12 @@ local function memberButton(ui,line,r,i)
     if kind~="missing" then
         portrait=ui.art.badged(portrait or U.sized(label(tostring(i),10,"title",true).w,size,size),badge,size)
     end
-    if portrait then entry.w:SetContent(portrait) end
+    if portrait then
+        -- UButton owns one child. The original number leaves the widget
+        -- tree and can be collected while the portrait still has focus.
+        entry.label=nil
+        entry.w:SetContent(portrait)
+    end
     U.vcenter(horizontal(line,frame,gap))
 end
 
@@ -1592,6 +1609,7 @@ local function buildRows(ui,parent)
     end
     local function columnWidth(col)
         if not col then return 84 end
+        if s.model.screen=="locks" then return col.width end
         local width=panel.buttonWidth(col.label,col.width)
         if s.model.key=="builds" then return math.min(width,math.max(94,math.floor(ui.width*.135))) end
         if s.model.screen=="quotas" then return math.min(width,math.floor(ui.width*.12)) end
@@ -1618,6 +1636,19 @@ local function buildRows(ui,parent)
         if s.model.key=="builds" then actionWidth=math.min(156,math.floor(ui.width*.14)) end
     end
     if s.model.teamBrowser then memberTargets(ui,parent)
+    elseif s.model.inlineQuotas then
+        local grid=glass.talentGrid(ui.width)
+        ui.talentGrid=grid
+        local heading=U.construct("HorizontalBox")
+        attach(parent,heading,3)
+        local function caption(text,width,gap)
+            local cell=fitText(label(text,12,"hint",width~=nil).w,width and 2 or 1)
+            return horizontal(heading,U.sized(cell,width,19),gap)
+        end
+        U.pad(U.fill(caption(tr("技能树","Talent"))),43,0,4,0)
+        if grid.sp>0 then caption("SP",grid.sp) end
+        caption(tr("持有","Owned"),grid.owned,8)
+        caption(tr("预留","Minimum"),grid.group,3)
     elseif columns then
         local heading=U.construct("HorizontalBox")
         attach(parent,heading,3)
@@ -1650,7 +1681,7 @@ local function buildRows(ui,parent)
         U.fill(attach(parent,scroll,4))
         scroll:AddChild(list)
     end
-    if not s.model.goalSections then buildFields(ui,list) end
+    buildFields(ui,list)
     local showParents=s.model.fitPairs and #rows>0 and (s.model.roomyPairs or #rows*60<=((s.pageCapacity or 1)*40))
     local slots=s.pageCapacity or s.model.pageSize or #rows
     if showParents and not s.model.roomyPairs then slots=math.floor(slots*40/60) end
@@ -1717,7 +1748,8 @@ local function buildRows(ui,parent)
         rowEntry.listItem=true
         bindListRow(rowEntry,chosen)
         if s.model.screen=="goals" or s.model.screen=="quotas" or s.model.buildSkills then
-            rowEntry.padHint=r.id=="@cleanup" and "cleanup" or {skill=r.id,row=r}
+            rowEntry.padHint={skill=r.id,row=r}
+        elseif r.lockIdentity then rowEntry.padHint={title=r.heading,text=r.sections[1].text}
         elseif r.parents then rowEntry.padHint={title=name,text=r.parents}
         elseif s.model.screen=="completed" then
             if r.member and r.member.completed and s.model.ensureComparison then s.model.ensureComparison(r) end
@@ -1732,8 +1764,8 @@ local function buildRows(ui,parent)
             rowEntry.padHint={title=r.label,text=r.reserveTarget}
         elseif not (columns and r.cells) then glass.row(ui,rowEntry,r,twoLines,label) end
         if s.model.screen=="goals" or s.model.screen=="quotas" or s.model.buildSkills then
-            hints.bind(ui,rowEntry.latch or rowEntry.w,r.id=="@cleanup" and "cleanup" or {skill=r.id,row=r})
-        elseif reserveCard then
+            hints.bind(ui,rowEntry.latch or rowEntry.w,{skill=r.id,row=r})
+        elseif reserveCard or r.lockIdentity then
             hints.bind(ui,rowEntry.latch or rowEntry.w,rowEntry.padHint)
         elseif r.parents and (not twoLines or s.model.roomyPairs) then
             hints.bind(ui,rowEntry.latch or rowEntry.w,{title=name,text=r.parents})
@@ -1762,7 +1794,7 @@ local function buildRows(ui,parent)
                 U.vcenter(horizontal(strip,U.sized(U.construct("Spacer"),24,24),1))
             end
             pcall(function() entry.label.w:SetTextOverflowPolicy(1) end)
-            local title=s.model.screen=="builds" and fitText(entry.label.w,1) or entry.label.w
+            local title=(s.model.screen=="builds" or r.lockIdentity) and fitText(entry.label.w,1) or entry.label.w
             U.pad(U.vcenter(U.fill(strip:AddChildToHorizontalBox(title))),s.model.key=="builds" and 3 or 8,0,4,0)
             -- The draft can contain several talents. Keep its checks separate
             -- from the single rail that follows the detail being inspected.
@@ -1809,7 +1841,7 @@ local function buildRows(ui,parent)
                         w=roundedPanel("badge"..r.rank,4,0,9)
                         w:SetContent(cellLabel.w)
                     elseif numeric then w=fitText(w,3)
-                    elseif s.model.screen=="builds" then w=fitText(w) end
+                    elseif s.model.screen=="builds" or r.lockIdentity then w=fitText(w) end
                 end
                 U.vcenter(horizontal(strip,U.sized(w,width,nil),2))
             end
@@ -1828,7 +1860,24 @@ local function buildRows(ui,parent)
                 act()
             end
             local ctl
-            if s.model.screen=="builds" and actionWidth then
+            if s.model.inlineQuotas then
+                local middle=a.id=="editQuota"
+                local width=middle and ui.talentGrid.count or ui.talentGrid.step
+                local tint=middle and (s.model.reservesPaused and "hint" or r.quota>0 and "accent" or "sky") or "title"
+                local note={text=r.heading.." · "..r.actions[2].label.."  "..(middle and tr("调整预留份数","Edit minimum") or caption.."1")}
+                ctl=U.sized(filterButton(ui,caption,onAction,"quiet",a.disabled,30,note,middle and 13 or 15,tint),width,nil)
+                if middle then
+                    local entry=ui.group.buttons[#ui.group.buttons]
+                    entry.pointerSafe=not s.confirm
+                    if r.shared then
+                        local line=U.construct("HorizontalBox")
+                        local icon=ui.art.glyph("path",13,tint) or label("Σ",12,tint).w
+                        U.vcenter(horizontal(line,icon,3))
+                        U.vcenter(horizontal(line,entry.label.w))
+                        entry.w:SetContent(fitText(line,2))
+                    end
+                end
+            elseif s.model.screen=="builds" and actionWidth then
                 local width=actionWidth
                 if s.model.key=="builds" and #r.actions==2 then
                     local remove=math.floor(actionWidth*.4)
@@ -1919,8 +1968,7 @@ local function pairFooter(ui,parent,actions)
         -- route notice would leave less than one selectable row.
         for _,cell in ipairs(cells) do
             local id=cell.a.id
-            local short=id=="goals" and tr("技能","Talents")
-                or id=="search" and tr("搜索","Search")
+            local short=id=="search" and tr("搜索","Search")
                 or id=="all" and tr("核对批量合成","Review batch")
             if short and panel.buttonWidth(short)<panel.buttonWidth(cell.label) then
                 local saved=panel.buttonWidth(cell.label)-panel.buttonWidth(short)
@@ -1969,7 +2017,7 @@ local function buildActions(ui,parent)
     local maxWidth=ui.width-48
     local ordered={}
     local function priority(a)
-        if a.id=="back" or a.id=="buildBack" or a.discardEdits or a.id=="route" then return 1 end
+        if a.id=="back" or a.id=="buildBack" or a.discardEdits then return 1 end
         if a.id=="buildSearch" or a.id=="reserveBuild" or a.id=="buildSave" then return 3 end
         if a.id:match("^apply") or a.id=="all" or a.id=="search" or a.id=="resume" or
             a.id=="freshPreview" or a.id=="reserve" then return 3 end
@@ -1991,13 +2039,13 @@ local function buildActions(ui,parent)
         local width=panel.buttonWidth(a.label or a.id)+(decor and 24 or 0)
         if a.id=="toggleQuotas" then
             width=math.max(panel.buttonWidth(tr("启用技能预留","Enable reserves")),
-                panel.buttonWidth(tr("暂停全部预留","Pause reserves")))
+                panel.buttonWidth(tr("暂停技能预留","Pause talent reserves")))
         end
         return width,decor
     end
     local sum=0
     for _,a in ipairs(ordered) do sum=sum+measure(a) end
-    local notice=(model.saveRules or model.teamBrowser or model.screen=="quotas") and 180 or 0
+    local notice=(model.saveRules or model.teamBrowser or model.screen=="quotas" or model.inlineQuotas) and 180 or 0
     local scale=math.min(1,(maxWidth-4*#ordered-notice)/sum)
     if scale<.72 then scale=1 end
     local pushed=false
@@ -2016,9 +2064,10 @@ local function buildActions(ui,parent)
                 ui.ruleNotice=label("",12,"ok")
                 U.fill(U.vcenter(horizontal(line,U.sized(fitText(ui.ruleNotice.w,1),nil,28),6)))
                 ruleStatus(ui,os.clock(),false)
-            elseif model.screen=="quotas" and model.description then
-                local summary=U.sized(fitText(label(model.description,12,model.reservesPaused and "warn" or "sky").w,1),nil,28)
-                hints.bind(ui,summary,{text=model.description})
+            elseif model.reserveNotice or model.screen=="quotas" and model.description then
+                local note=model.reserveNotice or model.description
+                local summary=U.sized(fitText(label(note,12,model.reservesPaused and "warn" or "sky").w,1),nil,28)
+                hints.bind(ui,summary,{text=note})
                 U.fill(U.vcenter(horizontal(line,summary,8)))
             elseif ui.state.model.teamBrowser and ui.state.model.memberHint then
                 local hint=ui.state.model.memberHint
@@ -2199,6 +2248,7 @@ local function skillHit(ui,widget,part,group)
     end,12)
     pf.add(ui,b,hint)
     buttonFace(ui.pc,b,"ghost")
+    b.label=nil
     local slot=b.w:SetContent(widget)
     b.mouseBase=rgba(0,0,0,0)
     b.w:SetBackgroundColor(b.mouseBase)
@@ -2225,9 +2275,10 @@ local function details(ui,middle,selected)
     local archive=model.screen=="completed" or model.screen=="trainingItems"
     if (archive or skillList or model.screen=="builds" or model.screen=="locks") and not selected then
         text=model.emptyText or tr("没有匹配项","No matches")
+        if model.screen=="locks" and ui.state.query~="" then text=tr("没有匹配项","No matches") end
     end
     if not selected and not text and not model.detailTitle then return end
-    local light=not glass.dark and (model.treeGoal or model.monsterSheet or skillList or model.screen=="preview" or model.screen=="wanted" or model.screen=="routeReserves" or model.screen=="completed" or model.screen=="trainingItems" or model.screen=="builds")
+    local light=not glass.dark and (model.treeGoal or model.monsterSheet or skillList or model.screen=="preview" or model.screen=="wanted" or model.screen=="routeReserves" or model.screen=="completed" or model.screen=="trainingItems" or model.screen=="builds" or model.screen=="locks")
     local d=ui.art.details(light)
     local child=model.screen=="preview" and selected and selected.name and selected.grade and selected.parents
         and selected.parentNames and selected.sections and not selected.detailActions
@@ -2290,7 +2341,7 @@ local function details(ui,middle,selected)
         ui.skillHit=skillHit
         return require("offspring_card").mount(ui,contents,selected,d,button,change)
     end
-    local title=(selected and selected.heading) or model.detailTitle or (selected and selected.label) or tr("详情","Details")
+    local title=(selected and selected.lockIdentity and selected.displayLabel) or (selected and selected.heading) or model.detailTitle or (selected and selected.label) or tr("详情","Details")
     if emptyPreview then
         for _,a in ipairs(model.facets) do if a.id==ui.state.facet then title=a.label end end
     elseif ui.goalEmpty or ((skillList or fixedPortrait) and not selected) then title=model.title or title end
@@ -2303,13 +2354,13 @@ local function details(ui,middle,selected)
     local symbol=route and d.glyph("path",18,"gold") or (reserve and d.glyph("lock",17,"gold"))
     if skillList and selected then
         local side=compactSkill and 20 or 26
-        symbol=selected.id=="@cleanup" and d.glyph("pair",side,"gold") or ui.art.glyph(require("offspring_card").iconName(selected.id),side)
+        symbol=ui.art.glyph(require("offspring_card").iconName(selected.id),side)
             or U.sized(U.construct("Spacer"),side,side)
     end
     if fixedPortrait then
         local badge=model.screen=="completed" and selected and selected.teamStatus or nil
         if not ui.art.icon(heading,selected and selected.portraitKind,42,8,badge) then
-            U.vcenter(horizontal(heading,U.sized(d.glyph("book",21,"hint") or U.construct("Spacer"),42,42),8))
+            U.vcenter(horizontal(heading,U.sized(d.glyph(model.screen=="locks" and "lock" or "book",21,"hint") or U.construct("Spacer"),42,42),8))
         end
     else
         U.vcenter(horizontal(heading,symbol or U.sized(d.surface("accent",0,0,1),3,16),7))
@@ -2329,8 +2380,10 @@ local function details(ui,middle,selected)
         U.vcenter(horizontal(titleLine,rank,4))
     elseif fixedPortrait or skillList then attach(words,U.sized(fitText(name.w,1),nil,compactSkill and 22 or 24))
     else attach(words,wrap(name)) end
-    if selected and selected.estimate and not model.routeEstimate then
-        local role=selected.remaining==nil and "hint" or selected.remaining==0 and "ok" or "value"
+    if selected and selected.lockIdentity then
+        attach(words,U.sized(fitText(d.label(selected.lockIdentity,12,"hint").w,1),nil,19))
+    elseif selected and selected.estimate and not model.routeEstimate then
+        local role=selected.secondaryPending and "warn" or selected.remaining==nil and "hint" or selected.remaining==0 and "ok" or "value"
         local estimate=d.strong(d.label(selected.estimate,model.key=="builds" and 16 or 13,role))
         attach(words,(catalog or archive) and U.sized(fitText(estimate.w,1),nil,19) or wrap(estimate),2)
     elseif catalog then
@@ -2351,7 +2404,7 @@ local function details(ui,middle,selected)
         U.vcenter(horizontal(heading,U.sized(fitText(legend,3),math.floor(ui.detailBase*.36),24)))
     end
     if reserve and not catalog then attach(words,d.label("#"..selected.id,12,"hint").w,3) end
-    if skillList and selected and selected.cap and ui.height>=580 then
+    if skillList and selected and selected.cap then
         local cost=d.surface("badgeX",6,3,5)
         cost:SetContent(d.strong(d.label(selected.cap.." SP",12,"rankX")).w)
         U.vcenter(horizontal(heading,cost))
@@ -2366,7 +2419,6 @@ local function details(ui,middle,selected)
         ui.art.icon(heading,selected.portraitKind,spacious and 78 or (ui.height<510 and 38 or 56),1)
     end
     attach(contents,U.sized(d.surface("rule",0,0,0),nil,1),compactSkill and 4 or 7)
-    if selected and selected.editCopies and not anchoredTalent then buildFields(ui,contents) end
     if selected and selected.card and model.key~="buildPeak" then
         require("build_card").draw(d,contents,selected.card,true,attach,horizontal,fitText,wrap)
     elseif selected and selected.card and selected.card.warning then
@@ -2377,12 +2429,11 @@ local function details(ui,middle,selected)
     pf.row(ui,"details",talentScroll)
     if not talentScroll and not archive then U.fill(attach(contents,scroll)) end
     if anchoredTalent and not selected then
-        -- A search with no matches has no row to dispatch. Leave the same
-        -- two actions visible and disabled instead of reusing the old skill.
-        local goal=model.screen=="goals"
-        local primary=goal and tr("按此目标预览","Preview this goal") or tr("调整预留份数","Edit minimum")
-        attach(contents,button(ui,primary,function() end,"primary",true,nil,32,goal and "target" or "editQuota",
-            {after="right",tint="ink",strong=true,size=13}),2)
+        -- Never reuse the previously selected talent when no rows match.
+        if model.screen=="quotas" then
+            attach(contents,button(ui,tr("调整预留份数","Edit minimum"),function() end,"primary",true,nil,32,"editQuota",
+                {after="right",tint="ink",strong=true,size=13}),2)
+        end
         attach(contents,button(ui,tr("查看完整技能","View talent details"),function() end,"quiet",true,nil,30,nil,
             {glyph="book",tint="title",size=12,strong=true}),4)
     end
@@ -2407,8 +2458,14 @@ local function details(ui,middle,selected)
     end
     local tools,editTools
     for _,a in ipairs(not archive and selected and selected.detailActions or {}) do
-        local goal=model.screen=="goals" and ui.width>=890
-        if (a.id=="buildCopy" or a.id=="buildDelete") and ui.width>=920 then
+        if model.screen=="locks" and a.id=="unlock" then
+            -- Each release affects a whole talent goal. Give vertically
+            -- stacked buttons independent D-pad rows, even on a shared parent.
+            pf.row(ui,"unlock:"..a.targetId,scroll).owner=selected.id
+            attach(contents,button(ui,a.label,rowAction(ui,a,selected.id),"quiet",a.disabled,nil,30,a.id,
+                {size=12,strong=true,tint="title"}),5)
+            ui.group.buttons[#ui.group.buttons].lockRelease=a
+        elseif (a.id=="buildCopy" or a.id=="buildDelete") and ui.width>=920 then
             if not editTools then editTools=U.construct("HorizontalBox"); attach(contents,editTools,4) end
             local remove=a.id=="buildDelete"
             local control=button(ui,a.label,rowAction(ui,a,selected.id),remove and "remove" or "quiet",
@@ -2423,24 +2480,20 @@ local function details(ui,middle,selected)
             local slot=U.fill(horizontal(tools,control,star and 5 or 0))
             pcall(function() slot:SetSize({SizeRule=1,Value=panel.buttonWidth(a.label,68)+20}) end)
         else
-            local secondary=anchoredTalent and a.id=="wanted"
-            local role=a.id=="buildDelete" and "remove" or (a.id=="buildLineage" or secondary) and "quiet" or "primary"
-            attach(contents,button(ui,a.label,rowAction(ui,a,selected.id),role,a.disabled,nil,secondary and 30 or 32,a.id,
-                secondary and {glyph="book",tint="title",size=12,strong=true}
-                    or (goal or anchoredTalent) and {after="right",tint="ink",strong=true,size=13}),secondary and 4 or 2)
+            local role=a.id=="buildDelete" and "remove" or a.id=="buildLineage" and "quiet" or "primary"
+            attach(contents,button(ui,a.label,rowAction(ui,a,selected.id),role,a.disabled,nil,32,a.id,
+                anchoredTalent and {after="right",tint="ink",strong=true,size=13}),2)
         end
     end
     local unlocks
-    if skillList and selected and selected.id~="@cleanup" then
+    if skillList and selected then
         local data=model.hintData
         local report=require("talent_report").get(data and data.db,selected.id,selected.label)
         unlocks=report.sections
-        attach(contents,button(ui,tr("查看完整技能","View talent details"),function() M.openGuide(report) end,
-            "quiet",false,nil,30,{skill=selected.id},{glyph="book",tint="title",size=12,strong=true}),4)
+        local inspect=button(ui,tr("查看完整技能","View talent details"),function() M.openGuide(report) end,
+            "quiet",false,nil,30,{skill=selected.id},{glyph="book",tint="title",size=12,strong=true})
+        attach(contents,inspect,4)
     end
-    -- The preview and inspection actions keep their positions when moving
-    -- between cleanup and a talent that also has a copy-count editor.
-    if anchoredTalent and selected and selected.editCopies then buildFields(ui,contents) end
     if showSheet then
         local copy=require("monster_effects").copy(locale.current())
         pf.row(ui,"details")
@@ -2449,7 +2502,7 @@ local function details(ui,middle,selected)
             if report then M.openGuide(report) end
         end,"primary",not profile,nil,30,"monsterSheet",{glyph="book",tint="ink",size=12,strong=true}))
     end
-    local sections=selected and (model.goalSections and model.goalSections(selected,ui.state.draft.copies) or selected.sections)
+    local sections=selected and (model.goalSections and model.goalSections(selected) or selected.sections)
     if model.screen=="locks" and not selected then sections=model.sections end
     if selected and model.speciesSections then sections=model.speciesSections(selected) end
     if sections and (model.routeEstimate or (selected and selected.estimate)) then
@@ -2486,22 +2539,21 @@ local function details(ui,middle,selected)
                 U.fill(horizontal(footer,button(ui,use.label,rowAction(ui,use,{uid=selected.id}),
                     "quiet",false,nil,30,use.id,{size=12,strong=true}),5))
             end
+            local another=selected.anotherLink
+            if another then
+                U.fill(horizontal(footer,button(ui,another.label,rowAction(ui,another,selected.id),
+                    "quiet",another.disabled,nil,30,another.id,{size=12,strong=true}),5))
+            end
+            local link=selected.rebuildLink
+            if link then
+                U.fill(horizontal(footer,button(ui,link.label,rowAction(ui,link,link.slot),
+                    "quiet",false,nil,30,link.id,{size=12,strong=true}),5))
+            end
             U.fill(horizontal(footer,button(ui,a.label,rowAction(ui,a,selected.id),a.destructive and "remove" or "primary",
                 a.disabled,nil,30,a.id,{size=12,strong=true})))
         end
     elseif talentScroll then
         attach(contents,list)
-        -- Both talent tabs keep the search and SP filters at the same Y.
-        -- The current plan remains available even with an empty result set.
-        if model.metrics then
-            attach(contents,U.sized(d.surface("rule",0,0,0),nil,1),6)
-            for _,m in ipairs(model.metrics) do
-                local pair=U.construct("HorizontalBox")
-                attach(contents,pair,4)
-                U.fill(horizontal(pair,wrap(d.label(m.label,12,"hint")),8))
-                U.fill(horizontal(pair,wrap(d.label(tostring(m.value),13,"value"))))
-            end
-        end
         if skillList and model.description and model.description~="" then
             attach(contents,wrap(d.label(tostringDetail(model.description),12,"hint")),4)
         end
@@ -2526,11 +2578,10 @@ local function details(ui,middle,selected)
         routeRules()
         return
     end
-    local paragraphs={}
     for i,item in ipairs(sections) do
         local role=theme[item.role] and item.role or "value"
         local heading=U.construct("HorizontalBox")
-        local polished=archive or skillList or reserve or route or ui.goalDeck or model.screen=="builds" or model.monsterSheet
+        local polished=archive or skillList or reserve or route or ui.goalDeck or model.screen=="builds" or model.screen=="locks" or model.monsterSheet
         local inline=false
         if route and ui.goalDeck and not item.nextStep and not item.talents and not item.portraitKind and ui.width>=980 then
             local body=tostringDetail(item.text)
@@ -2643,8 +2694,8 @@ local function details(ui,middle,selected)
             end
         else
             if not inline then
-                paragraphs[i]=d.label(tostringDetail(item.text),item.nextStep and 14 or (polished and 13 or 14))
-                attach(list,wrap(paragraphs[i]),(item.reason or item.guideUrl) and 3 or (polished and 9 or 6))
+                local paragraph=d.label(tostringDetail(item.text),item.nextStep and 14 or (polished and 13 or 14))
+                attach(list,wrap(paragraph),(item.reason or item.guideUrl) and 3 or (polished and 9 or 6))
                 if item.reason then attach(list,wrap(d.label(item.reason,12,"ok")),8) end
             end
         end
@@ -2688,13 +2739,6 @@ local function details(ui,middle,selected)
         if firstStep and i==1 and route then require("route_picture").mount(ui,list,selected,d) end
     end
     routeRules()
-    if model.goalSections and selected and selected.editCopies then
-        ui.updateGoal=function()
-            for i,item in ipairs(model.goalSections(selected,ui.state.draft.copies)) do
-                if paragraphs[i] then U.setText(paragraphs[i],tostringDetail(item.text)) end
-            end
-        end
-    end
 end
 
 -- Reserve each icon's footprint before native textures become available.
@@ -2866,6 +2910,7 @@ local function batchReview(ui,box,a)
         -- Both tabs share this capped, scrollable summary. Put online
         -- losses first, even when long build names push the forecast down.
         if info.onlineWarning then summary:AddChild(wrap(d.strong(d.label(info.onlineWarning,13,"warn")))) end
+        if info.bridgeWarning then summary:AddChild(wrap(d.label(info.bridgeWarning,13,"text"))) end
         if info.favoriteWarning then summary:AddChild(wrap(d.strong(d.label(info.favoriteWarning,13,"warn")))) end
         for _,line in ipairs(info.reserveDetails or {}) do summary:AddChild(wrap(d.label(line,12,"warn"))) end
         summary:AddChild(wrap(d.strong(d.label(forecast..highlights,13,"title"))))
@@ -3379,6 +3424,11 @@ local function buildChoices(ui,parent,header)
         local open=filterButton(ui,header.lineage,rowAction(ui,{id="buildPeak"}),"facetActive",false,30,"buildPeak",12)
         local slot=U.fill(horizontal(line,open,6))
         slot:SetSize({SizeRule=1,Value=1.3})
+    end
+    if header.secondary then
+        local open=filterButton(ui,header.secondary,rowAction(ui,{id="buildSecondary"}),"facetActive",false,30,
+            {title=header.secondary,text=require("build_secondary").words()[3]},12)
+        U.fill(horizontal(line,open,6)):SetSize({SizeRule=1,Value=1.15})
     end
     U.vcenter(horizontal(line,label(#header.choices.." / 3",12,"sky").w,8))
     for i=1,3 do
@@ -3996,15 +4046,14 @@ function M.panel(pc,model,dispatch)
                 state.returnFocus={row="details",col=focus.padCol,selected=model.selectedId}
             end
         end
-        -- Starting or cancelling a rebuild changes only this slot's plan.
-        -- Stay on the chosen detail tab. Move pad focus off the new inverse
-        -- action so a second Accept cannot immediately undo the change.
+        -- A fresh copy stays on the selected goal. Return pad focus
+        -- to the section tabs so a repeated Accept cannot start it twice.
         local slot=state.selected
         if old and model.key=="builds" and old.state.model.key=="builds"
-            and type(slot)=="number" and old.state.selected==slot then
+            and type(slot)=="number" and old.state.selected==slot and old.state.freshSlot==slot then
             local before,after=old.state.model.rows[slot],model.rows[slot]
             if before and after and before.portraitKind==after.portraitKind and
-                ((before.canOptimize and after.optimizing) or (before.optimizing and after.canOptimize)) then
+                before.canStartFresh and after.canStartFresh then
                 state.buildSection=old.state.buildSection
                 state.listPosition=old.state.listPosition
                 if old.padActive then
@@ -4134,7 +4183,7 @@ function M.navigate(action)
         end)
         return true
     end
-    if screen~="preview" and screen~="guide" and screen~="goals" and screen~="quotas" and screen~="locks" and screen~="route" and screen~="wanted" and screen~="routeReserves" and screen~="completed" and screen~="trainingItems" and screen~="builds" then return false end
+    if screen~="preview" and screen~="guide" and screen~="goals" and screen~="quotas" and screen~="locks" and screen~="wanted" and screen~="routeReserves" and screen~="completed" and screen~="trainingItems" and screen~="builds" then return false end
     if ui.state.confirm or M.typing() then return true end
     local row=panel.navigate(ui.state,action)
     if row and ui.visibleRows then selectRow(ui,row,true)
@@ -4142,26 +4191,14 @@ function M.navigate(action)
     return true
 end
 
-function M.acceptTarget()
-    local ui=active
-    if not ui or ui.state.model.screen~="goals" then return false end
-    if ui.state.confirm then return true end
-    local row=panel.selected(ui.state)
-    for _,a in ipairs(row and (row.detailActions or row.actions) or {}) do
-        if a.id=="target" or a.id=="cleanup" then rowAction(ui,a,row.id)(); break end
-    end
-    return true
-end
-
 function M.reviewRelease()
     local ui=active
-    if not ui or ui.state.confirm or M.typing() then return false end
+    if not ui or ui.state.model.screen~="locks" or ui.state.confirm or M.typing() then return false end
     local s=ui.state
     local row=panel.selected(s)
-    local list=s.model.screen=="locks" and row and row.detailActions or s.model.actions
-    for _,a in ipairs(list or {}) do
-        if a.destructive and ((s.model.screen=="locks" and a.id=="unlock") or
-            (s.model.screen=="route" and a.id=="unreserve")) then
+    local focused=ui.padActive and ui.nav.focus and ui.nav.focus.lockRelease
+    for _,a in ipairs(row and row.detailActions or {}) do
+        if a.destructive and not a.disabled and a.id=="unlock" and (not focused or a==focused) then
             rowAction(ui,a,s.selected)()
             return true
         end
@@ -4181,14 +4218,6 @@ function M.reviewBatch()
         end
     end
     return false
-end
-
-function M.adjustGoalCopies(delta)
-    local ui=active
-    if not ui or ui.state.model.screen~="goals" then return false end
-    local number=ui.numbers and ui.numbers.copies
-    if not ui.state.confirm and number then number.adjust(delta) end
-    return true
 end
 
 function M.selectedId()
@@ -4224,11 +4253,12 @@ end
 function M.isPanelOpen() return active~=nil end
 function M.hasModal() return modal~=nil or input.pending() end
 function M.canAutoOpen(pc)
-    if M.hasModal() or mouseDown(pc) then return false end
-    -- A left-button release on the game must not double as a preview click.
-    -- The native pointer reports -1 when another window has foreground.
+    if M.hasModal() then return false end
+    -- UE can retain the press that closed a native dialog. Use the same
+    -- foreground release as panel input. A -1 sample still blocks opening.
     local pressed=padDevice.pointer and padDevice.pointer()
-    return pressed==nil or pressed==0
+    if pressed==nil then return not mouseDown(pc) end
+    return pressed==0
 end
 function M.inputRestored() return not modal and not input.pending() end
 function M.retryRelease() return input.retry(true) end
@@ -4242,9 +4272,10 @@ end
 -- transfers real keyboard focus away from the full-screen input shield.
 local gold=srgb(255,215,126)
 local function paintItem(ui,b,on)
-    if not b then return end
+    if not b or not U.valid(b.w) then return end
     if b.paintRow then b.paintRow(on and "pad" or "normal")
     elseif b.outline then
+        if not U.valid(b.outline) then return end
         b.outline:SetBrushColor(on and ((ui.padNumber or ui.padEdit) and theme.ok or gold) or theme.rule)
     elseif b.edit then
         pcall(function()
@@ -4280,9 +4311,9 @@ paintPad=function(ui,on,skipScroll)
     end
     if on and not ui.padActive then ui.padX,ui.padY=pointer(ui) end
     ui.padActive,ui.padPainted=on,focus
-    if focus then
+    if focus and U.valid(focus.w) then
         paintItem(ui,focus,true)
-        if moved and not skipScroll and focus.padScroll then pcall(function()
+        if moved and not skipScroll and U.valid(focus.padScroll) then pcall(function()
             focus.padScroll:ScrollWidgetIntoView(focus.w,false,0,5)
         end) end
     end
@@ -4364,6 +4395,19 @@ local function cancelModalGesture()
     end
 end
 
+local function gesturePending()
+    return active and (active.drag or active.memberDrag or active.memberDrop
+        or active.group.pointerTarget or active.group.pendingClick)
+end
+
+-- A held click is a short deferral, not a loss of application focus.
+-- Recheck the Hub on the first idle frame instead of polling it every tick.
+function M.focusRetryReady()
+    if not modal or not modal.focusDelayed or modal.hubCovered or gesturePending() then return false end
+    local physical=padDevice.pointer and padDevice.pointer()
+    return physical==0 or (physical==nil and not mouseDown(modal.pc))
+end
+
 -- The game can reclaim input immediately after F6, even without an F4
 -- handoff. Keep the original lease so closing still restores the game.
 -- Called only after revalidating the page and probing for the Hub.
@@ -4371,6 +4415,7 @@ function M.recoverFocus(pad)
     if not modal or modal.hubCovered or not M.canConfirm(modal.pc) or not U.valid(modal.focus)
         or not M.modalLostFocus() or M.typing() then return end
     local physical=padDevice.pointer and padDevice.pointer()
+    modal.focusDelayed=nil
     -- Using an item spends it immediately. Cancel that press if the game
     -- takes back both the cursor and focus, without dropping list navigation.
     local interruptedItem=false
@@ -4386,12 +4431,18 @@ function M.recoverFocus(pad)
         -- A parked cursor outside the viewport and another app in front
         -- share this value. Only a foreground pad may disambiguate them.
         local state=pad and pad:poll()
-        if not (state and state.foreground and state.connected) then return false end
+        if not (state and state.foreground and state.connected) then
+            modal.focusDelayed=true
+            return false
+        end
     elseif interruptedItem or (modal.pc.bShowMouseCursor==false and active and active.state.confirm) then
         -- Losing the cursor as well as keyboard focus invalidates a
         -- confirmation even if Slate delivers its click on the next frame.
         cancelModalGesture()
-        if physical==1 or (physical==nil and mouseDown(modal.pc)) then return false end
+        if physical==1 or (physical==nil and mouseDown(modal.pc)) then
+            modal.focusDelayed=true
+            return false
+        end
     elseif physical==1 or (physical==nil and mouseDown(modal.pc)) then
         -- A hidden cursor with an active drag can mean that the game has
         -- taken capture back. Never carry that item into a new press.
@@ -4399,18 +4450,19 @@ function M.recoverFocus(pad)
             (active.drag or active.memberDrag or active.memberDrop) then
             cancelModalGesture()
         end
+        modal.focusDelayed=true
         return false
-    elseif active and (active.drag or active.memberDrag or active.memberDrop
-        or active.group.pointerTarget or active.group.pendingClick) then
+    elseif gesturePending() then
         -- SetUserFocus can end Slate capture. Let the normal tick consume
         -- this release (including a delayed click) before restoring focus.
+        modal.focusDelayed=true
         return false
     end
     -- Non-focusable checkboxes may clear keyboard focus on a perfectly
     -- valid DownAndUp. Its checked bit may be our only record of a fast
     -- click. Do not drain it, reset pad focus, or flush game input here.
     -- F4 handoffs and actual pointer loss still discard stale gestures.
-    if physical==-1 or modal.pc.bShowMouseCursor==false then claimWindow(modal,modal.focus) end
+    claimWindow(modal,modal.focus,true)
     modal.focus:SetUserFocus(modal.pc)
     modal.pc.bShowMouseCursor=true
     return not M.modalLostFocus()
@@ -4420,6 +4472,7 @@ function M.coverForHub(covered)
     if not modal or not U.valid(modal.pc) or not U.valid(modal.widget)
         or not modal.widget:IsInViewport() then return false end
     if covered then
+        modal.focusDelayed=nil
         modal.hubCovered=true
         cancelModalGesture()
         modal.widget:SetVisibility(U.COLLAPSED)
@@ -4555,6 +4608,16 @@ function M.handlePad(event,pad)
         paintPad(ui,true)
     elseif event=="left" and teamRow and b==teamAction then
         n.focus=teamRow[1]
+        paintPad(ui,true)
+    elseif event=="right" and b.listItem and not ui.state.confirm and ui.state.model.screen=="locks"
+        and b.padRow==n.keys["row:"..tostring(ui.state.selected)] then
+        -- Traversing the list to reach a release would change its owner.
+        for _,a in ipairs(panel.selected(ui.state).detailActions or {}) do
+            local target=n.keys["unlock:"..a.targetId]
+            if target and target[1].enabled~=false then n.focus=target[1]; paintPad(ui,true); break end
+        end
+    elseif event=="left" and b.lockRelease and not ui.state.confirm and n.keys["row:"..tostring(ui.state.selected)] then
+        n.focus=n.keys["row:"..tostring(ui.state.selected)][1]
         paintPad(ui,true)
     elseif event=="right" and b.listItem and not ui.state.confirm and n.keys.completionLock
         and b.padRow==n.keys["row:"..tostring(ui.state.selected)] then

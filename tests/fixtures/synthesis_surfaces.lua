@@ -115,13 +115,17 @@ for _,code in ipairs(locale.option('').values) do
             roundtrip(B.model({slot=1,pickSpecies=true,draft={skills={}}},raw,db,index,{}),'builds')
             roundtrip(B.model({slot=1,pickPeak=true,draft={species='qa1',skills={}}},raw,db,index,{}),'builds')
             roundtrip(B.model({slot=1,draft={species='qa1',skills={}}},raw,db,index,{}),'builds')
-            roundtrip(require('goal_view').build(require('target_picker').new(trees),raw,db,index),'goals',true)
-            roundtrip(R.list(trees,raw,{thresholds={qa2=2}},index),'reserves',true)
-            roundtrip(R.editor('qa1',trees[1].name,2,1,false,true,true),'reserves')
-            roundtrip(W.steps({lines={'Step','Next'}}),'goals')
-            local locks=W.materials(raw,db,{targets={},byTarget={}})
+            roundtrip(require('goal_view').reserves(trees,raw,db,index,{configuredThresholds={qa2=2}}),'goals',true)
+            roundtrip(R.list(trees,raw,{thresholds={qa2=2}},index),'goals',true)
+            roundtrip(R.editor('qa1',trees[1].name,2,1,false,true,true),'goals')
+            roundtrip(require('goal_view').reserves(trees,raw,db,index,
+                {configuredThresholds={qa2=2},quotasPaused=true},'qa2'),'goals',true)
+            local locks=W.materials({monsters={},registered={}},db,{targets={}})
             assert(locks.sections[3].text==require('reserve_controls').words()[1]..' → '..locks.actions[2].label)
             roundtrip(locks,'reserves')
+            local held=W.materials(raw,db,{targets={'qa1'},byTarget={qa1={[m.id]=true}}})
+            assert(#held.rows==2)
+            roundtrip(held,'reserves',true)
             roundtrip(W.settings({}),'rules',true)
             roundtrip(require('recovery_view').build({enabled=false,pairs={}},raw,db,{}),'recovery')
             roundtrip(F.status({items={{name='A',action='Lv.100',reason='Lv.49'}}}),'start',true)
@@ -129,6 +133,6 @@ for _,code in ipairs(locale.option('').values) do
     end
 end
 
-for _,id in ipairs({'builds','completed','trainingItems','goals','quotas'}) do
+for _,id in ipairs({'builds','completed','trainingItems','goals','quotas','locks'}) do
     assert((hits[id] or 0)>=36,id..' did not receive single clicks in both larger windows')
 end

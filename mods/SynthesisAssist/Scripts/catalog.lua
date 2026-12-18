@@ -106,6 +106,13 @@ local formTalents={
     ["サージタウス２"]={"サージタウス","ケイローン"},
     ["邪黒鳥テペル２"]={"邪黒鳥テペル","真邪黒鳥テペル"},
 }
+-- After a full catalogue read, a verified form can also be identified
+-- in an old slot that only stored its native keys.
+local verifiedForms={}
+function M.legacyKey(id,species)
+    if species then return speciesKeys[id] or id end
+    return verifiedForms[id] or M.skillKey(nil,id) or id
+end
 -- Detail views also receive raw FNames from past batches. An unresolved
 -- form may have the same display label as its base talent.
 function M.skillKey(db,id)
@@ -163,6 +170,7 @@ local function resolveFormTalents(c,language)
             end
         end
         if key then
+            verifiedForms[id]=key
             entry.name=dictionary[key]
             entry.catalogId=key
             claimed[key]=true

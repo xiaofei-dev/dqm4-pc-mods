@@ -153,15 +153,14 @@ class TalentTasks(unittest.TestCase):
             assert(more.steps==1 and more.reason:find("混沌术士"))
         """)
 
-    def test_skill_picker_and_hud_share_the_protected_ingredient_warning(self):
+    def test_build_talent_detail_and_hud_share_the_protected_ingredient_warning(self):
         self.vm.execute("""
             local holder=carry("mage",first)
             holder.favorite,holder.protected=true,true
             carry("knight",second).kind=g
             local function tip()
-                local m=require("goal_view").build({cursor=1,copies=1,items={{id=final,name="觉醒术士"}}},
-                    raw,db,{caps={}},nil,nil,nil,{},settings)
-                return m.goalSections(m.rows[1],1)[1]
+                local policy=tasks.forecast(raw,db,settings,{}).policy
+                return guide.detail(raw,db,final,1,policy,true)
             end
             for _,code in ipairs(L.option("").values) do
                 L.set(code)
@@ -240,12 +239,18 @@ class TalentTasks(unittest.TestCase):
             assert(not guide.detail({monsters={{skills={"native"}}}},db,final))
         """)
 
-    def test_goal_browser_shows_the_chain_before_a_pair_is_found(self):
+    def test_build_guidance_keeps_the_coop_chain_without_creating_a_reserve_task(self):
         self.vm.execute("""
-            local m=require("goal_view").build({cursor=1,copies=1,items={{id=final,name="觉醒术士"}}},
-                raw,db,{caps={}},nil,nil,nil,{})
-            local tip=m.goalSections(m.rows[1],1)[1]
+            local tip=guide.detail(raw,db,final,1,tasks.forecast(raw,db,settings,{}).policy,true)
             assert(tip.label:find("共斗") and tip.text:find("混沌术士"))
+            local m=require("goal_view").reserves({{id=final,name="觉醒术士"}},raw,db,
+                {caps={[final]=200},recipes={nextSkills={},special={}}},{configuredThresholds={[final]=1}})
+            assert(#m.rows==1 and m.rows[1].quota==1 and m.rows[1].held==0 and not m.rows[1].detailActions)
+            local sections=m.goalSections(m.rows[1])
+            assert(#sections>0)
+            for _,section in ipairs(sections) do
+                assert(not section.picture and not section.missing and not section.action)
+            end
         """)
 
     def test_known_innate_goals_use_a_real_location_and_unknown_goals_do_not(self):

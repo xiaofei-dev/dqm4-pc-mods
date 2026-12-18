@@ -80,8 +80,15 @@ class MapFilterView(unittest.TestCase):
                 assert(view.bind(function() calls=calls+1 end))
                 assert(not view.bind(function() end))
             end
-            view=require('map_filter_view')
             locale=require('ui_locale')
+            translations=0
+            local original=locale.t
+            locale.t=function(...)
+                translations=translations+1
+                return original(...)
+            end
+            view=require('map_filter_view')
+            locale.t=original
         """)
 
     def open_maps(self):
@@ -467,6 +474,32 @@ class MapFilterView(unittest.TestCase):
             assert(not panel.child and menu._map_range.child)
             view.reset()
             assert(not menu._map_range.child)
+        """)
+
+    def test_caption_cache_tracks_mutable_counts_locale_and_host(self):
+        self.lua.execute("""
+            start()
+            local c={confirmed=1,pending=2,taken=3,other=4,missing=0}
+            view.draw(ctx,'medals',c)
+            local row=panel.child.content
+            local initial=translations
+            assert(initial>0)
+            for _=1,1000 do view.draw(ctx,'medals',c) end
+            assert(initial==translations)
+            for _,key in ipairs({'confirmed','pending','other','taken','missing','encounters'}) do
+                local previous=row.second.text
+                c[key]=(c[key] or 0)+1
+                view.draw(ctx,'medals',c)
+                assert(previous~=row.second.text,key)
+            end
+            locale.set('zh-Hans')
+            view.draw(ctx,'medals',c)
+            assert(row.second.text:find('确定 2',1,true))
+            panel.child:RemoveFromParent()
+            view.draw(ctx,'medals',c)
+            assert(panel.child.content~=row and panel.child.content.second.text==row.second.text)
+            view.draw(ctx,'medals')
+            assert(not panel.child.content.second.text:find('确定',1,true))
         """)
 
     def test_key_only_runs_inside_the_same_visible_map_session(self):

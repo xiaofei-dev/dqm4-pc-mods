@@ -293,19 +293,25 @@ assert(firstChest.Visibility==3 and gold.Visibility==1 and allocated==afterMedal
 local pot={kind="gather",placementId="pot",sprite="pot",medal=true,x=340,y=330}
 pins.draw(ic,{pot},markerProject)
 assert(gold.Visibility==3 and firstChest.Visibility==1 and secondChest.Visibility==1 and allocated==afterMedal)
--- The player arrow covers an adjacent pot. Only the HUD glyph should move
--- out from under it. Keep the true bearing, source coordinates and map pins.
+-- Passing an adjacent pot must not push it onto a ring around the player.
+-- In particular, never jump to the top of the arrow when exactly centred.
 local function hudXY(m)
     return m.slot.Position.X+(m.RenderTranslation and m.RenderTranslation.X or 0),
            m.slot.Position.Y+(m.RenderTranslation and m.RenderTranslation.Y or 0)
 end
 local mx,my=hudXY(gold)
-assert(mx<ic.cx-16 and my<ic.cy-20 and math.abs((ic.cx-mx)*20-(ic.cy-my)*16)<0.01)
+assert(mx==pot.x-scroll and my==pot.y)
 assert(pot.x==340 and pot.y==330)
 pot.x,pot.y=ic.cx+scroll,ic.cy
 pins.reposition(ic,markerProject)
 mx,my=hudXY(gold)
-assert(mx==ic.cx and my<ic.cy and my>0)
+assert(mx==ic.cx and my==ic.cy)
+for delta=-10,10 do
+    scroll=pot.x-ic.cx+delta
+    pins.reposition(ic,markerProject)
+    mx,my=hudXY(gold)
+    assert(mx==ic.cx-delta and my==ic.cy,"a centred pot followed the player")
+end
 pot.x,pot.y=550,350
 pins.reposition(ic,markerProject)
 mx,my=hudXY(gold)

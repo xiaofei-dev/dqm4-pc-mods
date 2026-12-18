@@ -1,4 +1,4 @@
-"""A saved rework can pause without substituting another monster."""
+"""An unverified historical receipt cannot silently substitute a spare."""
 import unittest
 
 import test_build_rework
@@ -32,13 +32,11 @@ class ReworkMissingTests(unittest.TestCase):
                     assert(not bound.buildBodies or not bound.buildBodies[1])
                     local rows=view.projectSlots(roster,db,{},p.builds,report,bound)
                     local row=rows[1]
-                    assert(row.optimizing and not row.canOptimize and not row.card.uid)
+                    assert(not row.bodyId and not row.reworkToken and not row.card.uid)
                     assert(row.cells[1].short==r.status)
                     assert(row.remaining==nil and row.estimate==r.status and row.overview.text==r.detail)
                     local plan=tree.project(roster,db,{},p.builds[1],1,r,bound)
                     assert(not plan.currentId and not plan.remaining and plan.rows[1].sections[1].text==r.detail)
-                    local action,restored=view.optimize({},'cancelOptimizeBuild',1,p.builds,roster,report)
-                    assert(action=='save' and not restored[1].rework and not restored[1].redo)
                     assert(p.builds[1].rework==body.completionToken)
                     assert(not spare.completed and body.completed and body.favorite)
                     assert(not text[r.detail] or text[r.detail]==code)
@@ -80,8 +78,7 @@ class ReworkMissingTests(unittest.TestCase):
                 assert(not P.check(bound,1,m).direct and not S.anchorEligible(m,bound))
                 local rows=view.projectSlots(raw,model,{},policy.builds,report,bound)
                 assert(rows[1].overview.text==r.note and not rows[1].remaining)
-                assert(rows[1].card.uid==m.id and rows[1].optimizing)
-                assert(view.optimize({},'cancelOptimizeBuild',1,policy.builds,raw,report)=='save')
+                assert(rows[1].card.uid==m.id and rows[1].reworkToken==m.completionToken)
                 local scoring={}
                 for f=1,8 do
                     if P.included(focus,f) then scoring[#scoring+1]=family[f] end

@@ -30,7 +30,7 @@ end
 function M.makeSchema()
     local runTab, battleTab, scoutTab = locale.tab("跑步", "Running"), locale.tab("转场战斗", "Tempo"), locale.tab("野外驯服", "Scouting")
     return locale.withLanguage({
-        protocol = 1, id = "GamePace", name = "Game Pace", version = "1.0.5", noPresets = true,
+        protocol = 1, id = "GamePace", name = "Game Pace", version = "1.0.6", noPresets = true,
         description = t("调节跑步、转场、战斗快档和野外驯服，可在投肉后继续移动。", "Adjust running, transitions, fast battle speed, and field scouting. Keep moving after throwing meat."),
         tabs = {runTab, battleTab, scoutTab},
         options = {
